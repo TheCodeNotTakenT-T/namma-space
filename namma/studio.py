@@ -1,0 +1,419 @@
+"""What the studio notebook shows and how it looks: plain HTML strings, no marimo import.
+
+The look is the viewer's own (viewer/aholo/wayfinding/wayfinding.css): building signage, solid ink plates,
+one signal colour, condensed sign lettering. A build is drawn as a route with one station per stage.
+`build_view` turns a jobs folder (driver_status.json, the job's status.json and stage receipts) into what
+the route shows.
+"""
+import html
+import time
+from pathlib import Path
+
+from namma import session
+from namma.workspace import read_json
+
+# (station, label, the job stages it covers)
+STATIONS = (("footage", "Footage", ()), ("check", "Check", ()), ("frames", "Frames", ("frames",)),
+            ("sfm", "Cameras", ("sfm",)), ("priors", "Depth", ("priors",)), ("train", "Splats", ("train",)),
+            ("mesh", "Collision", ("mesh",)), ("site", "Website", ("export", "site")))
+
+ARROW = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9" fill="none" stroke="currentColor" '
+         'stroke-width="2.8" stroke-linecap="square"/></svg>')
+
+THEME = """
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root, :root.dark, :root.light {
+  --ns-page: #0b0c0e; --ns-ink: #111316; --ns-raised: #1c1f24; --ns-line: #30343b;
+  --ns-paper: #f4f2ec; --ns-soft: #a5a9b2; --ns-faint: #777c86; --ns-signal: #ffd400; --ns-signal-ink: #15140d; --ns-alert: #ff6b5e;
+  /* marimo's own controls in the same colours */
+  --background: var(--ns-page); --foreground: var(--ns-paper); --card: var(--ns-ink); --card-foreground: var(--ns-paper);
+  --popover: var(--ns-raised); --popover-foreground: var(--ns-paper); --muted: var(--ns-raised); --muted-foreground: var(--ns-soft);
+  --border: var(--ns-line); --input: #4a5059; --primary: var(--ns-signal); --primary-foreground: var(--ns-signal-ink);
+  --secondary: var(--ns-raised); --secondary-foreground: var(--ns-paper); --accent: #262a30; --accent-foreground: var(--ns-paper);
+  --ring: var(--ns-signal); --radius: 5px;
+  --marimo-text-font: 'Barlow', 'Segoe UI', system-ui, sans-serif; --marimo-heading-font: 'Barlow Condensed', 'Barlow', sans-serif;
+  color-scheme: dark;
+}
+html, body { background: var(--ns-page); }
+.ns { font-family: 'Barlow', 'Segoe UI', system-ui, sans-serif; color: var(--ns-paper); font-size: 15px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+.ns b { font-weight: 600; }
+.ns a { color: var(--ns-signal); }
+.ns-sign { font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; letter-spacing: .06em; }
+
+/* masthead */
+.ns-mast { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap;
+  padding: 10px 0 22px; border-bottom: 2px solid var(--ns-paper); }
+.ns-brand { display: flex; align-items: center; gap: 16px; }
+.ns-mark { width: 52px; height: 52px; border-radius: 6px; background: var(--ns-signal); color: var(--ns-signal-ink);
+  display: grid; place-items: center; }
+.ns-mark svg { width: 30px; height: 30px; }
+.ns-word { font: 700 34px/0.95 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .03em; margin: 0; }
+.ns-word span { color: var(--ns-signal); }
+.ns-tag { color: var(--ns-soft); margin-top: 6px; }
+.ns-board { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ns-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 5px; background: var(--ns-ink);
+  border: 1px solid var(--ns-line); font: 600 13px 'Barlow Condensed', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+.ns-chip i { width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--ns-faint); }
+.ns-chip.ok i { background: var(--ns-signal); border-color: var(--ns-signal); }
+.ns-chip.busy i { border-color: var(--ns-signal); animation: ns-pulse 1.4s ease-in-out infinite; }
+.ns-chip.bad i { background: var(--ns-alert); border-color: var(--ns-alert); }
+.ns-chip small { color: var(--ns-soft); font: 500 13px 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; }
+
+/* sections: a numbered sign tile, a title, then the plate */
+.ns-step { display: grid; grid-template-columns: 54px 1fr; gap: 0 18px; padding: 28px 0 6px; }
+.ns-num { width: 42px; height: 42px; border-radius: 6px; display: grid; place-items: center; background: var(--ns-raised);
+  border: 1px solid var(--ns-line); font: 700 22px 'Barlow Condensed', sans-serif; color: var(--ns-soft); }
+.ns-step.active .ns-num { background: var(--ns-signal); color: var(--ns-signal-ink); border-color: transparent; }
+.ns-step.done .ns-num { color: var(--ns-signal); border-color: var(--ns-signal); }
+.ns-title { font: 600 24px/42px 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .05em; margin: 0; }
+.ns-title small { color: var(--ns-faint); font: 500 15px 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; margin-left: 10px; }
+.ns-body { grid-column: 2; }
+.ns-step.ns-more { padding-top: 0; }
+.ns-lede { color: var(--ns-soft); max-width: 66ch; margin: 0 0 14px; }
+.ns-plate { background: var(--ns-ink); border: 1px solid var(--ns-line); border-radius: 8px; padding: 18px 20px; }
+.ns-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.ns-row > .ns-grow { flex: 1 1 320px; }
+.ns-hint { color: var(--ns-faint); font-size: 13px; margin: 10px 0 0; }
+.ns-label { display: block; margin: 0 0 6px; color: var(--ns-soft); font: 600 13px 'Barlow Condensed', sans-serif; letter-spacing: .08em;
+  text-transform: uppercase; }
+
+/* engine install: one segment per setup step */
+.ns-segments { display: grid; gap: 4px; margin: 4px 0 10px; }
+.ns-segments span { height: 6px; border-radius: 2px; background: var(--ns-raised); }
+.ns-segments span.done { background: var(--ns-signal); }
+.ns-segments span.now { background: linear-gradient(90deg, var(--ns-signal) 0 40%, var(--ns-raised) 40%); background-size: 200% 100%;
+  animation: ns-run 1.6s linear infinite; }
+.ns-engine-now { display: flex; justify-content: space-between; color: var(--ns-soft); font-size: 14px; }
+
+/* the walk: videos in walking order, joined by the route line */
+.ns-walk { list-style: none; margin: 4px 0 0; padding: 0; }
+.ns-walk li { display: grid; grid-template-columns: 30px 1fr auto; gap: 14px; align-items: center; position: relative; padding: 10px 0; }
+.ns-walk li + li { border-top: 1px dashed var(--ns-line); }
+.ns-walk .ns-stop { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--ns-signal); display: grid; place-items: center;
+  font: 700 14px 'Barlow Condensed', sans-serif; color: var(--ns-signal); background: var(--ns-ink); position: relative; z-index: 1; }
+.ns-walk li:not(:last-child)::after { content: ''; position: absolute; left: 14px; top: 40px; bottom: -10px; width: 2px; background: var(--ns-signal); }
+.ns-walk .ns-file { font-weight: 600; word-break: break-all; }
+.ns-walk .ns-meta { color: var(--ns-faint); font-size: 13px; }
+.ns-join { color: var(--ns-soft); font-size: 13px; }
+
+/* the build route */
+.ns-route { list-style: none; margin: 6px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(8, 1fr); }
+.ns-route li { position: relative; padding-top: 30px; min-width: 0; }
+.ns-route li::before { content: ''; position: absolute; top: 10px; left: 0; right: 0; height: 3px; background: var(--ns-line); }
+.ns-route li:first-child::before { left: 50%; } .ns-route li:last-child::before { right: 50%; }
+.ns-route li.done::before, .ns-route li.now::before { background: var(--ns-signal); }
+.ns-route li.now::before { background: linear-gradient(90deg, var(--ns-signal) 50%, var(--ns-line) 50%); }
+.ns-route .ns-dot { position: absolute; top: 2px; left: calc(50% - 10px); width: 20px; height: 20px; border-radius: 50%;
+  background: var(--ns-ink); border: 3px solid var(--ns-line); box-sizing: border-box; }
+.ns-route li.done .ns-dot { background: var(--ns-signal); border-color: var(--ns-signal); }
+.ns-route li.now .ns-dot { border-color: var(--ns-signal); box-shadow: 0 0 0 0 rgba(255, 212, 0, .55); animation: ns-ring 1.6s ease-out infinite; }
+.ns-route li.failed .ns-dot { background: var(--ns-alert); border-color: var(--ns-alert); }
+.ns-route b { display: block; text-align: center; font: 600 15px 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .06em; }
+.ns-route li:not(.done):not(.now):not(.failed) b { color: var(--ns-faint); }
+.ns-route em, .ns-route small { display: block; text-align: center; font-style: normal; font-size: 12.5px; line-height: 1.35; padding: 0 4px; }
+.ns-route em { color: var(--ns-paper); } .ns-route small { color: var(--ns-faint); }
+.ns-now { display: grid; grid-template-columns: 1fr auto; gap: 6px 18px; align-items: baseline; margin-top: 18px; padding-top: 14px;
+  border-top: 1px solid var(--ns-line); }
+.ns-now p { margin: 0; } .ns-now .ns-clock { color: var(--ns-soft); }
+.ns-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--ns-raised); overflow: hidden; }
+.ns-bar span { display: block; height: 100%; background: var(--ns-signal); }
+
+/* notices and results */
+.ns-note { display: flex; gap: 12px; padding: 12px 14px; border-radius: 6px; margin-top: 12px; background: var(--ns-raised);
+  border-left: 4px solid var(--ns-signal); }
+.ns-note.bad { border-left-color: var(--ns-alert); }
+.ns-note p { margin: 0; } .ns-note pre { margin: 8px 0 0; white-space: pre-wrap; color: var(--ns-soft); font-size: 12px; }
+.ns-joins { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; align-items: center; margin-top: 14px; font-size: 13px; }
+.ns-joins .ns-meter { height: 6px; border-radius: 3px; background: var(--ns-raised); overflow: hidden; }
+.ns-joins .ns-meter span { display: block; height: 100%; background: var(--ns-signal); }
+.ns-joins .low span { background: var(--ns-alert); }
+.ns-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1px; background: var(--ns-line);
+  border: 1px solid var(--ns-line); border-radius: 8px; overflow: hidden; margin-bottom: 16px; }
+.ns-stats div { background: var(--ns-ink); padding: 14px 16px; }
+.ns-stats b { display: block; font: 700 28px/1.1 'Barlow Condensed', sans-serif; }
+.ns-stats span { color: var(--ns-soft); font-size: 13px; }
+.ns-steps { counter-reset: s; list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+.ns-steps li { counter-increment: s; display: grid; grid-template-columns: 28px 1fr; gap: 12px; }
+.ns-steps li::before { content: counter(s); width: 26px; height: 26px; border-radius: 5px; background: var(--ns-raised);
+  border: 1px solid var(--ns-line); display: grid; place-items: center; font: 700 14px 'Barlow Condensed', sans-serif; color: var(--ns-signal); }
+.ns-steps code, .ns-plate code { background: var(--ns-raised); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+.ns-foot { color: var(--ns-faint); font-size: 13px; border-top: 1px solid var(--ns-line); margin-top: 34px; padding-top: 14px; }
+.ns-advanced { margin-top: 14px; }
+.ns-advanced summary { cursor: pointer; color: var(--ns-soft); font: 600 14px 'Barlow Condensed', sans-serif; letter-spacing: .06em;
+  text-transform: uppercase; }
+.ns-advanced .ns-plate { margin-top: 10px; }
+@keyframes ns-pulse { 50% { opacity: .25; } }
+@keyframes ns-ring { to { box-shadow: 0 0 0 12px rgba(255, 212, 0, 0); } }
+@keyframes ns-run { to { background-position: -200% 0; } }
+@media (max-width: 720px) {
+  .ns-route { grid-template-columns: repeat(4, 1fr); row-gap: 18px; }
+  .ns-step { grid-template-columns: 1fr; } .ns-body { grid-column: 1; }
+}
+</style>
+"""
+
+
+# marimo draws its controls (fields, buttons, checkboxes) in shadow roots and copies into them only stylesheets
+# titled "marimo-custom", its own custom-CSS mechanism. Emitted once, before any control exists (the notebook's
+# first cell shows STYLE), it gives them the studio's look: dark fields, signal-yellow sign buttons.
+CONTROLS = """<style title="marimo-custom">
+.marimo, .marimo.light, .marimo.dark, .contents.light, .contents.dark {
+  --background: #0b0c0e; --foreground: #f4f2ec; --card: #111316; --card-foreground: #f4f2ec; --border: #30343b; --input: #4a5059;
+  --primary: #ffd400; --primary-foreground: #15140d; --secondary: #1c1f24; --secondary-foreground: #f4f2ec; --muted: #1c1f24;
+  --muted-foreground: #a5a9b2; --accent: #262a30; --accent-foreground: #f4f2ec; --popover: #1c1f24; --popover-foreground: #f4f2ec;
+  --ring: #ffd400; color-scheme: dark; }
+.marimo input:not([type=checkbox]):not([type=file]), .marimo textarea, .marimo select {
+  background: #0b0c0e !important; color: #f4f2ec !important; border: 1px solid #3a3f47 !important; border-radius: 5px !important;
+  box-shadow: none !important; font: 400 15px 'Barlow', 'Segoe UI', system-ui, sans-serif !important; }
+.marimo input:not([type=checkbox]):not([type=file]) { height: 40px !important; padding: 0 12px !important; margin: 0 !important; }
+.marimo textarea { padding: 10px 12px !important; font: 13px/1.5 ui-monospace, Consolas, monospace !important; }
+.marimo input:focus, .marimo textarea:focus { border-color: #ffd400 !important; outline: none !important; }
+.marimo input::placeholder, .marimo textarea::placeholder { color: #777c86 !important; }
+.marimo > .contents > button, .marimo > .contents > a[download], .marimo button[data-testid=marimo-plugin-file-upload-button] {
+  background: #ffd400 !important; color: #15140d !important; border: 0 !important; border-radius: 5px !important; box-shadow: none !important;
+  height: 40px !important; padding: 0 20px !important; font: 600 16px 'Barlow Condensed', 'Arial Narrow', sans-serif !important;
+  letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.marimo > .contents > button:hover, .marimo > .contents > a[download]:hover { background: #ffe04d !important; }
+.marimo button[data-testid=marimo-plugin-file-upload-button] { background: transparent !important; color: #ffd400 !important;
+  border: 1px solid #ffd400 !important; }
+.marimo button[role=checkbox] { width: 20px !important; height: 20px !important; border-radius: 4px !important;
+  border: 2px solid #ffd400 !important; background: transparent !important; color: #15140d !important; }
+.marimo button[role=checkbox][data-state=checked] { background: #ffd400 !important; }
+.marimo label { color: #f4f2ec !important; font: 500 15px 'Barlow', 'Segoe UI', sans-serif !important; }
+</style>"""
+
+
+STYLE = THEME + CONTROLS
+
+
+def esc(value):
+    return html.escape(str(value))
+
+
+def size(n):
+    return f"{n / 2**30:.1f} GB" if n >= 2**30 else f"{n / 2**20:.0f} MB"
+
+
+def duration(seconds):
+    seconds = int(seconds or 0)
+    return f"{seconds // 3600} h {seconds % 3600 // 60:02d} min" if seconds >= 3600 else f"{max(1, seconds // 60)} min"
+
+
+def masthead(gpu, drive, engine, refresh=""):
+    """The studio's sign: name, then the machine's state as a status board."""
+    engine_chip = {"ready": ("ok", "ready"), "running": ("busy", "installing"), "failed": ("bad", "failed")}.get(engine, ("", "not installed"))
+    chips = [("ok" if gpu else "bad", "GPU", gpu.split(",")[0] if gpu else "none: choose a GPU runtime"),
+             ("ok" if drive else "", "Drive", "connected" if drive else "not connected"),
+             (engine_chip[0], "Engine", engine_chip[1])]
+    board = "".join(f'<span class="ns-chip {cls}"><i></i>{label} <small>{esc(text)}</small></span>' for cls, label, text in chips)
+    return (f'<header class="ns ns-mast"><div class="ns-brand"><div class="ns-mark">{ARROW}</div><div>'
+            f'<h1 class="ns-word">Namma Space <span>Studio</span></h1>'
+            f'<div class="ns-tag">Phone videos in, a walkable 3D space with search and directions out.</div></div></div>'
+            f'<div class="ns-board">{board}{refresh}</div></header>')
+
+
+def section(number, title, state, body, note=""):
+    """state: todo | active | done"""
+    return (f'<section class="ns ns-step {state}"><div class="ns-num">{number:02d}</div>'
+            f'<h2 class="ns-title">{esc(title)}{f"<small>{esc(note)}</small>" if note else ""}</h2>'
+            f'<div class="ns-body">{body}</div></section>')
+
+
+def continued(body):
+    """More of the section above, from another cell (live parts refresh; parts you type into must not)."""
+    return f'<section class="ns ns-step ns-more"><div></div><div class="ns-body">{body}</div></section>'
+
+
+def notice(text, bad=False, detail=None):
+    return (f'<div class="ns-note{" bad" if bad else ""}"><div><p>{text}</p>'
+            + (f"<pre>{esc(detail)}</pre>" if detail else "") + "</div></div>")
+
+
+def engine(setup, drive, button=""):
+    """The GPU environment's install as one segment per setup step."""
+    steps, done, state = setup["steps"], set(setup["done"]), setup["state"]
+    current = next((s for s in steps if s not in done), None)
+    segments = "".join(f'<span class="{"done" if s in done else "now" if state == "running" and s == current else ""}"></span>' for s in steps)
+    bar = f'<div class="ns-segments" style="grid-template-columns: repeat({len(steps)}, 1fr)">{segments}</div>'
+    if state == "ready":
+        return ('<p class="ns-lede">Installed and checked on this GPU: gsplat, depth priors, camera solver, collision '
+                'fusion and the web viewer. It stays ready until this molab session ends.</p>')
+    if state == "running":
+        return (f'<p class="ns-lede">Installing the GPU engine. About 10 minutes when the compiled builds come from Drive, '
+                f'30 or more the first time. Choose your videos meanwhile.</p><div class="ns-plate">{bar}'
+                f'<div class="ns-engine-now"><span>{len(done)} of {len(steps)} done</span>'
+                f'<span>now: <b>{esc(current or "checks")}</b></span></div></div>')
+    if state == "failed":
+        return (f'<p class="ns-lede">The engine did not install. Retry once; if it fails again, download the setup '
+                f'log below and send it to the team.</p><div class="ns-plate"><div class="ns-row">{button}</div>{bar}</div>')
+    lede = ("Drive is connected: installing starts by itself." if drive else
+            "Connect Google Drive first (Files panel, <b>Remote storage</b>, <b>Google Drive</b>, then run the cell it "
+            "adds): compiled builds saved there make this ten times faster, and every result is backed up to it.")
+    return f'<p class="ns-lede">{lede}</p><div class="ns-plate"><div class="ns-row">{button}</div></div>'
+
+
+def walk(videos, checks):
+    """Videos as stops on the walk, in the order they are joined (file name order)."""
+    if not videos:
+        return ""
+    items = []
+    for k, (video, check) in enumerate(zip(videos, checks), 1):
+        join = ('<div class="ns-join">starts the walk</div>' if k == 1 else
+                f'<div class="ns-join">must begin where {esc(videos[k - 2]["name"])} ended</div>')
+        items.append(f'<li><span class="ns-stop">{k}</span><div><div class="ns-file">{esc(video["name"])}</div>'
+                     f'<div class="ns-meta">{size(video["bytes"])}</div>{join}</div><div>{check}</div></li>')
+    return f'<ol class="ns-walk">{"".join(items)}</ol>'
+
+
+def footage(folder, find, videos, checks, title, problem):
+    """Pick the videos: a Drive folder, then its videos as stops on the walk."""
+    lede = ('Put the videos of one place in one Google Drive folder, named in walking order '
+            '(<code>01_hall.mp4</code>, <code>02_lab.mp4</code>, ...). Each video must begin where the previous one '
+            'ended, so they join into one space. Recording guide: <code>docs/CAPTURE_SOP.md</code>.')
+    body = (f'<div class="ns-plate"><span class="ns-label">Google Drive folder</span>'
+            f'<div class="ns-row"><div class="ns-grow">{folder}</div>{find}</div>')
+    if problem:
+        body += notice(esc(problem), bad=True)
+    if videos:
+        body += walk(videos, checks)
+        body += f'<span class="ns-label" style="margin-top:18px">Name of the space</span><div class="ns-row"><div class="ns-grow">{title}</div></div>'
+        body += '<p class="ns-hint">Untick a video to leave it out. The name appears in the viewer and the browser tab.</p>'
+    return f'<p class="ns-lede">{lede}</p>{body}</div>'
+
+
+def build_head(button, ppisp, overrides):
+    lede = ('Copies the videos to the GPU, checks every stage on the first 20 seconds, then builds: frames, camera '
+            'positions, depth, splats, collision surface and the website. Around two hours for ten minutes of video; '
+            'you can close this tab. Everything finished is saved to Google Drive, so if molab stops, open this '
+            'notebook again and press <b>Build</b> with the same videos: it carries on from there.')
+    return (f'<p class="ns-lede">{lede}</p><div class="ns-row">{button}</div>'
+            f'<details class="ns-advanced"><summary>Advanced settings</summary><div class="ns-plate">{ppisp}'
+            f'<p class="ns-hint">Settings overrides (JSON), for experiments only:</p>{overrides}</div></details>')
+
+
+def _station_note(key, metrics):
+    if key == "frames":
+        return f"{metrics.get('selected', 0):,} frames"
+    if key == "sfm":
+        return f"{metrics.get('registered', 0):,} of {metrics.get('total', 0):,} placed"
+    if key == "priors":
+        return "metric depth" if metrics.get("metric_scale") else "no depth scale"
+    if key == "train":
+        return f"{metrics.get('gaussians', 0) / 1e6:.2f} M · {metrics.get('psnr', 0):.1f} dB"
+    if key == "mesh":
+        return f"{metrics.get('triangles', 0):,} triangles"
+    if key == "site":
+        walking = metrics.get("walking")
+        return f"{walking['walkableSquareMetres']:,} m² walkable" if walking else "free flight"
+    return ""
+
+
+def build_view(jobs_root):
+    """Everything the Build and Result sections show, read from the jobs folder (cheap: a few small files)."""
+    root = Path(jobs_root)
+    driver = read_json(root / "driver_status.json", {})
+    if not driver:
+        return None
+    job = Path(driver["job"]) if driver.get("job") else None
+    smoke = Path(driver["smoke_job"]) if driver.get("smoke_job") else None
+    status = read_json(job / "status.json", {}) if job else {}
+    receipts = {s: read_json(job / "stages" / f"{s}.json") for s in ("frames", "sfm", "priors", "train", "mesh", "export", "site")} if job else {}
+    smoke_state = read_json(smoke / "status.json", {}).get("state") if smoke else None
+    alive = session.running("namma.driver")
+    state = driver.get("state")
+    if state == "running" and not alive:
+        state = "stopped"
+    stations, active = [], None
+    for key, label, stages in STATIONS:
+        if key == "footage":
+            done = bool(job)
+            note = f"{len(driver.get('videos', []))} video{'s' if len(driver.get('videos', [])) != 1 else ''}"
+            now = not done
+        elif key == "check":
+            done = smoke_state == "finished" or bool(receipts.get("frames"))
+            note = "passed" if done else ""
+            now = bool(job) and not done
+        else:
+            done = all(receipts.get(s) for s in stages)
+            metrics = (receipts.get(stages[-1]) or {}).get("metrics", {}) if done else {}
+            note = _station_note(key, metrics) if done else ""
+            now = not done and status.get("stage") in stages
+        seconds = sum((receipts.get(s) or {}).get("seconds", 0) for s in stages)
+        if now and active is None and state in ("running", "failed", "stopped"):
+            active = key
+        stations.append({"key": key, "label": label, "done": done, "note": note,
+                         "time": duration(seconds) if done and seconds else ""})
+    finished = bool(receipts.get("site"))
+    warnings = [w for r in receipts.values() if r for w in r.get("metrics", {}).get("warnings", [])]
+    if state == "running" and active in ("footage", "check"):
+        message, progress = driver.get("step", ""), None
+    else:
+        message, progress = status.get("message", ""), status.get("progress")
+    previews = sorted((job / "train" / "previews").glob("*.jpg")) if job else []
+    return {"state": "finished" if finished else state, "title": driver.get("title"), "job": str(job) if job else None,
+            "job_id": driver.get("job_id"), "stations": stations, "active": active, "message": message, "progress": progress,
+            "elapsed": time.time() - driver.get("started", time.time()), "error": driver.get("error") or status.get("error"),
+            "warnings": warnings, "joins": ((receipts.get("sfm") or {}).get("metrics") or {}).get("videos", []),
+            "preview": str(previews[-1]) if previews else None, "receipts": receipts}
+
+
+def route(view):
+    """The build drawn as a route: a station per stage, the active one ringing."""
+    items = []
+    for s in view["stations"]:
+        cls = ""
+        if s["done"]:
+            cls = "done"
+        elif s["key"] == view["active"]:
+            cls = "failed" if view["state"] in ("failed", "stopped") else "now"
+        items.append(f'<li class="{cls}"><span class="ns-dot"></span><b>{esc(s["label"])}</b>'
+                     f'<em>{esc(s["note"])}</em><small>{esc(s["time"])}</small></li>')
+    progress = view["progress"]
+    bar = f'<div class="ns-bar"><span style="width:{progress * 100:.1f}%"></span></div>' if isinstance(progress, (int, float)) else ""
+    now = {"running": esc(view["message"] or "starting"), "finished": "Finished. Your space is ready below.",
+           "failed": "Stopped by an error (see below).",
+           "stopped": "The build process is gone (molab restarted?). Press <b>Build</b> again: it resumes from Drive."}.get(view["state"], "")
+    clock = f"running {duration(view['elapsed'])}" if view["state"] == "running" else ""
+    body = (f'<div class="ns-plate"><ol class="ns-route">{"".join(items)}</ol>'
+            f'<div class="ns-now"><p>{now}</p><span class="ns-clock">{clock}</span>{bar}</div>')
+    if len(view["joins"]) > 1:
+        rows = "".join(f'<span>{esc(j["name"])}</span><div class="ns-meter{" low" if j["fraction"] < 0.5 else ""}">'
+                       f'<span style="width:{j["fraction"] * 100:.0f}%"></span></div><span>{j["fraction"]:.0%} placed</span>'
+                       for j in view["joins"])
+        body += f'<div class="ns-joins">{rows}</div>'
+    body += "</div>"
+    for warning in view["warnings"]:
+        body += notice(esc(warning))
+    if view["state"] in ("failed", "stopped") and view["error"]:
+        body += notice("The build stopped. Press <b>Build</b> again to retry from where it stopped; if the same "
+                       "error returns, send the details to the team.", bad=True, detail=view["error"])
+    return body
+
+
+def result(view, site_bytes):
+    """The finished space: headline numbers, then how to put it online and tag places."""
+    r = {k: (v or {}).get("metrics", {}) for k, v in view["receipts"].items()}
+    walking = r["site"].get("walking") or {}
+    stats = [(f"{walking['walkableSquareMetres']:,} m²" if walking else "—", "walkable floor"),
+             (f"{r['train'].get('gaussians', 0) / 1e6:.2f} M", "splats"),
+             (f"{r['train'].get('psnr', 0):.1f} dB", "held-out PSNR"),
+             (f"{r['sfm'].get('registered', 0):,}", f"camera views from {len(r['frames'].get('videos', [])) or 1} video(s)")]
+    tiles = "".join(f"<div><b>{esc(value)}</b><span>{esc(label)}</span></div>" for value, label in stats)
+    entrance = (f'and a walking entrance where your first video starts. Scale is estimated from {esc(walking["scaleSource"])}; '
+                f'it is not surveyed.' if walking else
+                'but no walking entrance (see the build notes above): visitors fly freely instead of walking.')
+    return (f'<div class="ns-stats">{tiles}</div><p class="ns-lede">The download is a complete website '
+            f'({size(site_bytes)}): the viewer, your space, its collision surface, {entrance}</p>')
+
+
+PUBLISH = """<ol class="ns-steps">
+<li><div><b>Put it online.</b> In Cloudflare (free): <i>Workers &amp; Pages</i>, <i>Create</i>, <i>Pages</i>,
+<i>Upload assets</i>, name the project, then drop the downloaded zip. The address it gives is your live link.</div></li>
+<li><div><b>Tag places.</b> Open your live link with <code>?studio=1</code> at the end, add places and zones with
+<i>Tag places</i>, then <i>Export</i>. Upload that <code>venue.json</code> here to get the website with your places.</div></li>
+<li><div><b>Update.</b> In Cloudflare, <i>Create deployment</i> on the same project and drop the new zip. Visitors can
+then search, click places and get walking directions.</div></li>
+</ol>"""

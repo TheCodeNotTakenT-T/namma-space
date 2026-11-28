@@ -1,10 +1,9 @@
 import marimo
 
-__generated_with = "0.25.2"
+__generated_with = "0.26.0"
 app = marimo.App(width="medium")
 
 with app.setup:
-    import json
     import os
     import re
     import subprocess
@@ -25,61 +24,12 @@ with app.setup:
 
 
 @app.function
-def read_json(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-@app.function
 def tail(path, lines=25):
     try:
         text = Path(path).read_bytes()[-100000:].decode(errors="replace").replace("\r", "\n")
     except OSError:
         return ""
     return "\n".join([line for line in text.splitlines() if line.strip()][-lines:])
-
-
-@app.function
-def process_running(pattern):
-    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            if pattern.encode() in cmdline.read_bytes():
-                return True
-        except OSError:
-            continue
-    return False
-
-
-@app.function
-def drive_connected():
-    """molab's Remote storage cell caches the Google login in pydata-google-auth's credentials file."""
-    try:
-        import pydata_google_auth.cache
-        return os.path.exists(pydata_google_auth.cache.READ_WRITE._path)
-    except ImportError:
-        return False
-
-
-@app.function
-def ensure_gdrive_fork():
-    """PyPI gdrive_fsspec lacks the multi-chunk resumable-upload fix that multi-GB checkpoints need."""
-    import importlib.metadata
-    commit = "dd9bb3025b26091d4a29ac4e81cc3d88910203bd"
-    try:
-        if commit in (importlib.metadata.distribution("gdrive_fsspec").read_text("direct_url.json") or ""):
-            return "pinned gdrive_fsspec already installed"
-    except importlib.metadata.PackageNotFoundError:
-        pass
-    spec = f"gdrive_fsspec @ git+https://github.com/marimo-team/gdrive-fsspec@{commit}"
-    for cmd in ([sys.executable, "-m", "pip", "install", "--quiet", spec], ["uv", "pip", "install", "--python", sys.executable, spec]):
-        try:
-            if subprocess.run(cmd, capture_output=True, text=True).returncode == 0:
-                return "installed pinned gdrive_fsspec"
-        except FileNotFoundError:
-            continue
-    return "could not install the pinned gdrive_fsspec; large uploads may fail"
 
 
 @app.function
@@ -99,16 +49,20 @@ def list_jobs():
     return jobs
 
 
-@app.function
-def get_code():
-    """Clone (or fast-forward) the published repository's round2 branch; the venv and builds are kept."""
+@app.cell
+def _():
+    # The published round2 code, cloned on first open and fast-forwarded afterwards; the venv and builds are kept.
     if not (REPO_DIR / ".git").exists():
         REPO_DIR.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "clone", "-q", "--branch", BRANCH, REPO_URL, str(REPO_DIR)], check=True)
     else:
         subprocess.run(["git", "-C", str(REPO_DIR), "fetch", "-q", "origin", BRANCH], check=True)
         subprocess.run(["git", "-C", str(REPO_DIR), "checkout", "-q", "-B", BRANCH, f"origin/{BRANCH}"], check=True)
-    return subprocess.run(["git", "-C", str(REPO_DIR), "log", "-1", "--format=%h %s"], capture_output=True, text=True).stdout.strip()
+    sys.path.insert(0, str(REPO_DIR))
+    from namma import session
+    from namma.workspace import read_json
+    code = subprocess.run(["git", "-C", str(REPO_DIR), "log", "-1", "--format=%h %s"], capture_output=True, text=True).stdout.strip()
+    return code, read_json, session
 
 
 @app.cell
@@ -148,25 +102,21 @@ def _():
 
 
 @app.cell
-def _(quick):
+def _(code, quick, session):
     mo.stop(not quick.value)
-    if not drive_connected():
+    if not session.drive_connected():
         _out = mo.md("Connect Google Drive first (Files > Remote storage > Google Drive, run the inserted cell): "
                      "the compiled builds are cached there.")
-    elif process_running("namma.experiment"):
+    elif session.running("namma.experiment"):
         _out = mo.md("A test or experiment is already running; its progress is shown below.")
     else:
-        _fork = ensure_gdrive_fork()
-        try:
-            _code = get_code()
-            (ROOT / "logs").mkdir(parents=True, exist_ok=True)
-            with open(ROOT / "logs" / "launch.log", "ab") as _log:
-                subprocess.Popen([sys.executable, "-m", "namma.experiment", "selftest", "--root", str(ROOT)], cwd=REPO_DIR,
-                                 env={**os.environ, "PYTHONPATH": str(REPO_DIR)}, stdin=subprocess.DEVNULL, stdout=_log,
-                                 stderr=subprocess.STDOUT, start_new_session=True)
-            _out = mo.md(f"Quick test started with code `{_code}` ({_fork}). Progress appears below.")
-        except subprocess.CalledProcessError as _error:
-            _out = mo.md(f"Could not download the code: `{_error}`")
+        _fork = session.ensure_gdrive_fork()
+        (ROOT / "logs").mkdir(parents=True, exist_ok=True)
+        with open(ROOT / "logs" / "launch.log", "ab") as _log:
+            subprocess.Popen([sys.executable, "-m", "namma.experiment", "selftest", "--root", str(ROOT)], cwd=REPO_DIR,
+                             env={**os.environ, "PYTHONPATH": str(REPO_DIR)}, stdin=subprocess.DEVNULL, stdout=_log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        _out = mo.md(f"Quick test started with code `{code}` ({_fork}). Progress appears below.")
     _out
     return
 
@@ -179,14 +129,14 @@ def _():
 
 
 @app.cell
-def _(quick_refresh):
+def _(quick_refresh, read_json, session):
     quick_refresh
-    _st = read_json(ROOT / "selftest.json")
+    _st = read_json(ROOT / "selftest.json", {})
     if not _st:
         _view = mo.md("Quick test: not run in this session yet.")
     else:
         _state = _st.get("state")
-        if _state == "running" and not process_running("namma.experiment"):
+        if _state == "running" and not session.running("namma.experiment"):
             _state = "STOPPED (click 0 again)"
         _mins = int(((_st.get("finished") or time.time()) - _st.get("started", time.time())) // 60)
         _lines = [f"Quick test: **{str(_state).upper()}** · {_st.get('message', '')} · {_mins} min"]
@@ -209,11 +159,11 @@ def _():
 
 
 @app.cell
-def _(find_jobs):
+def _(find_jobs, session):
     jobs = []
     if not find_jobs.value:
         _note = "Connect Google Drive, then click **1. Find my jobs on Drive**."
-    elif not drive_connected():
+    elif not session.drive_connected():
         _note = "Google Drive is **not connected**: Files panel > Remote storage > Google Drive, run the cell it adds, then click 1 again."
     else:
         try:
@@ -237,37 +187,31 @@ def _(jobs):
 
 
 @app.cell
-def _(job, start, variants):
+def _(code, job, session, start, variants):
     mo.stop(not start.value)
     _problems = []
-    if not drive_connected():
+    if not session.drive_connected():
         _problems.append("Connect Google Drive (Files > Remote storage > Google Drive, run the inserted cell). "
                          "Without it nothing survives a molab stop.")
     if not job.value:
         _problems.append("Click **1. Find my jobs on Drive** and pick the job.")
     if not variants.value:
         _problems.append("Pick at least one setting.")
-    if process_running("namma.experiment"):
+    if session.running("namma.experiment"):
         _problems.append("An experiment is already running; its progress is shown below.")
     if _problems:
         _out = mo.md("\n".join(f"- {p}" for p in _problems))
     else:
-        _fork = ensure_gdrive_fork()
-        try:
-            _code = get_code()
-        except subprocess.CalledProcessError as _error:
-            _code = None
-            _out = mo.md(f"Could not download the code: `{_error}`")
-        if _code:
-            (ROOT / "logs").mkdir(parents=True, exist_ok=True)
-            _chosen = [v for v in VARIANTS if v in variants.value]
-            _env = {**os.environ, "PYTHONPATH": str(REPO_DIR)}
-            with open(ROOT / "logs" / "launch.log", "ab") as _log:
-                subprocess.Popen([sys.executable, "-m", "namma.experiment", "run", "--source-job", job.value, "--variants", *_chosen,
-                                  "--root", str(ROOT)], cwd=REPO_DIR, env=_env, stdin=subprocess.DEVNULL, stdout=_log,
-                                 stderr=subprocess.STDOUT, start_new_session=True)
-            _out = mo.md(f"Started `{', '.join(_chosen)}` on `{job.value}` with code `{_code}` ({_fork}). "
-                         "Progress appears below; it keeps running if this tab closes.")
+        _fork = session.ensure_gdrive_fork()
+        (ROOT / "logs").mkdir(parents=True, exist_ok=True)
+        _chosen = [v for v in VARIANTS if v in variants.value]
+        _env = {**os.environ, "PYTHONPATH": str(REPO_DIR)}
+        with open(ROOT / "logs" / "launch.log", "ab") as _log:
+            subprocess.Popen([sys.executable, "-m", "namma.experiment", "run", "--source-job", job.value, "--variants", *_chosen,
+                              "--root", str(ROOT)], cwd=REPO_DIR, env=_env, stdin=subprocess.DEVNULL, stdout=_log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        _out = mo.md(f"Started `{', '.join(_chosen)}` on `{job.value}` with code `{code}` ({_fork}). "
+                     "Progress appears below; it keeps running if this tab closes.")
     _out
     return
 
@@ -280,27 +224,27 @@ def _():
 
 
 @app.cell
-def _(refresh):
+def _(read_json, refresh, session):
     refresh
-    _st = read_json(ROOT / "status.json")
-    _parts = [mo.md("**Google Drive:** " + ("connected" if drive_connected() else
+    _st = read_json(ROOT / "status.json", {})
+    _parts = [mo.md("**Google Drive:** " + ("connected" if session.drive_connected() else
                     "NOT connected: Files panel > Remote storage > Google Drive, then run the cell it inserts."))]
     if not _st:
         _parts.append(mo.md("No experiment in this session yet."))
     else:
         _state = _st.get("state")
-        if _state == "running" and not process_running("namma.experiment"):
+        if _state == "running" and not session.running("namma.experiment"):
             _state = "STOPPED (the run is gone; click Start / resume to continue)"
         _elapsed = int(time.time() - _st.get("started", time.time()))
         _lines = [f"**{_state}** · `{_st.get('stage', '-')}` · {_st.get('message', '')}"
                   + f" · running {_elapsed // 3600} h {_elapsed % 3600 // 60:02d} min · code `{(_st.get('code') or '')[:7]}`"]
         _job_dir = Path(_st.get("job_dir", "/nonexistent"))
-        _pipe = read_json(_job_dir / "status.json")
+        _pipe = read_json(_job_dir / "status.json", {})
         if _pipe and "pipeline" in str(_st.get("stage")):
             _progress = _pipe.get("progress")
             _lines.append(f"Pipeline `{_job_dir.name}`: **{_pipe.get('state')}** · stage `{_pipe.get('stage') or '-'}` · {_pipe.get('message', '')}"
                           + (f" · **{_progress:.0%}**" if isinstance(_progress, (int, float)) else ""))
-        _backup = read_json(_job_dir / "backup_status.json")
+        _backup = read_json(_job_dir / "backup_status.json", {})
         if _backup:
             _lines.append(f"Drive backup: {_backup.get('state')}"
                           + (f", {_backup.get('uploaded_bytes', 0) / 2**30:.2f} GiB uploaded" if _backup.get("uploaded_bytes") else "")
@@ -337,9 +281,9 @@ def _():
 
 
 @app.cell
-def _(show_downloads):
+def _(read_json, show_downloads):
     mo.stop(not show_downloads.value)
-    _st = read_json(ROOT / "status.json")
+    _st = read_json(ROOT / "status.json", {})
     _items = []
     if _st.get("state") == "finished":
         _report = sorted(p for p in (ROOT / "report").glob("*") if p.is_file())

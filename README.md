@@ -1,26 +1,50 @@
 # Namma Space
 
-**One ordinary video of an indoor space becomes a photorealistic 3D room you can walk through in a web browser.**
+**Phone videos of an indoor space become a photorealistic 3D space you can walk through, search and get
+directions in, from a link in any browser.**
 Team ruakpeedkahem (rpk): Akarsh Shrivastav, Mayan S Hiremath, NIT Goa · Techfest 2026-27, IIT Bombay.
 
 - **Live app:** https://namma-space-7ny.pages.dev/ opens straight into the room: WASD to walk, drag to look,
   `/` to search, `M` for the bird's-eye view. Best in a desktop browser using its dedicated GPU.
   The Round 1 version stays at https://round1.namma-space-7ny.pages.dev/
-- **Capture SOP:** [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md)
+- **Capture SOP:** [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md) (one video per room, or several that join into a floor)
 - **Sample data:** [tests/sample/](tests/sample/) (30 s of our classroom capture)
 
 ```
-video ──> keyframes ──> camera poses ──> depth/normal priors ──> Gaussian splat ──> collision mesh ──> package
-          (PyAV,         (COLMAP via       (MoGe-2, aligned to     (gsplat, MCMC,     (TSDF of rendered     (splat PLY + GLB
-           sharpness +    pycolmap, CPU)    SfM, metric scale)      30,000 steps)      depth, Open3D)        + hashes)
-           optical flow)
-                                     all on a free Molab GPU, every stage backed up to Google Drive
-                                                              │
-                                                              v
-                       viewer/: import ──> browser viewer (Aholo) with first-person walking ──> static website
+videos ──> keyframes ──> camera poses ──> depth/normal ──> Gaussian ──> collision ──> website
+ (one or    (PyAV,        (COLMAP via      priors           splats       surface       (viewer, splats,
+  several,   sharpness +   pycolmap, CPU;   (MoGe-2,         (gsplat,     (TSDF of      collision, walking
+  joined)    flow)         one camera per   metric scale)    MCMC)        rendered      entrance, places)
+                           video)                                         depth)
+            all in the Namma Space Studio notebook on a free Molab GPU, every stage backed up to Google Drive
 ```
 
-## Round 2: places, search and navigation
+## Build a space (no coding)
+
+You need a Google account with Drive and a free [Molab](https://molab.marimo.io) account.
+
+1. **Record** following [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md). Several videos join into one space when
+   each starts where the previous one ended. Name them in walking order (`01_hallway.mp4`, `02_room_a.mp4`)
+   and put them in one Google Drive folder.
+2. **Open the studio:** on Molab, create a notebook from [`notebooks/namma_space.py`](notebooks/namma_space.py),
+   choose a **GPU** runtime and connect Google Drive (Files panel, *Remote storage*, *Google Drive*, then run the
+   cell it adds).
+3. **01 Engine** installs itself once Drive is connected: about 10 minutes when compiled builds saved on Drive
+   by an earlier session can be reused, longer the first time.
+4. **02 Footage:** type the Drive folder and press **Find videos**. The videos appear as stops on a walk, in
+   the order they will be joined; name the space.
+5. **03 Build:** press **Build the space**. A route shows each stage as it runs (frames, cameras, depth,
+   splats, collision, website) with live numbers and training previews, and names any video that did not
+   join the others. You can close the tab. If Molab stops, open the notebook again and press **Build** with
+   the same videos: finished work comes back from Drive.
+6. **04 Your space:** download the website (one zip). Put it online for free: Cloudflare, *Workers & Pages*,
+   *Create*, *Pages*, *Upload assets*, drop the zip. The link opens straight into walking at the start of your
+   first video.
+7. **Tag places:** open your link with `?studio=1`, add places and zones with **Tag places**, **Export**
+   `venue.json`, upload it in **04 Your space** and redeploy the new zip. Visitors can now search, click places
+   and follow walking directions.
+
+## Places, search and navigation (Round 2)
 
 - **Tag places and zones** in the browser: click a spot in the room, or click the corners of a floor area.
   Places are stored in `venue.json` next to the scene, in the scene's own coordinates.
@@ -35,36 +59,28 @@ video ──> keyframes ──> camera poses ──> depth/normal priors ──>
 
 Details, module map and tests: [viewer/README.md](viewer/README.md).
 
+## How the website is made
+
+The pipeline's last stage packages the space with the viewer's own tools, so a non-technical user never sees a
+3D file: `viewer/scripts/scene-pipeline.py` checks the result and compresses the splats for the browser,
+`viewer/scripts/walking-setup.mjs` finds the floor and places the walking entrance where the first video
+started (using the viewer's own floor-alignment and navigation code), and `viewer/scripts/package-aholo-scene.mjs`
+writes the site. Scale comes from the depth model when it agrees with how high the phone was held, otherwise
+from that height (~1.45 m); it is an estimate, not a survey. If no entrance can be found the site still opens
+for free flight and the studio says why.
+
 ## Repository layout
 
 | Path | What it is |
 | --- | --- |
-| `notebooks/namma_space.py` | The marimo notebook you open on Molab: Get code, Run setup, Start |
-| `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-2, self-checks |
-| `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, plus `backup` (Drive), `driver`, `pipeline`, `gpu_check` |
+| `notebooks/namma_space.py` | **Namma Space Studio**: the marimo notebook you open on Molab (engine, footage, build, your space) |
+| `notebooks/quality_experiment.py` | Retrains a finished space under several settings and compares them side by side |
+| `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-2, Node.js, the built viewer, self-checks |
+| `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check` |
 | `env/` | Locked Python requirements and the one gsplat patch |
-| `viewer/` | Browser viewer, importer and static-demo packager ([viewer/README.md](viewer/README.md)) |
-| `tests/` | Local end-to-end pipeline test (stand-in renderer) and the sample clip |
-| `docs/` | Molab details ([MOLAB_SETUP.md](docs/MOLAB_SETUP.md)) and the capture SOP |
-
-## Reproduce the room
-
-You need a Google account with Drive and a free [Molab](https://molab.marimo.io) account (NVIDIA GPU runtime).
-
-1. **Capture** a room following [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md), or use
-   [`tests/sample/classroom_30s.mp4`](tests/sample/). Upload the video to Google Drive.
-2. **Open the notebook:** create a Molab notebook from `notebooks/namma_space.py` and select a GPU.
-3. **1. Get code** clones this repository into `/marimo/namma-space`.
-4. **2. Run setup** installs the pinned environment and runs real GPU checks; wait for **overall PASS**. The first
-   setup compiles gsplat's CUDA kernels (about an hour on Molab's RTX PRO 6000) and saves the build to your
-   Drive, so later sessions restore it in seconds. Logs: `setup-logs/<time>/`.
-5. **Connect Google Drive:** Files panel > *Remote storage* > *Google Drive*, then run the cell it inserts.
-6. **Reconstruct:** enter the video path inside My Drive (e.g. `NammaSpace/classroom_30s.mp4`) and click
-   **3. Start**. A 20-second smoke test runs first, then the full job. Progress, a photo | render | depth preview
-   and the log appear in the notebook. Everything finished is copied to `NammaSpaceBackups/` on Drive and
-   verified; if Molab stops, run steps 3–6 again and the job resumes from Drive.
-7. **Download** `NammaSpaceBackups/<job>/<n>-download-<id>/` from Drive and open it in the viewer
-   ([viewer/README.md](viewer/README.md)): import, look around, set the floor and scale, walk, and package a website.
+| `viewer/` | Browser viewer, importer, automatic walking setup and site packager ([viewer/README.md](viewer/README.md)) |
+| `tests/` | Local end-to-end pipeline test (stand-in renderer, two joined clips) and the sample clip |
+| `docs/` | Capture SOP and Molab details ([MOLAB_SETUP.md](docs/MOLAB_SETUP.md)) |
 
 Measured on Molab for our 4 min 47 s classroom video (613 keyframes): frame selection 12 min, camera poses
 32 min, depth priors 3.5 min, training 14 min, mesh and export 1 min. Result: all 613 frames posed at 1.0 px
@@ -75,21 +91,24 @@ collision mesh; 24 MB web model.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # Linux, Python 3.12
+(cd viewer && PATH="../.venv/bin:$PATH" npm ci && PATH="../.venv/bin:$PATH" npm run build)
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test
-cd viewer && npm ci && npm test && python3 test/scene-pipeline.test.py
+cd viewer && npm test && python3 test/scene-pipeline.test.py
 ```
 
-The pipeline test runs every stage on the clip with a small stand-in renderer instead of gsplat, kills training
-after its first checkpoint, resumes it, checks the export format, backs up to a local folder standing in for
-Drive, restores into a fresh job and checks that finished stages are not repeated. It tests the plumbing, not
-image quality.
+The pipeline test cuts the clip into two overlapping videos, as if filmed in two goes that meet at a doorway,
+and checks that they join one camera solve with a camera model each. It runs every stage with a small stand-in
+renderer instead of gsplat, kills training after its first checkpoint and resumes it, checks the export format
+and the website, backs up to a local folder standing in for Drive, restores into a fresh job and checks that
+finished stages are not repeated. It tests the plumbing, not image quality.
 
 ## Settings that matter
 
-Defaults (`namma/config.py`) are the ones that produced the Round 1 room. Options:
+Defaults (`namma/config.py`) are the ones that produced the Round 1 room. Options (the studio's **Advanced
+settings** take them as JSON):
 
 - `train.ppisp = true`: NVIDIA PPISP models each frame's exposure, vignetting, colour and camera response
-  during training instead of a simple per-frame colour fix (setup compiles it; see below).
+  during training instead of a simple per-frame colour fix (the studio has a checkbox for it).
 - `train.strategy = "default"`: original 3DGS densification, grows past 1M Gaussians.
 - `priors.image_long_side = 3840`: 4K training images from 4K video (not yet run on a GPU).
 
@@ -97,16 +116,14 @@ Every training run reports two scores on held-out photos: **PSNR** of the plain 
 web viewer shows, and **colour-matched PSNR** after the best colour map onto the photo, which ignores
 exposure differences and measures detail and geometry.
 
-## Compare settings on a finished room
+## Compare settings on a finished space
 
-[`notebooks/quality_experiment.py`](notebooks/quality_experiment.py) retrains a finished room under several
+[`notebooks/quality_experiment.py`](notebooks/quality_experiment.py) retrains a finished space under several
 settings on its saved frames, camera solve and depth priors, and renders held-out photos from every result
-side by side (`python -m namma.experiment`, `python -m namma compare`). Each result is also a room you can
-import into the viewer. Its **0. Quick GPU test** button (`python -m namma.experiment selftest`, about 15
-minutes) first runs `tests/run_local_experiment.py` on the bundled clip on the cloud GPU: two tiny rooms,
-one killed and resumed, and a report, with a local folder standing in for Drive. On a laptop that cannot
-compile gsplat, `--small` runs the same test with the stand-in renderer `tests/fake_gsplat.py`, so it checks
-PPISP and the experiment flow but not gsplat.
+side by side (`python -m namma.experiment`, `python -m namma compare`). Its **0. Quick GPU test** button
+(`python -m namma.experiment selftest`, about 15 minutes) first runs `tests/run_local_experiment.py` on the
+bundled clip on the cloud GPU. On a laptop that cannot compile gsplat, `--small` runs the same test with the
+stand-in renderer `tests/fake_gsplat.py`, so it checks PPISP and the experiment flow but not gsplat.
 
 ## Licences
 

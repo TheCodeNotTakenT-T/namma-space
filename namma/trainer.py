@@ -52,11 +52,13 @@ class Frame:
     image: torch.Tensor      # [H, W, 3] uint8 (CPU)
     depth: Optional[torch.Tensor] = None    # [H, W] float16 metres (0 = invalid)
     normal: Optional[torch.Tensor] = None   # [H, W, 3] float16, camera frame, facing the camera
+    camera: int = 0                         # which video's camera model (0, 1, ...), for PPISP's per-camera terms
 
 
 def load_dataset(ws, with_priors=True):
     rec = pycolmap.Reconstruction(ws.dataset / "sparse")
     images = sorted((img for img in rec.images.values() if img.has_pose), key=lambda img: img.name)
+    camera_index = {camera_id: i for i, camera_id in enumerate(sorted(rec.cameras))}
 
     def load(img):
         cam = rec.cameras[img.camera_id]
@@ -67,7 +69,8 @@ def load_dataset(ws, with_priors=True):
         w2c[:3, 3] = np.asarray(pose.translation)
         rgb = cv2.cvtColor(cv2.imread(str(ws.dataset / "images" / img.name)), cv2.COLOR_BGR2RGB)
         frame = Frame(img.name, torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32),
-                      torch.from_numpy(np.linalg.inv(w2c)).float(), rgb.shape[1], rgb.shape[0], torch.from_numpy(rgb))
+                      torch.from_numpy(np.linalg.inv(w2c)).float(), rgb.shape[1], rgb.shape[0], torch.from_numpy(rgb),
+                      camera=camera_index[img.camera_id])
         prior = ws.priors / f"{img.name}.npz"
         if with_priors and prior.exists():
             data = np.load(prior)
@@ -213,7 +216,8 @@ class Trainer:
         self.isp, self.isp_opts, self.isp_scheds, self.frozen, self._pixel_cache = None, [], [], False, {}
         if self.tc.ppisp:
             from ppisp import PPISP, PPISPConfig
-            self.isp = PPISP(num_cameras=1, num_frames=n, config=PPISPConfig(controller_activation_ratio=PPISP_CONTROLLER_START)).to(device)
+            self.isp = PPISP(num_cameras=1 + max(f.camera for f in self.frames), num_frames=n,
+                             config=PPISPConfig(controller_activation_ratio=PPISP_CONTROLLER_START)).to(device)
             self.isp_opts = self.isp.create_optimizers()
             self.isp_scheds = self.isp.create_schedulers(self.isp_opts, max_optimization_iters=self.tc.steps)
         start = min(500, self.tc.steps // 10)
@@ -313,7 +317,7 @@ class Trainer:
     def apply_isp(self, rgb, frame, index=None):
         """PPISP on a [1, H, W, 3] render: a training frame's own corrections, or (index None) the controller's prediction."""
         return self.isp(rgb=rgb[0], pixel_coords=self._pixels(frame), resolution=(frame.width, frame.height),
-                        camera_idx=0, frame_idx=index)[None]
+                        camera_idx=frame.camera, frame_idx=index)[None]
 
     def train_step(self):
         tc, step = self.tc, self.step

@@ -11,7 +11,7 @@ This module uses only the standard library (plus gdrive_fsspec inside upload/res
 
     python -m namma.backup upload  --job DIR --remote NammaSpaceBackups/<job>
     python -m namma.backup restore --job DIR --remote NammaSpaceBackups/<job>
-    python -m namma.backup fetch   --job DIR --video "<path on Drive>"
+    python -m namma.backup fetch   --video "<path on Drive>" --to FILE
 """
 import argparse
 import fcntl
@@ -27,12 +27,14 @@ from pathlib import Path
 from namma.workspace import read_json, sha256_file, write_json
 
 BLOCK = 64 * 2 ** 20
+VIDEO_TYPES = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
 STAGE_FILES = {  # what each finished stage contributes to a restore (paths relative to the job)
     "frames": ["frames/images", "frames/frame_metrics.csv"],
     "sfm": ["sfm/sparse", "sfm/undistorted/images", "sfm/undistorted/sparse", "sfm/database.db"],
     "priors": ["dataset/sparse", "dataset/priors_scales.json"],  # MoGe maps are recomputed (repair mode)
     "mesh": ["mesh/room.glb"],
     "export": ["export/DOWNLOAD_THIS"],
+    "site": ["site"],  # site.zip goes to Drive as a plain file for downloading, and is remade from site/
 }
 
 
@@ -265,25 +267,37 @@ def restore(job_dir, remote, fs_spec="drive"):
     return {"restored": restored}
 
 
-def fetch_video(job_dir, remote_video, fs_spec="drive"):
-    """Copy the source video from Drive into the job (sessions start empty)."""
-    from namma.workspace import Workspace
-    ws = Workspace(job_dir)
+def fetch_video(remote_video, target, fs_spec="drive", progress=None):
+    """Copy a video from Drive to `target` (sessions start empty); progress(bytes_done, bytes_total)."""
     fs, prefix = drive_fs(fs_spec)
     remote = prefix + remote_video.strip("/")
-    info = fs.info(remote)
-    target = ws.input / ("video" + Path(remote).suffix.lower())
-    if target.exists() and target.stat().st_size == int(info["size"]):
-        return {"video": str(target), "bytes": target.stat().st_size, "cached": True}
+    total = int(fs.info(remote)["size"])
+    target = Path(target)
+    if target.exists() and target.stat().st_size == total:
+        return {"video": str(target), "bytes": total, "cached": True}
+    target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".part")
     done = 0
     with fs.open(remote, "rb", block_size=BLOCK) as src, open(tmp, "wb") as dst:
         while chunk := src.read(BLOCK):
             dst.write(chunk)
             done += len(chunk)
-            write_json(ws.root / "fetch_status.json", {"bytes": done, "total": int(info["size"]), "time": time.time()})
+            if progress:
+                progress(done, total)
     tmp.replace(target)
-    return {"video": str(target), "bytes": done, "md5": info.get("md5Checksum"), "cached": False}
+    return {"video": str(target), "bytes": done, "cached": False}
+
+
+def list_videos(folder, fs_spec="drive"):
+    """Videos in a Drive folder, or in a folder on this machine (an absolute path), sorted by name: the order
+    they are walked in. `path` is what namma.driver takes (a Drive path, or a local file with --local)."""
+    if folder.startswith("/"):
+        entries = [{"path": str(p), "name": p.name, "bytes": p.stat().st_size} for p in Path(folder).iterdir() if p.is_file()]
+    else:
+        fs, prefix = drive_fs(fs_spec)
+        entries = [{"path": e["name"][len(prefix):], "name": e["name"].rstrip("/").rsplit("/", 1)[-1], "bytes": int(e.get("size") or 0)}
+                   for e in fs.ls(prefix + folder.strip("/"), detail=True) if e.get("type") != "directory"]
+    return sorted((v for v in entries if v["name"].lower().endswith(VIDEO_TYPES)), key=lambda v: v["name"].lower())
 
 
 def cache_sync(local_dir, remote, direction, fs_spec="drive"):
@@ -319,23 +333,24 @@ def main(argv=None):
         p.add_argument("--dir", default="/opt/namma-cache")
         p.add_argument("--remote", default="NammaSpaceBackups/_build-cache")
         p.add_argument("--fs", default="drive")
-    for name in ("upload", "restore", "fetch"):
+    for name in ("upload", "restore"):
         p = sub.add_parser(name)
         p.add_argument("--job", required=True)
+        p.add_argument("--remote", required=True)
         p.add_argument("--fs", default="drive", help="'drive' or local:/folder for tests")
-        if name == "fetch":
-            p.add_argument("--video", required=True)
-        else:
-            p.add_argument("--remote", required=True)
         if name == "upload":
             p.add_argument("--once", action="store_true")
+    fetch = sub.add_parser("fetch")
+    fetch.add_argument("--video", required=True)
+    fetch.add_argument("--to", required=True)
+    fetch.add_argument("--fs", default="drive")
     args = parser.parse_args(argv)
     if args.command in ("cache-push", "cache-pull"):
         print(json.dumps(cache_sync(args.dir, args.remote, args.command.split("-")[1], args.fs)))
         return 0
     if args.command == "upload":
         return upload_loop(args.job, args.remote, args.fs, args.once)
-    result = restore(args.job, args.remote, args.fs) if args.command == "restore" else fetch_video(args.job, args.video, args.fs)
+    result = restore(args.job, args.remote, args.fs) if args.command == "restore" else fetch_video(args.video, args.to, args.fs)
     print(json.dumps(result))
     return 0
 

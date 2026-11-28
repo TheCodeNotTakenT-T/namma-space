@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {BufferGeometry, BufferAttribute, Mesh, MeshBasicMaterial, Color, Raycaster, Vector2, Vector3 as ViewVector3} from '@manycore/aholo-viewer';
 import {buildNavigation} from '../src/navigation.js';
-import {floorAlignment} from '../src/scene-alignment.js';
+import {floorAlignment, walkingFrame} from '../src/scene-alignment.js';
 import {TriangleBVH} from '../src/bvh.js';
 import {cameraBasis, screenRay} from '../src/projection.js';
 import {WALK_PROFILE, sceneIdentity, validateWalk, loadWalk, saveWalk} from './saved-walk.js';
@@ -142,12 +142,9 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
   async function build(){
     invalidate();const token=generation;button('build').disabled=true;say('Building constrained walking surfaces…');
     try{
-      rawToNav=new THREE.Matrix4().compose(new THREE.Vector3(),alignment.quaternion,new THREE.Vector3(scale,scale,scale));
-      const origin=alignment.origin.clone().applyMatrix4(rawToNav);rawToNav.setPosition(origin.negate());navToRaw.copy(rawToNav).invert();
-      const aligned=new THREE.Group();aligned.add(root.clone(true));aligned.applyMatrix4(rawToNav);aligned.updateMatrixWorld(true);
-      const box=new THREE.Box3().setFromObject(aligned),size=box.getSize(new THREE.Vector3());
-      if(size.x>40||size.z>40)throw Error('Scale makes this room exceed 40 metres. Check endpoints and outliers.');
-      const nav=await buildNavigation(aligned);if(token!==generation){nav.dispose();return false;}navigation=nav;bounds=box;
+      const frame=walkingFrame(root,alignment,scale),aligned=frame.aligned;
+      rawToNav=frame.rawToNav;navToRaw=frame.navToRaw;
+      const nav=await buildNavigation(aligned);if(token!==generation){nav.dispose();return false;}navigation=nav;bounds=frame.bounds;
       mapPoints=[];aligned.traverse(o=>{if(!o.isMesh)return;const a=o.geometry.attributes.position;for(let i=0;i<a.count;i+=12){const p=new THREE.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);mapPoints.push(p);}});
       mapDirty=true;drawMap();say('Walking surfaces generated, not validated. Inspect coverage, check the review box, then choose a start.');
       return true;

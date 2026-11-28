@@ -1,5 +1,7 @@
-"""Pick sharp, well-overlapping frames from a video (PyAV BSD-3, OpenCV Apache-2.0).
+"""Pick sharp, well-overlapping frames from each video (PyAV BSD-3, OpenCV Apache-2.0).
 
+Frames are named after their video and position, v01_000123.jpg, so sorting the names keeps the
+walking order across videos (the camera solve matches neighbours in that order, joins included).
 Pass 1 decodes every frame at reduced size and measures
   sharpness = sqrt(var(Laplacian) * mean(Sobel^2)), relative to its +-1 s rolling median, and
   motion    = median forward/backward-checked Lucas-Kanade flow, as a fraction of the width.
@@ -116,7 +118,7 @@ def select(rows, fps, cfg, min_gap):
     return chosen, cum
 
 
-def export(video, wanted, out_dir, quality):
+def export(video, wanted, out_dir, quality, prefix):
     out_dir.mkdir(parents=True, exist_ok=True)
     wanted = set(wanted)
     params = [cv2.IMWRITE_JPEG_QUALITY, quality]
@@ -126,7 +128,7 @@ def export(video, wanted, out_dir, quality):
         futures = []
         for i, frame in enumerate(container.decode(stream)):
             if i in wanted:
-                path = out_dir / f"frame_{i:06d}.jpg"
+                path = out_dir / f"{prefix}_{i:06d}.jpg"
                 futures.append(pool.submit(cv2.imwrite, str(path), cv2.cvtColor(_rgb(frame), cv2.COLOR_RGB2BGR), params))
             if i >= max(wanted):
                 break
@@ -135,31 +137,44 @@ def export(video, wanted, out_dir, quality):
         raise RuntimeError("Writing selected frames failed")
 
 
-def run(ws, cfg, video):
-    fc = cfg.frames
-    ws.status(stage="frames", message="Measuring sharpness and motion of every frame")
-    rows, fps = analyse(video, fc, lambda i, n: ws.status(progress=i / n if n else None))
+def keyframes(ws, fc, video, prefix, progress):
+    """Choose and write one video's keyframes; returns its frame table and summary."""
+    rows, fps = analyse(video["path"], fc, progress)
     if len(rows) < 10:
-        raise RuntimeError(f"Only {len(rows)} frames decoded from {video}")
+        raise RuntimeError(f"Only {len(rows)} frames decoded from {video['name']}")
     min_gap = fc.min_gap
     chosen, cum = select(rows, fps, fc, min_gap)
     while len(chosen) > fc.max_frames:
         min_gap *= 1.25
         chosen, cum = select(rows, fps, fc, min_gap)
-    images = ws.frames / "images"
-    for old in images.glob("*.jpg"):
-        old.unlink()
-    ws.status(message=f"Writing {len(chosen)} full-resolution frames", progress=None)
-    export(video, [rows[j]["idx"] for j in chosen], images, fc.jpeg_quality)
+    ws.status(message=f"{video['name']}: writing {len(chosen)} full-resolution frames", progress=None)
+    export(video["path"], [rows[j]["idx"] for j in chosen], ws.frames / "images", fc.jpeg_quality, prefix)
     selected = set(chosen)
-    with open(ws.frames / "frame_metrics.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()) + ["selected"])
-        writer.writeheader()
-        for j, r in enumerate(rows):
-            writer.writerow({**r, "selected": int(j in selected)})
+    for j, r in enumerate(rows):
+        r.update(video=prefix, selected=int(j in selected))
     gaps = np.diff(cum[chosen]) if len(chosen) > 1 else np.array([0.0])
     duration = rows[-1]["t"] - rows[0]["t"]
-    return {"decoded_frames": len(rows), "video_fps": fps, "selected": len(chosen),
-            "selected_per_second": round(len(chosen) / duration, 3) if duration else None, "min_gap_used": min_gap,
-            "median_shift": float(np.median(gaps)), "gaps_over_2_5x_shift": int((gaps > 2.5 * fc.shift).sum()),
-            "median_rel_sharpness": float(np.median([rows[j]["rel_sharp"] for j in chosen]))}
+    return rows, {"video": prefix, "name": video["name"], "decoded_frames": len(rows), "video_fps": fps,
+                  "seconds": round(duration, 1), "selected": len(chosen),
+                  "selected_per_second": round(len(chosen) / duration, 3) if duration else None, "min_gap_used": min_gap,
+                  "median_shift": float(np.median(gaps)), "gaps_over_2_5x_shift": int((gaps > 2.5 * fc.shift).sum()),
+                  "median_rel_sharpness": float(np.median([rows[j]["rel_sharp"] for j in chosen]))}
+
+
+def run(ws, cfg, videos):
+    fc = cfg.frames
+    for old in (ws.frames / "images").glob("*.jpg"):
+        old.unlink()
+    table, summaries = [], []
+    for k, video in enumerate(videos):
+        ws.status(stage="frames", message=f"{video['name']}: measuring sharpness and motion of every frame")
+        rows, summary = keyframes(ws, fc, video, f"v{k + 1:02d}",
+                                  lambda i, n, k=k: ws.status(progress=(k + (i / n if n else 0)) / len(videos)))
+        table += rows
+        summaries.append(summary)
+    with open(ws.frames / "frame_metrics.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(table[0].keys()))
+        writer.writeheader()
+        writer.writerows(table)
+    return {"decoded_frames": sum(s["decoded_frames"] for s in summaries), "selected": sum(s["selected"] for s in summaries),
+            "seconds": round(sum(s["seconds"] for s in summaries), 1), "videos": summaries}

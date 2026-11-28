@@ -100,10 +100,11 @@ def extract_archive(source, target):
         z.extractall(target)
 
 
-def import_scene(geometry, model=None, backup=None, title="Imported room"):
-    identity = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
-    job = ROOT / "data/scene-imports" / identity
-    scene = ROOT / "data/scene-library" / identity
+def import_scene(geometry, model=None, backup=None, title="Imported room", data=ROOT / "data", identity=None):
+    """Import into <data>/scene-library/<identity>/ (the viewer's library; the pipeline passes its job folder)."""
+    identity = identity or datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+    job = Path(data) / "scene-imports" / identity
+    scene = Path(data) / "scene-library" / identity
     job.mkdir(parents=True)
     state = {"status": "verifying", "title": title, "id": identity}
     def save():
@@ -205,8 +206,10 @@ def main():
     parser.add_argument("--model", type=Path)
     parser.add_argument("--backup", type=Path)
     parser.add_argument("--title", default="Imported room")
+    parser.add_argument("--data", type=Path, default=ROOT / "data", help="folder holding scene-library/ and scene-imports/")
+    parser.add_argument("--id", help="scene id (default: time and a random suffix)")
     args = parser.parse_args()
-    import_scene(args.geometry, args.model, args.backup, args.title)
+    import_scene(args.geometry, args.model, args.backup, args.title, args.data, args.id)
 
 
 if __name__ == "__main__":

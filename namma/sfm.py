@@ -1,9 +1,12 @@
 """Camera poses with pycolmap (BSD-3), CPU SIFT only.
 
 COLMAP's GPU SIFT is SiftGPU, licensed for non-profit research only, so it is never used here; the
-PyPI pycolmap wheel has no CUDA, which guarantees that. Matching is sequential (video order) plus a
-quadratic long-range pass and, if the vocabulary tree can be fetched, loop detection. The global
-mapper runs first; the incremental mapper is tried when too few frames register.
+PyPI pycolmap wheel has no CUDA, which guarantees that. Each video gets its own camera model (two
+phones, two lenses). Matching is sequential in walking order, so the end of one video is matched with
+the start of the next, plus a quadratic long-range pass and, if the vocabulary tree can be fetched,
+loop detection (revisits, also across videos). The global mapper runs first; the incremental mapper
+is tried when too few frames register. The receipt reports how much of every video was placed, so a
+video that does not connect to the others is named.
 """
 import shutil
 import urllib.request
@@ -98,15 +101,20 @@ def run(ws, cfg):
         shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
     db = ws.sfm / "database.db"
 
-    ws.status(stage="sfm", message=f"Extracting SIFT features from {len(names)} frames (CPU)", progress=None)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = sc.camera_model
     extraction = pycolmap.FeatureExtractionOptions()
     extraction.use_gpu = False
     extraction.max_image_size = sc.max_image_size
     extraction.sift.max_num_features = sc.max_features
-    pycolmap.extract_features(db, images, image_names=names, camera_mode=pycolmap.CameraMode.SINGLE,
-                              reader_options=reader, extraction_options=extraction, device=pycolmap.Device.cpu)
+    videos = {}  # v01 -> its frames; one extraction (so one camera model) per video
+    for name in names:
+        videos.setdefault(name.split("_", 1)[0], []).append(name)
+    for k, members in enumerate(videos.values(), 1):
+        ws.status(stage="sfm", message=f"Extracting SIFT features: video {k}/{len(videos)}, {len(members)} frames (CPU)",
+                  progress=None)
+        pycolmap.extract_features(db, images, image_names=members, camera_mode=pycolmap.CameraMode.SINGLE,
+                                  reader_options=reader, extraction_options=extraction, device=pycolmap.Device.cpu)
 
     matching = pycolmap.FeatureMatchingOptions()
     matching.use_gpu = False
@@ -166,11 +174,24 @@ def run(ws, cfg):
         raise RuntimeError(f"Only {summary['registered']}/{len(names)} frames got a camera pose "
                            f"({summary['fraction']:.0%} < {sc.min_registered:.0%}). The video may move too fast, "
                            f"be blurry, or lack texture. Details: {summary}")
+    placed = {image.name for image in rec.images.values() if image.has_pose}
+    labels = [v["name"] for v in ws.job.get("videos", [])]
+    per_video = []
+    for k, (prefix, members) in enumerate(videos.items()):
+        count = sum(name in placed for name in members)
+        per_video.append({"video": prefix, "name": labels[k] if k < len(labels) else prefix, "frames": len(members),
+                          "placed": count, "fraction": round(count / len(members), 3)})
     warnings = []
     if summary["fraction"] < sc.warn_registered:
         warnings.append(f"Only {summary['registered']}/{len(names)} frames ({summary['fraction']:.0%}) got a camera pose; "
-                        "parts of the room seen only in the other frames will be missing.")
-        ws.log("WARNING " + warnings[-1])
+                        "parts of the space seen only in the other frames will be missing.")
+    if len(per_video) > 1:
+        for v in per_video:
+            if v["fraction"] < 0.5:
+                warnings.append(f"{v['name']} did not join the others ({v['fraction']:.0%} of its frames placed). "
+                                "Record it again starting where the previous video ended (docs/CAPTURE_SOP.md).")
+    for warning in warnings:
+        ws.log("WARNING " + warning)
     level = level_and_center(rec)
     sparse = ws.sfm / "sparse"
     sparse.mkdir()
@@ -182,4 +203,4 @@ def run(ws, cfg):
     pycolmap.undistort_images(ws.sfm / "undistorted", sparse, images, output_type="COLMAP",
                               undistort_options=undistort, jpeg_quality=95)
     return {"mapper": mapper, **summary, **level, "candidates": {k: _summary(v, len(names)) for k, v in candidates.items()},
-            "loop_detection": bool(vocab), "warnings": warnings}  # outlier cameras are dropped by trainer.load_dataset
+            "videos": per_video, "loop_detection": bool(vocab), "warnings": warnings}  # trainer.load_dataset drops outlier cameras

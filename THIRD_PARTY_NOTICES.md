@@ -16,7 +16,8 @@ pipeline allows commercial use.
 | [Open3D](https://github.com/isl-org/Open3D) 0.19 | TSDF fusion of rendered depth into the collision mesh | MIT |
 | [PyTorch](https://github.com/pytorch/pytorch) 2.11 | Training runtime | BSD-3-Clause |
 | [OpenCV](https://github.com/opencv/opencv), [PyAV](https://github.com/PyAV-Org/PyAV), [trimesh](https://github.com/mikedh/trimesh), NumPy, SciPy | Images, video decoding, GLB export, maths | Apache-2.0 / BSD-3-Clause / MIT / BSD-3-Clause / BSD-3-Clause |
-| [marimo](https://github.com/marimo-team/marimo), [gdrive-fsspec](https://github.com/marimo-team/gdrive-fsspec) | Cloud notebook, Google Drive backup | Apache-2.0 / BSD-3-Clause |
+| [marimo](https://github.com/marimo-team/marimo), [gdrive-fsspec](https://github.com/marimo-team/gdrive-fsspec) | Cloud notebook (the studio), Google Drive backup | Apache-2.0 / BSD-3-Clause |
+| [Node.js](https://nodejs.org) 24 via [nodejs-wheel](https://github.com/njzjz/nodejs-wheel) | Builds the web viewer and runs the website stage's packaging tools | MIT / MIT |
 
 The COLMAP vocabulary tree used for loop detection is downloaded from COLMAP's release page; its licence is
 not stated (set `sfm.loop_detection` to false to avoid it). MoGe's MIT weights were trained partly on

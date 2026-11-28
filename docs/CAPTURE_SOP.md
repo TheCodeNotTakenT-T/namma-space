@@ -1,40 +1,66 @@
 # Capture SOP
 
-One continuous video per connected space, recorded at walking pace. No extra hardware is required; a
-phone works, and a camera on a gimbal works better. Our Round 1 classroom was filmed on a DSLR on a gimbal
-at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
+One or more videos recorded at walking pace. No extra hardware is required: a phone works, and a camera on a
+gimbal works better. Several videos become one connected space (a hallway and the rooms off it, a whole
+floor) when each one starts where the previous one ended. Our Round 1 classroom was filmed on a DSLR on a
+gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
 
 ## Camera settings
 
-- Main 1x lens, landscape, standard video. Prefer **4K** (sharper training images); 1080p works.
-- Fast shutter (1/250 s or faster) so frames are not motion-blurred; enough aperture depth (f/5.6–f/8) to keep
-  near furniture and far walls in focus.
-- Lock focus and, if possible, exposure and white balance. No zoom or lens switching while recording;
-  portrait or cinematic effects off.
-- Bright, steady light. Avoid shooting into backlit windows; keep doors, curtains and people still.
+- Main 1x lens (not ultra-wide), landscape, standard video. Prefer **4K at 30 fps** (sharper training
+  images); 1080p works.
+- Turn off "super steady" or "ultra steady" modes: they crop and warp each frame differently. Normal
+  stabilisation is fine if it cannot be switched off.
+- On a camera: fast shutter (1/250 s or faster) so frames are not motion-blurred, and enough aperture depth
+  (f/5.6 to f/8) to keep near furniture and far walls in focus.
+- Lock focus and, if possible, exposure and white balance (on most phones: press and hold on the screen). No
+  zoom or lens switching while recording; portrait or cinematic effects off.
+- Bright, steady light. Avoid shooting into backlit windows; keep doors, curtains and people still. Mirrors
+  and large glass panes confuse the reconstruction; film past them, not at them.
 
-## Route
+## Route through a room
 
 1. Start where a doorway, furniture and some floor are visible together.
-2. Walk a slow loop around the room, aiming diagonally across it rather than straight at a nearby blank wall.
-   Move your body; do not only rotate in place.
+2. Walk a slow loop around the room close to the walls, aiming diagonally into the room rather than straight
+   at a nearby blank wall. Move your body; do not only rotate in place.
 3. Keep part of the previous view in frame at all times. At corners take a small step and turn a little,
-   several times, instead of one fast 90° pan.
+   several times, instead of one fast 90° pan (about 5 seconds for a quarter turn).
 4. Return to the start (this closes the loop), then cross through the walkable middle and show furniture from
    several sides.
 5. Do one lower pass looking slightly down at the floor, furniture legs and door thresholds: the collision
-   mesh for walking is built from these surfaces.
+   surface for walking is built from these.
 6. Tilt up gradually for upper walls and ceiling, then return to a familiar view.
+
+## Hallways
+
+Walk down the middle facing forward, then come back facing the other way. At every doorway stop for a few
+seconds and pan slowly into the room. Keep about a metre from the walls.
+
+## Several videos, one space
+
+- **Every video starts where the previous one ended.** Begin the new video on the same spot, facing the same
+  way, and film it for about 5 seconds before moving on. The camera solve matches the end of each video with
+  the start of the next; a video that does not overlap its neighbour cannot be joined.
+- Walk slowly through every doorway you pass, in both directions if you can: doorways are where rooms join.
+- If you can, end the last video where the first one started; the loop corrects drift over long distances.
+- Keep each video under about 5 minutes and, for a first test, around 10 minutes in total.
+- Use the same phone and settings for every video of one space.
+- Name the files in walking order, **`01_hallway.mp4`, `02_room_a.mp4`, ...**, and put them in one Google
+  Drive folder. The studio joins them in file-name order.
 
 ## Before leaving
 
 - Pause the video at a few corners: edges must not be smeared or doubled.
-- Measure one clearly visible distance (a door height, a bench length) for the viewer's scale step.
-- Copy the original file straight to Google Drive; messaging apps recompress video.
+- Optionally measure one clearly visible distance (a door height, a bench length). The website stage estimates
+  the scale from the depth model and from how high the phone was held; a measurement lets you check it.
+- Copy the original files straight to Google Drive; messaging apps recompress video.
 
 ## What the pipeline checks
 
 Frame selection keeps only sharp frames (relative to the surrounding second) and adds a frame whenever the
-image has moved about 7% of its width. Camera posing stops with a report if fewer than 50% of frames can be
-placed and warns below 90%; cameras placed far outside the room are detected and the slower, more accurate
-mapper is used instead. Training reports held-out image quality and stops below 16 dB PSNR.
+image has moved about 7% of its width. Each video gets its own camera model. Camera posing stops with a report
+if fewer than 50% of all frames can be placed and warns below 90%; it also names any video of which fewer
+than half the frames joined the others. Cameras placed far outside the space are detected and the slower,
+more accurate mapper is used instead. Training reports held-out image quality and stops below 16 dB PSNR.
+The website stage finds the floor and places the walking entrance where the first video started; if it cannot,
+the site still opens for free flight and says so.

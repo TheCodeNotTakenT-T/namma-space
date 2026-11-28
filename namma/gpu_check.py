@@ -22,7 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 # Every check is required: setup passes only when all of them pass.
-CHECKS = ("environment", "torch_cuda", "gsplat", "ppisp", "pipeline_imports", "open3d_tsdf")
+CHECKS = ("environment", "torch_cuda", "gsplat", "ppisp", "pipeline_imports", "open3d_tsdf", "website")
 
 
 class CheckFailed(AssertionError):
@@ -220,7 +220,7 @@ def check_pipeline_imports():
     import moge.model.v2  # noqa: F401  (MoGe-2; weights download on first use)
     import pycolmap
     import trimesh  # noqa: F401
-    for module in ("frames", "sfm", "priors", "trainer", "mesh", "export", "backup", "pipeline"):
+    for module in ("frames", "sfm", "priors", "trainer", "mesh", "export", "site", "backup", "pipeline"):
         __import__(f"namma.{module}")
     has_cuda = bool(getattr(pycolmap, "has_cuda", False))
     assert not has_cuda, "pycolmap was built with CUDA: its GPU SIFT (SiftGPU) is not licensed for commercial use"
@@ -246,6 +246,21 @@ def check_open3d_tsdf():
     vertices, triangles = len(mesh.vertices), len(mesh.triangles)
     assert vertices > 0 and triangles > 0, "synthetic TSDF produced an empty mesh"
     return {"open3d": o3d.__version__, "vertices": vertices, "triangles": triangles}
+
+
+def check_website():
+    """The website stage's tools in this environment: the venv's Node.js, the built viewer, and the automatic
+    walking setup and site packager passing their own tests."""
+    node = Path(sys.executable).parent / "node"
+    assert node.exists(), "Node.js is missing from the venv (nodejs-wheel)"
+    assert (REPO / "viewer" / "dist" / "aholo" / "index.html").exists(), "the web viewer is not built (setup step 'viewer')"
+    env = {**os.environ, "PATH": os.pathsep.join((str(node.parent), os.environ.get("PATH", "")))}
+    tests = subprocess.run([str(node), "--test", "--test-reporter=tap", "test/walking-setup.test.js", "test/package-aholo.test.js"],
+                           cwd=REPO / "viewer", env=env, capture_output=True, text=True, timeout=600)
+    summary = [line[2:] for line in tests.stdout.splitlines() if line.startswith(("# tests", "# pass", "# fail"))]
+    if tests.returncode:
+        raise CheckFailed("viewer tests failed", {"output": (tests.stdout + tests.stderr)[-4000:]})
+    return {"node": _command([str(node), "--version"]), "tests": summary}
 
 
 def run_one(name):

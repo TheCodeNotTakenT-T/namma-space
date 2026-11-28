@@ -1,12 +1,16 @@
-"""Start or resume a reconstruction from the notebook: one detached process per click.
+"""Start or resume building a space from the studio notebook: one detached process per click.
 
 Runs with the notebook's Python (it holds molab's Google Drive login) and drives the GPU venv:
-  1. copy the video from Drive (sessions start empty),
-  2. create the job (named after the video's content, so every session finds the same backups),
-  3. restore whatever is already verified on Drive, then start one uploader per job,
-  4. run the ~10 minute smoke test (first 20 s of video, tiny settings) unless it already passed,
-  5. run or resume the full job.
+  1. wait for the GPU environment if its setup is still installing,
+  2. copy the videos from Drive (sessions start empty),
+  3. create the job (named after the videos' content, so every session finds the same backups),
+  4. restore whatever is already verified on Drive, then start one uploader per job,
+  5. run the ~10 minute smoke test (first 20 s of the first video, tiny settings) unless it already passed,
+  6. run or resume the full job: frames, cameras, depth, splats, collision, result, website.
 Progress goes to <jobs-root>/driver_status.json; each job keeps its own status.json.
+
+    python -m namma.driver --videos "Namma/01_hall.mp4" "Namma/02_lab.mp4" --title "Gyan Mandir" \
+        --venv-python .venv/bin/python
 """
 import argparse
 import json
@@ -17,7 +21,7 @@ import time
 import traceback
 from pathlib import Path
 
-from namma import backup
+from namma import backup, session
 from namma.workspace import read_json, write_json
 
 
@@ -52,40 +56,61 @@ def _run_stage_process(venv_py, job, repo, log_name):
                               stdout=log, stderr=subprocess.STDOUT).returncode
 
 
+def _wait_for_setup(root, repo):
+    while (state := session.setup_state(repo)["state"]) == "running":
+        _status(root, step="waiting for the GPU environment to finish installing")
+        time.sleep(15)
+    if state != "ready":
+        raise RuntimeError(f"The GPU environment is not ready (setup {state}); prepare it first")
+
+
+def _fetch(root, videos, fs_spec):
+    """Copy the Drive videos into <jobs-root>/_incoming, numbered in walking order."""
+    local = []
+    for k, remote in enumerate(videos, 1):
+        name = Path(remote).name
+
+        def progress(done, total, k=k, name=name):
+            _status(root, step=f"copying video {k} of {len(videos)} from Google Drive: {name}, "
+                               f"{done / 2**20:,.0f} of {total / 2**20:,.0f} MB")
+        local.append(backup.fetch_video(remote, root / "_incoming" / f"{k:02d}-{name}", fs_spec, progress)["video"])
+    return local
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m namma.driver")
-    parser.add_argument("--video", required=True, help="Video path on Google Drive (or a local file with --local-video)")
+    parser.add_argument("--videos", nargs="+", required=True,
+                        help="video paths on Google Drive in walking order (files on this machine with --local)")
+    parser.add_argument("--title", help="the space's name, shown in the viewer")
     parser.add_argument("--jobs-root", default="/opt/namma-jobs")
     parser.add_argument("--remote-root", default="NammaSpaceBackups")
     parser.add_argument("--venv-python", required=True)
     parser.add_argument("--skip-smoke", action="store_true")
-    parser.add_argument("--local-video", action="store_true")
+    parser.add_argument("--local", action="store_true", help="the videos are files on this machine")
     parser.add_argument("--fs", default="drive")
     parser.add_argument("--settings", help="JSON overrides for a new job")
     args = parser.parse_args(argv)
     repo = str(Path(__file__).resolve().parents[1])
     root = Path(args.jobs_root)
     root.mkdir(parents=True, exist_ok=True)
-    _status(root, state="running", step="starting", error=None, video=args.video, started=time.time())
+    write_json(root / "driver_status.json", {"state": "running", "step": "starting", "videos": args.videos,
+                                             "title": args.title, "started": time.time(), "updated": time.time()})
     try:
-        if args.local_video:
-            video = args.video
-        else:
-            _status(root, step="copying the video from Google Drive")
-            video = backup.fetch_video(root / "_incoming", args.video, args.fs)["video"]
-        _status(root, step="creating the job (hashing the video)")
-        cmd = [args.venv_python, "-m", "namma", "prepare", "--video", video, "--jobs-root", str(root)]
-        if args.settings:
-            cmd += ["--settings", args.settings]
+        _wait_for_setup(root, repo)
+        videos = args.videos if args.local else _fetch(root, args.videos, args.fs)
+        _status(root, step="creating the job (hashing the videos)")
+        cmd = [args.venv_python, "-m", "namma", "prepare", "--videos", *videos, "--jobs-root", str(root)]
+        cmd += ["--title", args.title] if args.title else []
+        cmd += ["--settings", args.settings] if args.settings else []
         prepared = subprocess.run(cmd, cwd=repo, env=venv_env(), capture_output=True, text=True)
         if prepared.returncode:
             raise RuntimeError("prepare failed:\n" + prepared.stdout[-2000:] + prepared.stderr[-4000:])
         info = json.loads(prepared.stdout.strip().splitlines()[-1])
-        _status(root, job=info["job"], smoke_job=info["smoke_job"], job_id=info["job_id"])
+        _status(root, job=info["job"], smoke_job=info["smoke_job"], job_id=info["job_id"], title=info["title"])
         jobs = [(info["smoke_job"], f"{args.remote_root}/{info['job_id']}-smoke"), (info["job"], f"{args.remote_root}/{info['job_id']}")]
         backup.ensure_folders([args.remote_root] + [remote for _, remote in jobs], args.fs)
         try:  # keep this session's compiled gsplat so the next session's setup skips compiling
-            _status(root, step="saving the compiled gsplat build to Drive", cache=backup.cache_sync(
+            _status(root, step="saving the compiled GPU builds to Drive", cache=backup.cache_sync(
                 "/opt/namma-cache", f"{args.remote_root}/_build-cache", "push", args.fs))
         except Exception as error:
             _status(root, cache_error=f"{type(error).__name__}: {error}")
@@ -99,15 +124,15 @@ def main(argv=None):
             _uploader(job, remote, args.fs, repo)
         smoke_state = read_json(Path(info["smoke_job"]) / "status.json", {}).get("state")
         if not args.skip_smoke and smoke_state != "finished":
-            _status(root, step="smoke test (first 20 s of video, tiny settings)")
+            _status(root, step="smoke test: the first 20 s of the first video through every stage, tiny settings")
             if _run_stage_process(args.venv_python, info["smoke_job"], repo, "driver-run.log"):
                 error = read_json(Path(info["smoke_job"]) / "status.json", {}).get("error")
                 raise RuntimeError(f"Smoke test failed, full run not started: {error}")
-        _status(root, step="full reconstruction")
+        _status(root, step="building the space")
         if _run_stage_process(args.venv_python, info["job"], repo, "driver-run.log"):
             error = read_json(Path(info["job"]) / "status.json", {}).get("error")
             raise RuntimeError(f"Reconstruction failed: {error}")
-        _status(root, state="finished", step="done; waiting for the last Drive uploads")
+        _status(root, state="finished", step="done; the last Drive uploads finish in the background")
         return 0
     except Exception as error:
         _status(root, state="failed", error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc()[-4000:])

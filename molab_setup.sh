@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproducible Linux/NVIDIA (Molab) setup for Namma Space. Safe to rerun.
 #
-#   bash molab_setup.sh             # install, build gsplat + MoGe, run GPU checks
+#   bash molab_setup.sh             # install, build gsplat + MoGe + the web viewer, run GPU checks
 #   bash molab_setup.sh --check     # only rerun the GPU checks/report
 #   bash molab_setup.sh --rebuild   # rebuild gsplat even if a cached build exists
 #
@@ -213,6 +213,21 @@ install_moge() {  # pure Python; --no-deps keeps NumPy 1.26.4 (MoGe 3.0's pyproj
     echo "$want" > "$stamp"
 }
 
+build_viewer() {  # the web viewer the website stage packages; Node.js comes from the venv (nodejs-wheel)
+    local stamp="$REPO_ROOT/viewer/dist/.namma-source" want
+    want="$(git -C "$REPO_ROOT" rev-parse -q --verify HEAD:viewer || true)"
+    if [[ -n "$want" && -f "$stamp" && "$(cat "$stamp")" == "$want" ]]; then
+        echo "Viewer already built from this source ($want)."
+        return
+    fi
+    if ! (export PATH="$VENV/bin:$PATH"; cd "$REPO_ROOT/viewer" && npm ci --no-audit --no-fund && npm run build) \
+            > "$LOG_DIR/viewer-build.log" 2>&1; then
+        tail -n 30 "$LOG_DIR/viewer-build.log"; echo "Viewer build failed."; exit 1
+    fi
+    echo "${want:-unknown}" > "$stamp"
+    echo "Viewer built with Node $("$VENV/bin/node" --version)."
+}
+
 save_cache() {  # save_cache <distribution> <signature>: pack the installed files so later sessions skip compiling
     local archive="$CACHE_DIR/$1-$2.tar"
     [[ ! -f "$archive" ]] || return 0
@@ -309,5 +324,6 @@ if [[ $MODE == full ]]; then
     step ppisp-source fetch_ppisp
     step extensions build_extensions
     step moge install_moge
+    step viewer build_viewer
 fi
 step gpu-checks gpu_checks

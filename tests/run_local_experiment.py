@@ -20,7 +20,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-SOURCE = {"frames": {"end_s": 12.0},
+SOURCE = {"frames": {"end_s": 20.0},  # ~30 frames: enough to hold out views even if a few do not register
           "sfm": {"train_long_side": 240, "min_registered": 0.4, "loop_detection": False, "max_image_size": 1280},
           "priors": {"enabled": False, "image_long_side": 240, "prior_long_side": 240},
           "train": {"steps": 300, "cap_max": 20000, "checkpoint_every": 100, "preview_every": 100, "normal_start": 100,
@@ -68,7 +68,7 @@ def main(video, work):
     shutil.copy(video, work / "incoming" / "clip.mp4")
     drive = work / "drive"
 
-    info = pipeline.prepare(work / "incoming" / "clip.mp4", work / "jobs", SOURCE)
+    info = pipeline.prepare([work / "incoming" / "clip.mp4"], work / "jobs", overrides=SOURCE)
     check(pipeline.run(info["job"]) == 0, "source room: every stage with the real gsplat")
     check(backup.upload_loop(info["job"], f"NammaSpaceBackups/{info['job_id']}", f"local:{drive}", once=True) == 0,
           "source room backed up to the local 'Drive'")

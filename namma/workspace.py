@@ -1,6 +1,6 @@
 """One job's folder: stage outputs, completion receipts, status and logs.
 
-    <job>/job.json           source video identity + settings
+    <job>/job.json           title, source videos (walking order) with their SHA-256, settings
     <job>/stages/<s>.json    receipt written when stage <s> finished (settings hash, outputs, metrics)
     <job>/status.json        what the notebook shows (stage, progress, message)
     <job>/logs/              pipeline.log and per-stage logs
@@ -12,7 +12,7 @@ import os
 import time
 from pathlib import Path
 
-STAGES = ("frames", "sfm", "priors", "train", "mesh", "export")
+STAGES = ("frames", "sfm", "priors", "train", "mesh", "export", "site")
 
 
 def write_json(path, data):

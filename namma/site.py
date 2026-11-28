@@ -1,0 +1,88 @@
+"""Website stage: the finished space as a static site that opens straight into a walk.
+
+Chains the viewer's own tools, with Node.js from the GPU venv (nodejs-wheel):
+  viewer/scripts/scene-pipeline.py        checks the exported result, compresses the splats for the browser,
+  viewer/scripts/walking-setup.mjs        derives floor, scale and entrance with the viewer's navigation code,
+  viewer/scripts/package-aholo-scene.mjs  writes the site: viewer, scene, walking setup, places, licences.
+<job>/site/ is the site and <job>/site.zip the same as one file for any static host (Cloudflare Pages:
+drag and drop). If no walking entrance can be derived, the site still opens for free flight, with a warning.
+"""
+import json
+import os
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+VIEWER = REPO / "viewer"
+VENV_BIN = REPO / ".venv" / "bin"  # node and npm come from nodejs-wheel in the GPU venv
+
+
+def _run(ws, *cmd, stdin=None):
+    """Run one tool with the venv's node on PATH; its output goes to logs/site.log. Returns stdout."""
+    env = {**os.environ, "PATH": os.pathsep.join((str(VENV_BIN), os.environ.get("PATH", "")))}
+    result = subprocess.run([str(c) for c in cmd], cwd=REPO, env=env, input=stdin, capture_output=True, text=True)
+    with open(ws.logs / "site.log", "a") as log:
+        log.write(f"$ {' '.join(map(str, cmd))}\n{result.stdout}{result.stderr}\n")
+    if result.returncode:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else f"{Path(str(cmd[1])).name} exited with {result.returncode}")
+    return result.stdout
+
+
+def zip_site(ws):
+    """site.zip: the site folder as one upload (Cloudflare Pages accepts a zip)."""
+    target = ws.root / "site.zip"
+    tmp = target.with_suffix(".part")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for path in sorted((ws.root / "site").rglob("*")):
+            if path.is_file():
+                zf.write(path, path.relative_to(ws.root / "site").as_posix())
+    tmp.replace(target)
+    return target
+
+
+def add_places(ws, venue_text):
+    """Put places tagged on the hosted site (?studio=1, Export: venue.json) into this site and remake site.zip.
+    The viewer's own validator checks the file first."""
+    check = "import {validateVenue} from './viewer/src/venue.js'; import fs from 'node:fs'; " \
+            "const v = validateVenue(JSON.parse(fs.readFileSync(0, 'utf8'))); console.log(v.pois.length + ' ' + v.zones.length);"
+    pois, zones = map(int, _run(ws, "node", "--input-type=module", "-e", check, stdin=venue_text).split())
+    (ws.root / "site" / "scene" / "venue.json").write_text(venue_text)
+    return {"places": pois, "zones": zones, "zip": str(zip_site(ws))}
+
+
+def run(ws, cfg):
+    if not (VIEWER / "dist" / "aholo" / "index.html").exists():
+        raise RuntimeError("The web viewer is not built: run molab_setup.sh (step 'viewer')")
+    # The exported result as the importer takes it: one zip, or its parts manifest when it was split.
+    found = sorted((ws.export / "DOWNLOAD_THIS").glob("result-*/*.zip.parts.json")) or sorted(
+        (ws.export / "DOWNLOAD_THIS").glob("result-*/*.zip"))
+    if not found:
+        raise RuntimeError("No exported result to publish")
+    archive = found[0]
+    work, site = ws.root / "site-work", ws.root / "site"
+    for old in (work, site):
+        shutil.rmtree(old, ignore_errors=True)
+    title = ws.job.get("title") or ws.job.get("job_id", "Namma Space")
+    ws.status(stage="site", message="Compressing the splats for the browser", progress=None)
+    _run(ws, VENV_BIN / "python", VIEWER / "scripts" / "scene-pipeline.py", "--geometry", archive, "--title", title,
+         "--data", work, "--id", "space")
+    scene, cameras = work / "scene-library" / "space" / "scene.json", work / "scene-imports" / "space" / "source" / "cameras.json"
+    ws.status(message="Finding the floor and the entrance")
+    warnings = []
+    try:
+        walking = json.loads(_run(ws, "node", VIEWER / "scripts" / "walking-setup.mjs", "--scene", scene, "--cameras", cameras,
+                                  "--output", work / "walking-setup.json").strip().splitlines()[-1])
+    except RuntimeError as error:
+        walking = None
+        warnings.append(f"No walking entrance could be derived ({error}); the site opens for free flight only.")
+        ws.log("WARNING " + warnings[-1])
+    ws.status(message="Writing the website")
+    _run(ws, "node", VIEWER / "scripts" / "package-aholo-scene.mjs", "--scene", scene, "--library", work / "scene-library",
+         "--output", site, "--output-root", ws.root, *(["--setup", work / "walking-setup.json"] if walking else ["--inspection"]))
+    archive = zip_site(ws)
+    files = [p for p in site.rglob("*") if p.is_file()]
+    return {"walking": walking, "files": len(files), "bytes": sum(p.stat().st_size for p in files),
+            "zip_bytes": archive.stat().st_size, "title": title, "warnings": warnings}, [site]

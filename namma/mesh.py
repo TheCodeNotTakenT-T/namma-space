@@ -9,7 +9,6 @@ import torch
 import trimesh
 
 from namma import trainer as T
-from namma.workspace import read_json
 
 
 def load_splats(ws, device="cuda"):

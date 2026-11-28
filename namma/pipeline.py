@@ -1,9 +1,12 @@
-"""Video -> frames -> camera poses -> depth/normal priors -> splat training -> collision mesh -> DOWNLOAD_THIS.
+"""Videos -> frames -> camera poses -> depth/normal priors -> splat training -> collision mesh -> result -> website.
 
-Every stage writes a receipt when it finishes; a rerun skips stages whose receipt matches the current
-settings and whose outputs exist, and training resumes from its newest checkpoint. Finished stages
-and checkpoints are queued for the Drive uploader (namma.backup).
+Several videos become one connected space when each starts where the previous one ended (docs/CAPTURE_SOP.md):
+their frames are matched across the joins and solved together. Every stage writes a receipt when it
+finishes; a rerun skips stages whose receipt matches the current settings and whose outputs exist, and
+training resumes from its newest checkpoint. Finished stages and checkpoints are queued for the Drive
+uploader (namma.backup).
 """
+import hashlib
 import re
 import shutil
 import time
@@ -16,47 +19,59 @@ from namma.workspace import STAGES, Workspace, sha256_file, write_json
 
 SECTIONS = {"frames": ("frames",), "sfm": ("frames", "sfm"), "priors": ("frames", "sfm", "priors"),
             "train": ("frames", "sfm", "priors", "train"), "mesh": ("frames", "sfm", "priors", "train", "mesh"),
-            "export": ("frames", "sfm", "priors", "train", "mesh")}
+            "export": ("frames", "sfm", "priors", "train", "mesh"), "site": ("frames", "sfm", "priors", "train", "mesh")}
 
 
-def create_job(job_dir, job_id, video, sha256, name, smoke=False, overrides=None):
+def create_job(job_dir, job_id, title, videos, smoke=False, overrides=None):
     ws = Workspace(job_dir)
     if not (ws.root / "job.json").exists():
         settings = (smoke_config() if smoke else Config()).to_dict()
         for section, values in (overrides or {}).items():
             settings[section].update(values)
-        write_json(ws.root / "job.json", {"job_id": job_id, "video_name": name, "video_path": str(video),
-                                          "video_sha256": sha256, "smoke": smoke, "created": time.time(),
-                                          "config": Config.from_dict(settings).to_dict()})
+        write_json(ws.root / "job.json", {"job_id": job_id, "title": title, "videos": videos, "smoke": smoke,
+                                          "created": time.time(), "config": Config.from_dict(settings).to_dict()})
     return ws
 
 
-def prepare(video, jobs_root, overrides=None):
-    """Move a fetched video into its job folder (named after its content) and create the job plus a smoke test."""
-    video = Path(video)
-    sha256 = sha256_file(video)
-    stem = re.sub(r"[^A-Za-z0-9]+", "-", video.stem).strip("-")[:40] or "video"
-    job_id = f"{stem}-{sha256[:10]}"
+def prepare(videos, jobs_root, title=None, overrides=None):
+    """Bring the videos (walking order) into a job named after their content, and create its smoke test.
+
+    The same videos always give the same job id, so a later session finds this session's Drive backups.
+    Copies fetched from Drive (in <jobs_root>/_incoming) are moved; a user's own files are copied."""
+    videos = [Path(v) for v in videos]
+    if not videos:
+        raise ValueError("Choose at least one video")
+    hashes = [sha256_file(v) for v in videos]
+    # One video keeps the id it had before several were supported, so its earlier backups stay findable.
+    digest = hashes[0] if len(hashes) == 1 else hashlib.sha256("".join(hashes).encode()).hexdigest()
+    stem = re.sub(r"[^A-Za-z0-9]+", "-", videos[0].stem).strip("-")[:40] or "space"
+    job_id = f"{stem}-{digest[:10]}"
     main = Workspace(Path(jobs_root) / job_id)
-    target = main.input / ("video" + video.suffix.lower())
-    ours = (Path(jobs_root) / "_incoming").resolve() in video.resolve().parents  # a copy fetched from Drive
-    if video.resolve() != target.resolve():
-        if target.exists() and target.stat().st_size == video.stat().st_size:
-            if ours:
-                video.unlink()
-        elif ours:
-            video.replace(target)
-        else:  # never move or delete a user's own file
-            shutil.copy2(video, target)
-    create_job(main.root, job_id, target, sha256, video.name, overrides=overrides)
-    smoke = create_job(Path(jobs_root) / f"{job_id}-smoke", f"{job_id}-smoke", target, sha256, video.name, smoke=True)
-    return {"job_id": job_id, "job": str(main.root), "smoke_job": str(smoke.root), "video": str(target)}
+    incoming = (Path(jobs_root) / "_incoming").resolve()
+    entries = []
+    for k, (video, sha256) in enumerate(zip(videos, hashes), 1):
+        target = main.input / f"v{k:02d}{video.suffix.lower()}"
+        ours = incoming in video.resolve().parents
+        if video.resolve() != target.resolve():
+            if target.exists() and target.stat().st_size == video.stat().st_size:
+                if ours:
+                    video.unlink()
+            elif ours:
+                video.replace(target)
+            else:
+                shutil.copy2(video, target)
+        entries.append({"name": video.name, "path": str(target), "sha256": sha256})
+    title = (title or "").strip() or videos[0].stem
+    create_job(main.root, job_id, title, entries, overrides=overrides)
+    # The smoke test runs the first 20 s of the first video through every stage.
+    smoke = create_job(Path(jobs_root) / f"{job_id}-smoke", f"{job_id}-smoke", title, entries[:1], smoke=True)
+    return {"job_id": job_id, "job": str(main.root), "smoke_job": str(smoke.root), "title": title}
 
 
 def _stage(ws, cfg, name, repair=False):
-    from namma import export, frames, mesh, priors, sfm, trainer
+    from namma import export, frames, mesh, priors, sfm, site, trainer
     if name == "frames":
-        return frames.run(ws, cfg, ws.job["video_path"]), [ws.frames / "images", ws.frames / "frame_metrics.csv"]
+        return frames.run(ws, cfg, ws.job["videos"]), [ws.frames / "images", ws.frames / "frame_metrics.csv"]
     if name == "sfm":
         return sfm.run(ws, cfg), [ws.sfm / "sparse", ws.sfm / "undistorted" / "sparse", ws.sfm / "undistorted" / "images"]
     if name == "priors":
@@ -69,6 +84,8 @@ def _stage(ws, cfg, name, repair=False):
         return mesh.run(ws, cfg)
     if name == "export":
         return export.run(ws, cfg)
+    if name == "site":
+        return site.run(ws, cfg)
     raise KeyError(name)
 
 
@@ -109,10 +126,12 @@ def run(job_dir, until=None):
                          tar_paths=backup.STAGE_FILES.get(name, ()))
             if name == "export":  # the result as plain files, downloadable straight from Drive
                 _safe_commit(ws, "download", files=sorted(p for p in (ws.export / "DOWNLOAD_THIS").rglob("*") if p.is_file()))
+            if name == "site":  # the website as one zip, also straight from Drive
+                _safe_commit(ws, "website", files=[ws.root / "site.zip"])
             ws.log(f"{name}: done in {time.time() - started:.0f} s")
             if name == until:
                 break
-        ws.status(state="finished" if until in (None, "export") else "paused", stage=None, message="done", progress=1.0)
+        ws.status(state="finished" if until in (None, STAGES[-1]) else "paused", stage=None, message="done", progress=1.0)
         return 0
     except Exception as error:
         ws.log("FAILED: " + "".join(traceback.format_exception(error))[-4000:])

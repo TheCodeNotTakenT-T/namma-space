@@ -64,7 +64,9 @@ nbformat==5.11.1          # via open3d
 nest-asyncio==1.6.0       # via dash
 networkx==3.7             # via torch
 ninja==1.13.2             # via -r requirements.txt
-numpy==1.26.4             # via contourpy, lpips, matplotlib, open3d, opencv-python, pandas, plyfile, pycocotools, pycolmap, pyquaternion, roma, scikit-learn, scipy, tensorboard, torchvision, transformers, trimesh, -r requirements.txt
+nodejs-wheel==24.19.0     # Node.js (MIT) for the web viewer build and the website stage
+nodejs-wheel-binaries==24.19.0  # via nodejs-wheel (newest with Linux wheels)
+numpy==1.26.4            # via contourpy, lpips, matplotlib, open3d, opencv-python, pandas, plyfile, pycocotools, pycolmap, pyquaternion, roma, scikit-learn, scipy, tensorboard, torchvision, transformers, trimesh, -r requirements.txt
 nvidia-cublas==13.1.0.3   # via cuda-toolkit, nvidia-cudnn-cu13, nvidia-cusolver
 nvidia-cuda-cccl==13.0.85  # via cuda-toolkit
 nvidia-cuda-crt==13.0.88  # via cuda-toolkit, nvidia-cuda-nvcc

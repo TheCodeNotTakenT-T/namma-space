@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from namma import trainer as T
-from namma.workspace import read_json, sha256_file, write_json
+from namma.workspace import sha256_file, write_json
 
 PART = 90 * 1024 ** 2
 REPO = Path(__file__).resolve().parents[1]
@@ -101,8 +101,8 @@ def run(ws, cfg):
     receipts = {s: (ws.receipt(s) or {}).get("metrics", {}) for s in ("frames", "sfm", "priors", "train", "mesh")}
     priors, mesh = receipts["priors"], receipts["mesh"]
     warnings = [w for m in receipts.values() for w in m.get("warnings", [])]
-    write_json(stage / "namma-input.json", {"video": job.get("video_name"), "videoSha256": job.get("video_sha256"),
-                                            "frames": receipts["frames"]})
+    write_json(stage / "namma-input.json", {"title": job.get("title"), "frames": receipts["frames"],
+                                            "videos": [{"name": v["name"], "sha256": v["sha256"]} for v in job.get("videos", [])]})
     result = {
         "schemaVersion": 1, "type": "namma-planargs-result", "inputId": job.get("job_id"),
         "algorithm": {"name": "namma-gsplat-mcmc", "commit": _code_commit(),

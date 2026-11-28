@@ -1,7 +1,7 @@
 """Single public command for the Namma Space workflow.
 
     python -m namma check --out setup-logs/<run>            # GPU/native-extension checks + report
-    python -m namma prepare --video V --jobs-root DIR       # create the job (and its smoke test) for a video
+    python -m namma prepare --videos V [V ...] --jobs-root DIR [--title T]  # create the job and its smoke test
     python -m namma run --job DIR [--until STAGE]           # run or resume every stage
     python -m namma status --job DIR                        # print the job's status.json
     python -m namma compare --jobs A B --names a b --out DIR # held-out renders of trained rooms side by side
@@ -20,9 +20,10 @@ def main(argv=None):
     check.add_argument("--out", required=True, help="Directory for report.json / report.md")
     check.add_argument("--only", nargs="*", help="Run only these check names")
 
-    prepare = commands.add_parser("prepare", help="Create the job folder for a video")
-    prepare.add_argument("--video", required=True)
+    prepare = commands.add_parser("prepare", help="Create the job folder for one or more videos")
+    prepare.add_argument("--videos", nargs="+", required=True, help="in walking order")
     prepare.add_argument("--jobs-root", required=True)
+    prepare.add_argument("--title", help="the space's name, shown in the viewer")
     prepare.add_argument("--settings", help='JSON overrides, e.g. {"train": {"steps": 40000}}')
 
     run = commands.add_parser("run", help="Run or resume a job")
@@ -44,7 +45,8 @@ def main(argv=None):
         return gpu_check.run_all(args.out, args.only)
     if args.command == "prepare":
         from namma import pipeline
-        print(json.dumps(pipeline.prepare(args.video, args.jobs_root, json.loads(args.settings) if args.settings else None)))
+        print(json.dumps(pipeline.prepare(args.videos, args.jobs_root, args.title,
+                                          json.loads(args.settings) if args.settings else None)))
         return 0
     if args.command == "run":
         from namma import pipeline

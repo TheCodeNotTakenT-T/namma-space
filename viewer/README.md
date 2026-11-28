@@ -94,6 +94,11 @@ clearance from the edge of the walkable area.
 
 ## 4. Package a browser demo
 
+The studio notebook's website stage does this by itself: it imports the result, derives the walking setup
+(`scripts/walking-setup.mjs`: floor from the pipeline's estimate, scale from the depth model or the phone's
+height, entrance under the first camera, using the viewer's own `src/scene-alignment.js` and
+`src/navigation.js`) and packages the site. By hand, after tagging places or walking setup locally:
+
 Choose **3. Package a browser demo** in the launcher (or run `npm run build`, then
 `node scripts/package-aholo-scene.mjs --scene ../data/scene-library/<id>/scene.json --setup namma-walking-setup.json --output ../output/demo`).
 The output folder is a static website: the viewer, `scene/{scene.json,preview.spz,collision.glb}`, the walking

@@ -132,11 +132,11 @@ class Run:
                 for section, values in source.items():
                     settings[section].update(values)
             cfg = Config.from_dict(settings)
-            for stage in ("train", "mesh", "export"):  # the finished job's room is not this variant's result
-                (ws.stages / f"{stage}.json").unlink(missing_ok=True)
-                shutil.rmtree(getattr(ws, stage), ignore_errors=True)
-                getattr(ws, stage).mkdir()
-            self.write(ws.root / "job.json", {"job_id": name, "video_name": "", "video_path": "", "video_sha256": "", "smoke": False,
+            ws.invalidate_from("train")  # the finished job's room is not this variant's result
+            for folder in ("train", "mesh", "export", "site"):
+                shutil.rmtree(ws.root / folder, ignore_errors=True)
+            ws.train.mkdir()
+            self.write(ws.root / "job.json", {"job_id": name, "title": f"{job} ({variant})", "videos": [], "smoke": False,
                                               "created": time.time(), "experiment_of": f"{SOURCE_ROOT}/{job}", "variant": variant,
                                               "config": cfg.to_dict()})
             # Same frames, solve and priors under this job's settings hashes: the pipeline skips frames/sfm

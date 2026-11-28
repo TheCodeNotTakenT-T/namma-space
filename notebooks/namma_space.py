@@ -57,7 +57,7 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
     # Git's own message matters only when an uploaded bundle could not be used (the public fallback lacks the studio).
     _problem = _update.stderr.strip() if _bundles and _update is not None and _update.returncode else ""
     mo.stop(not (REPO / "namma" / "studio.py").exists(), mo.Html(
-        '<style>html, body { background: #0b0c0e; }</style>'
+        '<style>:root, :root.dark, :root.light { --background: #0b0c0e; } html, body { background: #0b0c0e; }</style>'
         '<div style="background:#111316;color:#f4f2ec;border:1px solid #30343b;border-radius:8px;padding:26px 28px;'
         'font:15px/1.55 Barlow,\'Segoe UI\',system-ui,sans-serif">'
         '<div style="font:700 30px/1 \'Barlow Condensed\',\'Arial Narrow\',sans-serif;text-transform:uppercase;'

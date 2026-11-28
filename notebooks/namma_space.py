@@ -3,7 +3,9 @@ import marimo
 __generated_with = "0.26.0"
 app = marimo.App(width="medium", app_title="Namma Space Studio")
 
-with app.setup:
+
+@app.cell(hide_code=True)
+def _():
     import json
     import os
     import subprocess
@@ -14,23 +16,35 @@ with app.setup:
 
     # The studio's own checkout. On molab it is fresh in every session (molab restores files in /marimo but
     # not .git or the GPU environment). A folder that exists without .git, such as a developer's copy, is
-    # used as it is. The code comes from a git bundle uploaded next to this notebook (namma-space*.bundle,
-    # for code not yet on GitHub), otherwise from SOURCE.
+    # used as it is. The code comes from a git bundle next to this notebook (namma-space*.bundle, for code
+    # not yet on GitHub; the studio asks for it when needed), otherwise from SOURCE.
     REPO = Path(os.environ.get("NAMMA_STUDIO_REPO", "/opt/namma-space"))
     SOURCE = "https://github.com/TheCodeNotTakenT-T/namma-space.git"
     BRANCH = "round2"
     JOBS = Path(os.environ.get("NAMMA_STUDIO_JOBS", "/opt/namma-jobs"))
     BACKUPS = "NammaSpaceBackups"  # Google Drive folder holding every job's backups
+    return BACKUPS, BRANCH, JOBS, Path, REPO, SOURCE, json, mo, os, subprocess, sys
 
 
 @app.cell(hide_code=True)
-def _():
+def _(mo):
+    code_upload = mo.ui.file(filetypes=[".bundle"], label="Upload namma-space.bundle", max_size=500_000_000)
+    return (code_upload,)
+
+
+@app.cell(hide_code=True)
+def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
     def _git(*args):
         return subprocess.run(["git", *map(str, args)], capture_output=True, text=True,
                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
-    _bundles = [p for _folder in {mo.notebook_dir(), Path.cwd()} if _folder for p in Path(_folder).glob("namma-space*.bundle")]
+    _here = Path(mo.notebook_dir() or Path.cwd())
+    if code_upload.value:  # kept next to the notebook, so later sessions find it without asking
+        (_here / "namma-space.bundle").write_bytes(code_upload.contents())
+    _bundles = [p for _folder in {_here, Path.cwd()} for p in Path(_folder).glob("namma-space*.bundle")]
     _source = str(max(_bundles, key=lambda p: p.stat().st_mtime)) if _bundles else SOURCE  # the newest upload
+    if REPO.exists() and not any(REPO.iterdir()):  # an empty folder is not a developer's copy
+        REPO.rmdir()
     if (REPO / ".git").exists():
         _update = _git("-C", REPO, "fetch", "-q", _source, BRANCH)
         if not _update.returncode:
@@ -40,9 +54,20 @@ def _():
         _update = _git("clone", "-q", "--branch", BRANCH, _source, REPO)
     else:
         _update = None
-    if not (REPO / "namma" / "studio.py").exists():
-        raise RuntimeError("The studio's code is missing: upload namma-space.bundle next to this notebook (Files panel), "
-                           "then restart the notebook.\n" + (_update.stderr if _update else ""))
+    # Git's own message matters only when an uploaded bundle could not be used (the public fallback lacks the studio).
+    _problem = _update.stderr.strip() if _bundles and _update is not None and _update.returncode else ""
+    mo.stop(not (REPO / "namma" / "studio.py").exists(), mo.Html(
+        '<style>html, body { background: #0b0c0e; }</style>'
+        '<div style="background:#111316;color:#f4f2ec;border:1px solid #30343b;border-radius:8px;padding:26px 28px;'
+        'font:15px/1.55 Barlow,\'Segoe UI\',system-ui,sans-serif">'
+        '<div style="font:700 30px/1 \'Barlow Condensed\',\'Arial Narrow\',sans-serif;text-transform:uppercase;'
+        'letter-spacing:.03em">Namma Space <span style="color:#ffd400">Studio</span></div>'
+        '<p style="color:#a5a9b2;max-width:62ch;margin:14px 0 18px">The studio\'s code is not public yet, so it comes with '
+        'this notebook as one file, <b style="color:#f4f2ec">namma-space.bundle</b>. Upload it here once: it is kept next to '
+        'the notebook, so later sessions start straight away. Upload a newer bundle the same way.</p>'
+        + code_upload.text
+        + (f'<pre style="color:#ff6b5e;white-space:pre-wrap;margin-top:14px">{_problem}</pre>' if _problem else "")
+        + "</div>"))
     sys.path.insert(0, str(REPO))
     from namma import backup, session, site, studio
     from namma.workspace import Workspace
@@ -53,13 +78,13 @@ def _():
 
 
 @app.cell(hide_code=True)
-def _():
+def _(mo):
     refresh = mo.ui.refresh(options=["5s", "15s", "1m"], default_interval="5s")
     return (refresh,)
 
 
 @app.cell(hide_code=True)
-def _(gpu, refresh, session, studio):
+def _(REPO, gpu, mo, refresh, session, studio):
     refresh
     machine = {"drive": session.drive_connected(), "setup": session.setup_state(REPO)}
     mo.Html(studio.masthead(gpu, machine["drive"], machine["setup"]["state"], refresh.text))
@@ -67,13 +92,13 @@ def _(gpu, refresh, session, studio):
 
 
 @app.cell(hide_code=True)
-def _():
+def _(mo):
     install = mo.ui.run_button(label="Install now")
     return (install,)
 
 
 @app.cell(hide_code=True)
-def _(install, machine, session, studio):
+def _(Path, REPO, install, machine, mo, session, studio):
     _setup = machine["setup"]
     # Installing starts by itself once Drive is connected (its saved builds make it fast); after a failure
     # it waits for the button.
@@ -90,7 +115,7 @@ def _(install, machine, session, studio):
 
 
 @app.cell(hide_code=True)
-def _():
+def _(mo):
     folder = mo.ui.text(placeholder="Folder in My Drive, e.g. NammaSpace/gyan-mandir", full_width=True)
     find = mo.ui.run_button(label="Find videos")
     return find, folder
@@ -110,7 +135,7 @@ def _(backup, find, folder):
 
 
 @app.cell(hide_code=True)
-def _(folder, videos):
+def _(Path, folder, mo, videos):
     picks = mo.ui.array([mo.ui.checkbox(value=True) for _ in videos])
     _name = Path(folder.value.strip().rstrip("/")).name.replace("_", " ").replace("-", " ").strip()
     title = mo.ui.text(value=_name.title(), placeholder="Name of the space, e.g. Gyan Mandir, ground floor",
@@ -119,14 +144,14 @@ def _(folder, videos):
 
 
 @app.cell(hide_code=True)
-def _(find, folder, picks, problem, studio, title, videos):
+def _(find, folder, mo, picks, problem, studio, title, videos):
     mo.Html(studio.section(2, "Footage", "done" if videos else "active",
                            studio.footage(folder.text, find.text, videos, [p.text for p in picks], title.text, problem)))
     return
 
 
 @app.cell(hide_code=True)
-def _():
+def _(mo):
     build = mo.ui.run_button(label="Build the space")
     ppisp = mo.ui.checkbox(label="PPISP camera model (experimental): per-frame exposure, vignetting and response")
     overrides = mo.ui.text_area(placeholder='{"train": {"steps": 40000}}', full_width=True, rows=3)
@@ -135,13 +160,14 @@ def _():
 
 
 @app.cell(hide_code=True)
-def _(build, overrides, ppisp, studio):
+def _(build, mo, overrides, ppisp, studio):
     mo.Html(studio.section(3, "Build", "active", studio.build_head(build.text, ppisp.text, overrides.text)))
     return
 
 
 @app.cell(hide_code=True)
-def _(build, overrides, picks, ppisp, session, set_launch, title, videos):
+def _(BACKUPS, JOBS, REPO, build, json, mo, os, overrides, picks, ppisp, session, set_launch, subprocess, sys, title,
+      videos):
     mo.stop(not build.value)
     _chosen = [v["path"] for v, keep in zip(videos, picks.value) if keep]
     _local = bool(_chosen) and _chosen[0].startswith("/")
@@ -183,7 +209,7 @@ def _(build, overrides, picks, ppisp, session, set_launch, title, videos):
 
 
 @app.cell(hide_code=True)
-def _(get_launch, refresh, studio):
+def _(JOBS, Path, get_launch, mo, refresh, studio):
     refresh
     view = studio.build_view(JOBS)
     _launch = get_launch()
@@ -200,14 +226,14 @@ def _(get_launch, refresh, studio):
 
 
 @app.cell(hide_code=True)
-def _():
+def _(mo):
     places = mo.ui.file(filetypes=[".json"], label="Upload venue.json")
     get_places, set_places = mo.state(None)
     return get_places, places, set_places
 
 
 @app.cell(hide_code=True)
-def _(Workspace, backup, places, session, set_places, site, studio):
+def _(BACKUPS, JOBS, REPO, Workspace, backup, mo, os, places, session, set_places, site, studio, subprocess, sys):
     mo.stop(not places.value)
     _view = studio.build_view(JOBS)
     try:
@@ -228,7 +254,7 @@ def _(Workspace, backup, places, session, set_places, site, studio):
 
 
 @app.cell(hide_code=True)
-def _(Workspace, get_places, places, site, studio, view):
+def _(Workspace, get_places, mo, places, site, studio, view):
     if not view or view["state"] != "finished":
         _out = mo.Html(studio.section(4, "Your space", "todo", '<p class="ns-lede">When the build finishes, your space is '
                                       'here as a website you can download, put online for free and tag with places.</p>'))
@@ -248,7 +274,7 @@ def _(Workspace, get_places, places, site, studio, view):
 
 
 @app.cell(hide_code=True)
-def _(code, machine, refresh, view):
+def _(BACKUPS, JOBS, Path, code, machine, mo, refresh, view):
     refresh
     def _tail(path, lines=40):
         try:

@@ -21,7 +21,8 @@ VENV_BIN = REPO / ".venv" / "bin"  # node and npm come from nodejs-wheel in the 
 
 def _run(ws, *cmd, stdin=None):
     """Run one tool with the venv's node on PATH; its output goes to logs/site.log. Returns stdout."""
-    env = {**os.environ, "PATH": os.pathsep.join((str(VENV_BIN), os.environ.get("PATH", "")))}
+    env = {**os.environ, "PATH": os.pathsep.join((str(VENV_BIN), os.environ.get("PATH", ""))),
+           "NODE_OPTIONS": "--max-old-space-size=16384"}  # a large space's model is a few GB as PLY
     result = subprocess.run([str(c) for c in cmd], cwd=REPO, env=env, input=stdin, capture_output=True, text=True)
     with open(ws.logs / "site.log", "a") as log:
         log.write(f"$ {' '.join(map(str, cmd))}\n{result.stdout}{result.stderr}\n")

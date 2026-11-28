@@ -79,7 +79,10 @@ def _stage(ws, cfg, name, repair=False):
     if name == "train":
         def on_checkpoint(path, step):
             _safe_commit(ws, "checkpoint", files=[path], meta={"step": step, "settings": cfg.stage_hash("frames", "sfm", "priors", "train")})
-        return trainer.run(ws, cfg, on_checkpoint=on_checkpoint)
+
+        def on_saved(path):  # a finished whole-space model or part of a large space, restored into the same folder
+            _safe_commit(ws, "train-saved", files=[path], meta={"dest": str(Path(path).parent.relative_to(ws.root))})
+        return trainer.run(ws, cfg, on_checkpoint=on_checkpoint, on_saved=on_saved)
     if name == "mesh":
         return mesh.run(ws, cfg)
     if name == "export":

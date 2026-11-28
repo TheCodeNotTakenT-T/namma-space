@@ -108,6 +108,15 @@ finished stages are not repeated. It tests the plumbing, not image quality.
 Defaults (`namma/config.py`) are the ones that produced the Round 1 room. Options (the studio's **Advanced
 settings** take them as JSON):
 
+- **Large spaces train in parts.** One model stays healthy up to 1M Gaussians (`train.cap_max`; a 3M model
+  collapsed to fog), so a capture with more than `train.part_frames` (700) frames is split: the whole space
+  trains first (half the steps), then each part, a cluster of camera positions on the floor plane, is refined
+  with its own budget from the whole-space Gaussians in and around its cell, with the rest of the space drawn
+  as a fixed background and the colour correction held fixed. Each part keeps the Gaussians in its own cell
+  and the parts are merged, up to `train.max_splats` (5M, about a 120 MB web model) in total. Collision,
+  export and the website work on the merged model; collision uses `mesh.max_views` views per part. Finished
+  parts are backed up to Drive, so a Molab stop costs at most the part in progress.
+
 - `train.ppisp = true`: NVIDIA PPISP models each frame's exposure, vignetting, colour and camera response
   during training instead of a simple per-frame colour fix (the studio has a checkbox for it).
 - `train.strategy = "default"`: original 3DGS densification, grows past 1M Gaussians.

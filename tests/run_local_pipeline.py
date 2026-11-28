@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 SETTINGS = {"sfm": {"train_long_side": 48, "min_registered": 0.4, "loop_detection": False, "max_image_size": 1280},
             "priors": {"enabled": False, "image_long_side": 48, "prior_long_side": 48},
-            "train": {"steps": 240, "cap_max": 4000, "checkpoint_every": 80, "preview_every": 80, "normal_start": 40,
+            "train": {"steps": 240, "cap_max": 4000, "part_frames": 30, "checkpoint_every": 80, "preview_every": 80, "normal_start": 40,
                       "sh_degree_interval": 40, "test_every": 8, "min_psnr": 0.0},
             "mesh": {"render_long_side": 48, "max_views": 16, "voxel": 0.05, "target_triangles": 20000}}
 
@@ -100,6 +100,7 @@ def main(video, work):
     work = Path(work)
     shutil.rmtree(work, ignore_errors=True)
     clips = split_walk(Path(video), work / "incoming")
+    import torch
     from namma import backup, pipeline
     from namma.workspace import Workspace
     info = pipeline.prepare(clips, work / "jobs", "Classroom, two clips", SETTINGS)
@@ -116,9 +117,19 @@ def main(video, work):
     fake_priors(job)
     ckpt = ws.train / "ckpt" / "step_000080.pt"
     check(run_child(job, "train", kill_when=ckpt.exists) == "killed", "training interrupted after its first checkpoint")
+    first_part = ws.train / "parts" / "part_00.pt"
+    check(run_child(job, "train", kill_when=first_part.exists) == "killed", "training interrupted after its first part")
     check(run_child(job) == 0, "rerun resumes and finishes all stages")
     log = (ws.logs / "pipeline.log").read_text()
     check("Resumed training at step 80" in log, "training resumed from step 80")
+    trained = ws.receipt("train")["metrics"]
+    count = len(trained["parts"])
+    check("whole space: already trained" in log and f"part 1 of {count}: already trained" in log,
+          "after a stop, the whole-space pass and the finished part are not trained again")
+    parts = [torch.load(f, weights_only=False)["splats"]["means"].shape[0] for f in sorted((ws.train / "parts").glob("part_*.pt"))]
+    check(count >= 2 and len(parts) == count and sum(parts) == trained["gaussians"],
+          f"79 frames trained in {count} parts ({[p['frames'] for p in trained['parts']]} frames) and merged: "
+          f"{parts} Gaussians = {trained['gaussians']}")
     check("frames: already done" in log and "sfm: already done" in log, "finished stages skipped on rerun")
 
     download = next((ws.export / "DOWNLOAD_THIS").iterdir())

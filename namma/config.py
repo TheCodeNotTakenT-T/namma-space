@@ -51,7 +51,8 @@ class PriorsConfig:
 
 # Settings added after jobs already existed. A stage's hash leaves them out while they are at these defaults,
 # so jobs finished before the option existed are not re-run just because the code gained it.
-LATER_DEFAULTS = {("train", "ppisp"): False}
+LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("train", "max_parts"): 8,
+                  ("train", "max_splats"): 5_000_000}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -63,7 +64,12 @@ STRATEGY_DEFAULTS = {"default": {"init_opacity": 0.1, "init_scale": 1.0, "opacit
 class TrainConfig:
     steps: int = 30_000
     strategy: str = "mcmc"       # "mcmc" (Round 1 room); "default" = original 3DGS densification (untested on GPU)
-    cap_max: int = 1_000_000     # mcmc only: gsplat's default; 3M collapsed to fog on a classroom (cause not yet found)
+    cap_max: int = 1_000_000     # mcmc only, per model: gsplat's default; one 3M model collapsed to fog (cause not found)
+    part_frames: int = 700       # mcmc only: a space with more frames than this trains in parts of about this many frames,
+                                 # each with its own cap_max, then merged (namma.trainer); 0 = always one model
+    max_parts: int = 8
+    max_splats: int = 5_000_000  # all parts together, the browser's budget (~120 MB web model): each part gets at most
+                                 # max_splats / parts
     max_gaussians: int = 6_000_000  # default only: densification stops here (web viewer limit)
     sh_degree: int = 3
     sh_degree_interval: int = 1000
@@ -97,7 +103,7 @@ class MeshConfig:
     trunc_voxels: float = 4.0
     max_depth: float = 12.0
     render_long_side: int = 960
-    max_views: int = 400
+    max_views: int = 400         # per part of a large space
     min_alpha: float = 0.5
     target_triangles: int = 200_000   # viewer limit is 250,000
     min_component_fraction: float = 0.002

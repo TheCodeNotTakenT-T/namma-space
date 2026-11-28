@@ -53,7 +53,7 @@ Everything is uploaded with a checksum check and VERIFIED.json, to `NammaSpaceBa
 | frames | sharp, overlapping keyframes from every video (PyAV + OpenCV), named `v01_…`, `v02_…` | frames + metrics |
 | sfm | pycolmap CPU SIFT with a camera model per video, sequential matching in walking order (joins included) + long-range matching + loop detection, global then incremental mapper, gravity levelling, undistortion; reports how much of each video joined | sparse models, undistorted images, database |
 | priors | undistorts the original frames at `priors.image_long_side` (1920 px); MoGe-2 metric depth + normals aligned to the SfM points; scene scaled to metres (estimated) | metric model + per-frame scales (maps are recomputed) |
-| train | gsplat MCMC (1M Gaussians, 30,000 steps), L1+SSIM, depth/normal priors, per-frame colour correction, checkpoints every 2,500 steps | every checkpoint, final model |
+| train | gsplat MCMC (1M Gaussians, 30,000 steps), L1+SSIM, depth/normal priors, per-frame colour correction, checkpoints every 2,500 steps; more than 700 frames: the whole space (15,000 steps), then parts of ~700 frames with up to 1M Gaussians each, merged (README, "Large spaces") | every checkpoint, the whole-space model and each finished part, final model |
 | mesh | TSDF fusion of rendered depth (Open3D 0.19), cleanup, ≤200k triangles, GLB | room.glb |
 | export | `DOWNLOAD_THIS/result-<id>/` zip (parts ≤ 90 MiB) in the desktop importer's format | the files themselves |
 | site | the website: compressed splats, collision, automatic walking setup, empty places file, viewer, licences | the site, and `site.zip` as a plain file |

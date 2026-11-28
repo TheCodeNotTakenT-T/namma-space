@@ -238,6 +238,12 @@ def restore(job_dir, remote, fs_spec="drive"):
     for name in verified:
         manifest = json.loads(fs.cat_file(f"{base}/{name}/MANIFEST.json"))
         stage = manifest["stage"]
+        if stage == "train-saved":  # finished parts of an unfinished training: back where the trainer looks for them
+            if not (ws.stages / "train.json").exists():
+                item = manifest["files"][0]
+                get_verified(fs, f"{base}/{name}/{item['name']}", ws.root / manifest["meta"]["dest"] / item["name"], item["sha256"])
+                restored.append(f"{manifest['meta']['dest']}/{item['name']}")
+            continue
         if stage == "checkpoint":
             usable = manifest["files"] and not manifest["files"][0].get("missing")
             if usable and (newest_ckpt is None or manifest["meta"]["step"] > newest_ckpt[0]["meta"]["step"]):

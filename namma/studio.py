@@ -286,9 +286,10 @@ def footage(folder, find, videos, checks, title, problem):
 
 def build_head(button, ppisp, overrides):
     lede = ('Copies the videos to the GPU, checks every stage on the first 20 seconds, then builds: frames, camera '
-            'positions, depth, splats, collision surface and the website. Around two hours for ten minutes of video; '
-            'you can close this tab. Everything finished is saved to Google Drive, so if molab stops, open this '
-            'notebook again and press <b>Build</b> with the same videos: it carries on from there.')
+            'positions, depth, splats, collision surface and the website. A large space trains in parts of about 700 '
+            'frames, each with up to a million splats, then joined: roughly 20 minutes per part. You can close this '
+            'tab. Everything finished is saved to Google Drive, so if molab stops, open this notebook again and press '
+            '<b>Build</b> with the same videos: it carries on from there.')
     return (f'<p class="ns-lede">{lede}</p><div class="ns-row">{button}</div>'
             f'<details class="ns-advanced"><summary>Advanced settings</summary><div class="ns-plate">{ppisp}'
             f'<p class="ns-hint">Settings overrides (JSON), for experiments only:</p>{overrides}</div></details>')
@@ -302,7 +303,8 @@ def _station_note(key, metrics):
     if key == "priors":
         return "metric depth" if metrics.get("metric_scale") else "no depth scale"
     if key == "train":
-        return f"{metrics.get('gaussians', 0) / 1e6:.2f} M · {metrics.get('psnr', 0):.1f} dB"
+        parts = f"{len(metrics['parts'])} parts · " if metrics.get("parts") else ""
+        return f"{parts}{metrics.get('gaussians', 0) / 1e6:.2f} M · {metrics.get('psnr', 0):.1f} dB"
     if key == "mesh":
         return f"{metrics.get('triangles', 0):,} triangles"
     if key == "site":

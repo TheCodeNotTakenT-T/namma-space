@@ -33,7 +33,8 @@ def run(ws, cfg, device="cuda"):
     max_depth = mc.max_depth if metric else T.scene_scale(frames) * 4
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel, sdf_trunc=voxel * mc.trunc_voxels, color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
-    picks = np.unique(np.linspace(0, len(frames) - 1, min(mc.max_views, len(frames))).round().astype(int))
+    parts = len((ws.receipt("train") or {}).get("metrics", {}).get("parts") or []) or 1  # a large space: views per part
+    picks = np.unique(np.linspace(0, len(frames) - 1, min(mc.max_views * parts, len(frames))).round().astype(int))
     # Depth range from what the model actually renders, not from assumptions about the scene.
     sample = []
     with torch.no_grad():

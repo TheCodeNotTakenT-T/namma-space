@@ -2,12 +2,15 @@
 
 One notebook, [`notebooks/namma_space.py`](../notebooks/namma_space.py), does everything. Its code cells are
 hidden, so it opens as the studio. Every Molab session starts empty; the studio fetches the code (branch
-`round2` of https://github.com/TheCodeNotTakenT-T/namma-space) into `/opt/namma-space` each time it opens.
+`round2`) into `/opt/namma-space` each time it opens: from a git bundle uploaded next to the notebook
+(`namma-space*.bundle`, the newest one wins; for code that is not on GitHub yet), otherwise from
+https://github.com/TheCodeNotTakenT-T/namma-space.
 
 ## Use
 
-1. Upload `notebooks/namma_space.py` to Molab, choose a **GPU** runtime, and connect Google Drive (Files panel,
-   *Remote storage*, *Google Drive*, then run the cell it inserts).
+1. Upload `notebooks/namma_space.py` to Molab (and, while the code is private, `namma-space.bundle` next to it:
+   `git bundle create namma-space.bundle round2`), choose a **GPU** runtime, and connect Google Drive (Files
+   panel, *Remote storage*, *Google Drive*, then run the cell it inserts).
 2. **01 Engine** installs by itself once Drive is connected (or press **Install now**): compiled builds saved
    on Drive by an earlier session are pulled first, then `molab_setup.sh` runs. The status board at the top
    shows GPU, Drive and engine.

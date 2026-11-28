@@ -28,7 +28,8 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
    and put them in one Google Drive folder.
 2. **Open the studio:** on Molab, create a notebook from [`notebooks/namma_space.py`](notebooks/namma_space.py),
    choose a **GPU** runtime and connect Google Drive (Files panel, *Remote storage*, *Google Drive*, then run the
-   cell it adds).
+   cell it adds). The studio fetches its code from GitHub, or from a `namma-space.bundle` file uploaded next to
+   the notebook (code not published yet: `git bundle create namma-space.bundle round2`).
 3. **01 Engine** installs itself once Drive is connected: about 10 minutes when compiled builds saved on Drive
    by an earlier session can be reused, longer the first time.
 4. **02 Footage:** type the Drive folder and press **Find videos**. The videos appear as stops on a walk, in

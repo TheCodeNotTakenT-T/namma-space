@@ -51,13 +51,17 @@ def list_jobs():
 
 @app.cell
 def _():
-    # The published round2 code, cloned on first open and fast-forwarded afterwards; the venv and builds are kept.
+    # The round2 code, cloned on first open and updated afterwards (the venv and builds are kept): from a git bundle
+    # uploaded next to this notebook (namma-space*.bundle, for code not yet on GitHub), otherwise from REPO_URL.
+    _env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    _bundles = [p for _folder in {mo.notebook_dir(), Path.cwd()} if _folder for p in Path(_folder).glob("namma-space*.bundle")]
+    _source = str(max(_bundles, key=lambda p: p.stat().st_mtime)) if _bundles else REPO_URL
     if not (REPO_DIR / ".git").exists():
         REPO_DIR.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "-q", "--branch", BRANCH, REPO_URL, str(REPO_DIR)], check=True)
+        subprocess.run(["git", "clone", "-q", "--branch", BRANCH, _source, str(REPO_DIR)], check=True, env=_env)
     else:
-        subprocess.run(["git", "-C", str(REPO_DIR), "fetch", "-q", "origin", BRANCH], check=True)
-        subprocess.run(["git", "-C", str(REPO_DIR), "checkout", "-q", "-B", BRANCH, f"origin/{BRANCH}"], check=True)
+        subprocess.run(["git", "-C", str(REPO_DIR), "fetch", "-q", _source, BRANCH], check=True, env=_env)
+        subprocess.run(["git", "-C", str(REPO_DIR), "checkout", "-q", "-B", BRANCH, "FETCH_HEAD"], check=True, env=_env)
     sys.path.insert(0, str(REPO_DIR))
     from namma import session
     from namma.workspace import read_json

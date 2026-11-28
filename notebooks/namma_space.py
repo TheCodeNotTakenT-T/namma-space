@@ -14,7 +14,8 @@ with app.setup:
 
     # The studio's own checkout. On molab it is fresh in every session (molab restores files in /marimo but
     # not .git or the GPU environment). A folder that exists without .git, such as a developer's copy, is
-    # used as it is.
+    # used as it is. The code comes from a git bundle uploaded next to this notebook (namma-space*.bundle,
+    # for code not yet on GitHub), otherwise from SOURCE.
     REPO = Path(os.environ.get("NAMMA_STUDIO_REPO", "/opt/namma-space"))
     SOURCE = "https://github.com/TheCodeNotTakenT-T/namma-space.git"
     BRANCH = "round2"
@@ -25,19 +26,23 @@ with app.setup:
 @app.cell(hide_code=True)
 def _():
     def _git(*args):
-        return subprocess.run(["git", *map(str, args)], capture_output=True, text=True)
+        return subprocess.run(["git", *map(str, args)], capture_output=True, text=True,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
+    _bundles = [p for _folder in {mo.notebook_dir(), Path.cwd()} if _folder for p in Path(_folder).glob("namma-space*.bundle")]
+    _source = str(max(_bundles, key=lambda p: p.stat().st_mtime)) if _bundles else SOURCE  # the newest upload
     if (REPO / ".git").exists():
-        _update = _git("-C", REPO, "fetch", "-q", "origin", BRANCH)
+        _update = _git("-C", REPO, "fetch", "-q", _source, BRANCH)
         if not _update.returncode:
-            _update = _git("-C", REPO, "checkout", "-q", "-B", BRANCH, f"origin/{BRANCH}")
+            _update = _git("-C", REPO, "checkout", "-q", "-B", BRANCH, "FETCH_HEAD")
     elif not REPO.exists():
         REPO.parent.mkdir(parents=True, exist_ok=True)
-        _update = _git("clone", "-q", "--branch", BRANCH, SOURCE, REPO)
+        _update = _git("clone", "-q", "--branch", BRANCH, _source, REPO)
     else:
         _update = None
     if not (REPO / "namma" / "studio.py").exists():
-        raise RuntimeError("Could not download the studio's code:\n" + (_update.stderr if _update else ""))
+        raise RuntimeError("The studio's code is missing: upload namma-space.bundle next to this notebook (Files panel), "
+                           "then restart the notebook.\n" + (_update.stderr if _update else ""))
     sys.path.insert(0, str(REPO))
     from namma import backup, session, site, studio
     from namma.workspace import Workspace

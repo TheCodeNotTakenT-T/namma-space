@@ -6,7 +6,9 @@ one signal colour, condensed sign lettering. A build is drawn as a route with on
 into what the route and the result show.
 """
 import html
+import json
 import time
+import urllib.parse
 from pathlib import Path
 
 from namma import publish, session
@@ -147,6 +149,12 @@ html, body { background: var(--ns-page); }
 .ns-live b { font: 700 32px/1.05 'Barlow Condensed', sans-serif; letter-spacing: .02em; word-break: break-all; }
 .ns-live svg { grid-row: 1 / 3; grid-column: 2; width: 34px; height: 34px; }
 .ns a.ns-live:hover { background: #ffe04d; }
+.ns a.ns-make { display: inline-grid; gap: 3px; margin: 12px 0 2px; padding: 10px 16px; border-radius: 6px;
+  border: 1px solid var(--ns-signal); color: var(--ns-paper); text-decoration: none; max-width: 62ch;
+  font: 600 16px 'Barlow Condensed', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+.ns-make b { color: var(--ns-signal); font-weight: 600; }
+.ns-make small { color: var(--ns-soft); font: 400 13px/1.4 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; }
+.ns a.ns-make:hover { background: var(--ns-raised); }
 .ns a.ns-key { display: block; padding: 10px 12px; border: 1px dashed var(--ns-line); border-radius: 5px; background: var(--ns-page);
   color: var(--ns-paper); font: 13px/1.45 ui-monospace, Consolas, monospace; word-break: break-all; text-decoration: none; user-select: all; }
 .ns-foot { color: var(--ns-faint); font-size: 13px; border-top: 1px solid var(--ns-line); margin-top: 34px; padding-top: 14px; }
@@ -295,22 +303,30 @@ def footage(folder, find, videos, checks, title, problem):
     return f'<p class="ns-lede">{lede}</p>{body}</div>'
 
 
-TOKEN_HELP = """<details class="ns-advanced"><summary>How to get the token (free, once)</summary><div class="ns-plate">
+# Cloudflare's token page fills in a token's name and permissions from the link (its "template URLs").
+TOKEN_URL = ("https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=" + urllib.parse.quote(json.dumps(
+    [{"key": "page", "type": "edit"}, {"key": "workers_kv_storage", "type": "edit"}, {"key": "account_settings", "type": "read"}],
+    separators=(",", ":"))) + "&accountId=*&zoneId=all&name=Namma%20Space")
+
+TOKEN_HELP = f"""<a class="ns-make" href="{TOKEN_URL}" target="_blank" rel="noopener"><b>Make my token</b><small>opens Cloudflare with
+everything filled in: sign in (a free account is enough), press <i>Continue to summary</i>, <i>Create Token</i>, then copy it
+into the box above</small></a>
+<details class="ns-advanced"><summary>If the page opens empty</summary><div class="ns-plate">
 <ol class="ns-steps" style="margin:0">
-<li><div>Sign in at <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">dash.cloudflare.com</a>; a free account is enough.</div></li>
-<li><div>Profile icon, top right: <i>My Profile</i>, <i>API Tokens</i>, <i>Create Token</i>, then <i>Custom token</i>: <i>Get started</i>.</div></li>
-<li><div>Name it <code>Namma Space</code>. Under <i>Permissions</i> add three rows, all <i>Account</i>: <i>Cloudflare Pages</i> · <i>Edit</i>,
+<li><div>On <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">API Tokens</a>: <i>Create Token</i>,
+then <i>Custom token</i>: <i>Get started</i>, and name it <code>Namma Space</code>.</div></li>
+<li><div>Under <i>Permissions</i> add three rows, all <i>Account</i>: <i>Cloudflare Pages</i> · <i>Edit</i>,
 <i>Workers KV Storage</i> · <i>Edit</i>, <i>Account Settings</i> · <i>Read</i>.</div></li>
-<li><div><i>Continue to summary</i>, <i>Create Token</i>, then copy the token and paste it above.</div></li>
+<li><div><i>Continue to summary</i>, <i>Create Token</i>, then copy the token into the box above.</div></li>
 </ol></div></details>"""
 
 
 def build_head(button, ppisp, overrides, token, remember):
     lede = ('Copies the videos to the GPU, checks every stage on the first 20 seconds, then builds: frames, camera '
-            'positions, depth, splats, collision surface and the website, and puts it online. A large space trains in '
-            'parts of about 700 frames, each with up to a million splats, then joined: roughly 20 minutes per part. You '
-            'can close this tab. Everything finished is saved to Google Drive, so if molab stops, open this notebook '
-            'again and press <b>Build</b> with the same videos: it carries on from there.')
+            'positions, depth, splats, collision surface and the website, and puts it online; the route shows the time '
+            'left while training. A large space trains in parts of about 700 frames (a 30-minute walk: about six), each '
+            'with up to a million splats, then joined. You can close this tab. Everything finished is saved to Google Drive, so '
+            'if molab stops, open this notebook again and press <b>Build</b> with the same videos: it carries on from there.')
     online = (f'<div class="ns-plate" style="margin-bottom:16px"><span class="ns-label">Put it online by itself</span>'
               f'<p class="ns-lede" style="margin-bottom:10px">With a Cloudflare API token, the finished space goes live on its '
               f'own address with an editor link for tagging places. Cloudflare&#39;s free plan is enough. Without a token you '
@@ -325,7 +341,8 @@ def _station_note(key, metrics):
     if key == "frames":
         return f"{metrics.get('selected', 0):,} frames"
     if key == "sfm":
-        return f"{metrics.get('registered', 0):,} of {metrics.get('total', 0):,} placed"
+        learned = " · learned" if str(metrics.get("features", "")).startswith("aliked") else ""
+        return f"{metrics.get('registered', 0):,} of {metrics.get('total', 0):,} placed{learned}"
     if key == "priors":
         return "metric depth" if metrics.get("metric_scale") else "no depth scale"
     if key == "train":
@@ -426,9 +443,10 @@ def result(view, site_bytes):
     """The finished space: headline numbers and what the website holds."""
     r = {k: (v or {}).get("metrics", {}) for k, v in view["receipts"].items()}
     walking = r["site"].get("walking") or {}
+    lpips = f" · LPIPS {r['train']['lpips']:.3f}" if r["train"].get("lpips") is not None else ""
     stats = [(f"{walking['walkableSquareMetres']:,} m²" if walking else "—", "walkable floor"),
              (f"{r['train'].get('gaussians', 0) / 1e6:.2f} M", "splats"),
-             (f"{r['train'].get('psnr', 0):.1f} dB", "held-out PSNR"),
+             (f"{r['train'].get('psnr', 0):.1f} dB", f"held-out PSNR · SSIM {r['train'].get('ssim', 0):.3f}{lpips}"),
              (f"{r['sfm'].get('registered', 0):,}", f"camera views from {len(r['frames'].get('videos', [])) or 1} video(s)")]
     tiles = "".join(f"<div><b>{esc(value)}</b><span>{esc(label)}</span></div>" for value, label in stats)
     entrance = (f'and a walking entrance where your first video starts. Scale is estimated from {esc(walking["scaleSource"])}; '

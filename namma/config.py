@@ -1,4 +1,5 @@
-"""Pipeline settings. Defaults target a 2-10 minute indoor walkthrough video on one large GPU."""
+"""Pipeline settings. Defaults target indoor walkthrough videos from a few minutes to a whole floor (~30 minutes),
+on one large GPU. A job keeps the settings it was created with (job.json), so changing a default here affects new jobs."""
 import dataclasses
 import hashlib
 import json
@@ -10,19 +11,26 @@ from typing import Optional
 class FramesConfig:
     shift: float = 0.07          # median image motion between keyframes, fraction of width
     min_gap: float = 0.15        # seconds; lets fast camera moves still get enough frames
-    max_gap: float = 1.0         # seconds; guarantees >= 1 frame/s
+    max_gap: float = 0.5         # seconds; guarantees >= 2 frames/s (a walk forward barely moves the image, so the
+                                 # motion trigger alone leaves ~1 frame per metre walked: too few views for fine detail)
     window: float = 0.2          # seconds searched around a trigger for the sharpest frame
     min_rel_sharp: float = 0.8   # sharpness relative to the +-1 s rolling median
     sharp_width: int = 1920
     flow_width: int = 640
     jpeg_quality: int = 95
-    max_frames: int = 2000       # refuse silently huge selections; raise min_gap instead
+    max_frames: int = 6000       # per video (a 30-minute walk at 2-3 frames/s fits); above it frames are thinned evenly
     start_s: float = 0.0
     end_s: float = 0.0           # 0 = until the end
 
 
 @dataclass
 class SfmConfig:
+    features: str = "auto"       # "auto": SIFT (most precise poses), then ALIKED + LightGlue on the GPU if SIFT leaves
+                                 # over 10% of the frames unplaced; "aliked": learned first; "sift": SIFT only
+    max_keypoints: int = 4096    # ALIKED keypoints per frame
+    feature_long_side: int = 1600  # ALIKED runs on the frame scaled to this long side
+    match_overlap: int = 12      # ALIKED: each frame is matched with this many next frames along the walk
+    retrieval: int = 10          # ALIKED: and with this many look-alike frames elsewhere (DINOv2; 0 = off)
     max_image_size: int = 3200   # SIFT extraction resolution (long side)
     max_features: int = 8192
     camera_model: str = "OPENCV"
@@ -32,7 +40,9 @@ class SfmConfig:
     vocab_tree_url: str = ("https://github.com/colmap/colmap/releases/download/3.11.1/"
                            "vocab_tree_faiss_flickr100K_words256K.bin")
     mapper: str = "auto"         # auto = global, then incremental if registration is low
-    max_global_error: float = 1.5  # px; above this (or with outlier cameras) the incremental mapper also runs
+    max_global_error: float = 1.5  # px at the feature resolution; above this after refining (or with outlier cameras)
+                                   # the incremental mapper also runs, for walks up to incremental_max_frames frames
+    incremental_max_frames: int = 1500  # longer walks: the incremental mapper only when the global solve misses frames
     outlier_factor: float = 6.0    # cameras farther than this x the median distance from the median centre are outliers
     min_registered: float = 0.5  # below this the job stops; below warn_registered it continues with a warning
     warn_registered: float = 0.9
@@ -46,13 +56,19 @@ class PriorsConfig:
     resolution_level: int = 9
     min_points: int = 30         # sparse points needed to trust a frame's depth scale
     image_long_side: int = 1920  # training images are undistorted from the original frames at this size (3840: untested)
-    prior_long_side: int = 1920  # MoGe maps are stored at this size; training upsamples them
+    prior_long_side: int = 960   # MoGe maps are stored at this size; training upsamples them. MoGe's own detail is
+                                 # about this fine (it works on a ~2,500-token grid); 1920 took 4x the disk and RAM
+                                 # (a 30-minute walk: ~67 GB of maps on disk instead of ~17 GB)
 
 
 # Settings added after jobs already existed. A stage's hash leaves them out while they are at these defaults,
 # so jobs finished before the option existed are not re-run just because the code gained it.
 LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("train", "max_parts"): 8,
-                  ("train", "max_splats"): 5_000_000}
+                  ("train", "max_splats"): 5_000_000, ("train", "pose_opt"): True, ("train", "pose_opt_lr"): 1e-5,
+                  ("train", "pose_opt_reg"): 1e-6, ("train", "init"): "dense", ("train", "init_voxel"): 0.03,
+                  ("train", "init_fraction"): 0.5, ("train", "coarse_to_fine"): False, ("train", "visible_adam"): False,
+                  ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
+                  ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -84,6 +100,17 @@ class TrainConfig:
     normal_start: int = 3000
     appearance: bool = True      # per-image affine colour correction (exposure / white balance)
     ppisp: bool = False          # NVIDIA PPISP instead: exposure, vignetting, colour and response curve per frame (needs the ppisp package)
+    pose_opt: bool = True        # learn a small pose correction per training frame (gsplat's CameraOptModule recipe)
+    pose_opt_lr: float = 1e-5
+    pose_opt_reg: float = 1e-6
+    init: str = "dense"          # "dense": SfM points + depth-prior points that neighbouring frames agree on, starting
+                                 # faint; "sparse": SfM points only. Classroom test (6,000 steps): LPIPS 0.267 vs 0.296,
+                                 # SSIM 0.858 vs 0.854, PSNR 20.17 vs 20.23 dB
+    init_voxel: float = 0.03     # metres: at most one depth point per voxel
+    init_fraction: float = 0.5   # depth points: at most this fraction of cap_max
+    coarse_to_fine: bool = False  # early steps at 1/4 and 1/2 resolution: ~16% faster, ~0.3 dB lower (classroom test)
+    visible_adam: bool = False   # SelectiveAdam (update only the Gaussians a view saw): no faster in a room, ~0.35 dB
+                                 # lower colour-matched PSNR in the classroom test
     test_every: int = 24         # every Nth frame is held out for evaluation
     checkpoint_every: int = 2500
     preview_every: int = 2500

@@ -48,7 +48,7 @@ if (mesh.toLowerCase().endsWith('.glb')) {
 }
 const cli=fileURLToPath(new URL('../node_modules/@playcanvas/splat-transform/bin/cli.mjs',import.meta.url));
 const result=spawnSync(process.execPath,[cli,path.resolve(model),path.join(out,'preview.spz')],{
-  stdio:'inherit',windowsHide:true,timeout:600000});
+  stdio:'inherit',windowsHide:true,timeout:3600000}); // a whole floor (5M splats) takes minutes
 if(result.error)throw result.error;
 if(result.status!==0)throw Error('SPZ conversion failed; the original model is preserved.');
 fs.writeFileSync(path.join(out,'asset-report.json'),JSON.stringify({

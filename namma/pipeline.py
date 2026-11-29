@@ -92,6 +92,18 @@ def _stage(ws, cfg, name, repair=False):
     raise KeyError(name)
 
 
+def _free_videos(ws):
+    """Once the keyframes are taken the job's copies of the videos are not needed again (the originals stay on Drive
+    or wherever they came from, and a new session's Build fetches them again), so a long capture does not keep tens
+    of GB of video on the machine through the later stages."""
+    freed = 0
+    for video in ws.input.glob("v*.*"):
+        freed += video.stat().st_size
+        video.unlink()
+    if freed:
+        ws.log(f"frames: removed the job's copies of the videos ({freed / 2**30:.1f} GB); the originals are unchanged")
+
+
 def _safe_commit(ws, stage, **kwargs):
     """A failed backup must not fail a finished stage; the work is still on local disk."""
     try:
@@ -129,6 +141,8 @@ def run(job_dir, until=None):
             ws.finish(name, settings, outputs, metrics, started)
             _safe_commit(ws, name, files=[p for p in outputs if Path(p).is_file()] if name == "train" else (),
                          tar_paths=backup.STAGE_FILES.get(name, ()))
+            if name == "frames" and not job.get("smoke"):  # the smoke test reads the first video; it has run by now
+                _free_videos(ws)
             if name == "export":  # the result as plain files, downloadable straight from Drive
                 _safe_commit(ws, "download", files=sorted(p for p in (ws.export / "DOWNLOAD_THIS").rglob("*") if p.is_file()))
             if name == "site":  # the website as one zip, also straight from Drive

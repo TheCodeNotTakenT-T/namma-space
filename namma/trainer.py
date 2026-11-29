@@ -6,6 +6,13 @@ L1 + SSIM, opacity/scale regularisation, SH degree warm-up) and adds:
     exported model keeps the uncorrected colours), or optionally NVIDIA PPISP (Apache-2.0): exposure,
     vignetting, colour and camera response per frame, with a controller that predicts them for new views,
   * log-depth and normal-consistency losses against the aligned MoGe priors (namma.priors),
+  * camera pose refinement: a small learned correction per training frame (gsplat's CameraOptModule recipe), as
+    phone video poses are slightly off (rolling shutter, blur); held-out frames take their neighbours' correction,
+  * a dense start: besides the SfM points, points back-projected from the aligned depth priors, away from depth
+    edges and one per few centimetres, so plain walls and floors (few SfM points) start covered,
+  * coarse-to-fine training: early steps fit the large shapes at 1/4 and 1/2 resolution (fewer pixels, faster;
+    DashGaussian, CVPR 2025, schedules resolution the same way), and SelectiveAdam (gsplat; Taming 3DGS) updates only
+    the Gaussians a view sees,
   * non-finite loss/gradient guards and full-state checkpoints for resuming after a Molab shutdown,
   * training in parts for large spaces (one model stays healthy up to its cap_max of 1M Gaussians; above that
     it collapsed): first the whole space (half the steps), then each part, a cluster of camera positions on
@@ -13,6 +20,7 @@ L1 + SSIM, opacity/scale regularisation, SH degree warm-up) and adds:
     rest of the space drawn as a fixed background and the whole pass's colour correction held fixed. Each part
     keeps the Gaussians in its own cell (Voronoi on the floor plane), and the parts are merged.
 """
+import bisect
 import hashlib
 import json
 import math
@@ -41,11 +49,12 @@ def backend():
     global BACKEND
     if BACKEND is None:
         from gsplat.losses import ssim_loss
+        from gsplat.optimizers import SelectiveAdam
         from gsplat.rendering import rasterization
         from gsplat.strategy import DefaultStrategy, MCMCStrategy
         from gsplat.utils import depth_to_normal
         BACKEND = SimpleNamespace(rasterization=rasterization, DefaultStrategy=DefaultStrategy, MCMCStrategy=MCMCStrategy,
-                                  ssim_loss=ssim_loss, depth_to_normal=depth_to_normal)
+                                  ssim_loss=ssim_loss, depth_to_normal=depth_to_normal, SelectiveAdam=SelectiveAdam)
     return BACKEND
 
 
@@ -207,7 +216,109 @@ def normalise(frames, xyz):
     return center, norm
 
 
-def init_splats(xyz, rgb, tc, scale, device):
+def _agrees(world, f, tolerance):
+    """Points not contradicted by frame f's depth prior: out of its view, where it has no depth, or within
+    `tolerance` (relative) of the depth it sees there."""
+    d = f.depth.float()
+    h, w = d.shape
+    w2c = torch.linalg.inv(f.c2w)
+    cam = world @ w2c[:3, :3].T + w2c[:3, 3]
+    z = cam[:, 2]
+    sx, sy = w / f.width, h / f.height
+    u = (f.K[0, 0] * cam[:, 0] / z.clamp_min(1e-6) + f.K[0, 2]) * sx
+    v = (f.K[1, 1] * cam[:, 1] / z.clamp_min(1e-6) + f.K[1, 2]) * sy
+    seen = (z > 1e-3) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    there = torch.zeros_like(z)
+    there[seen] = d[v[seen].long(), u[seen].long()]
+    return ~seen | (there <= 0) | ((z - there).abs() <= tolerance * there)
+
+
+def depth_points(frames, ids, voxel, max_depth, limit, seed=0, tolerance=0.03):
+    """Starting points from the aligned depth priors: each frame's depth back-projected on a coarse pixel grid, minus
+    depth edges (where inverse depth, linear across any flat surface, bends sharply: a depth jump) and far pixels,
+    minus points the depth priors of the frames two before and two after contradict (MoGe's shape errors differ
+    from frame to frame; agreeing points lie on real surfaces), then one point per voxel and at most `limit`.
+    Returns (xyz, rgb) as float32 arrays in the frames' world."""
+    points, colours = [], []
+    ids = [i for i in ids if frames[i].depth is not None]
+    for k, i in enumerate(ids):
+        f = frames[i]
+        if f.depth is None:
+            continue
+        d = f.depth.float()
+        h, w = d.shape
+        step = max(2, int(math.sqrt(h * w / 6000)))
+        ys, xs = torch.meshgrid(torch.arange(step, h - step, step), torch.arange(step, w - step, step), indexing="ij")
+        z = d[ys, xs]
+        inv = torch.where(d > 0, 1.0 / d.clamp_min(1e-6), torch.zeros_like(d))
+        bend = torch.maximum((inv[ys, xs - step] - 2 * inv[ys, xs] + inv[ys, xs + step]).abs(),
+                             (inv[ys - step, xs] - 2 * inv[ys, xs] + inv[ys + step, xs]).abs())
+        neighbours_valid = (d[ys, xs - step] > 0) & (d[ys, xs + step] > 0) & (d[ys - step, xs] > 0) & (d[ys + step, xs] > 0)
+        ok = (z > 0) & (z < max_depth) & neighbours_valid & (bend < 0.05 * inv[ys, xs])
+        if not ok.any():
+            continue
+        sx, sy = w / f.width, h / f.height  # the prior may be stored smaller than the image
+        u, v, z = xs[ok].float() + 0.5, ys[ok].float() + 0.5, z[ok]
+        cam = torch.stack([(u - f.K[0, 2] * sx) / (f.K[0, 0] * sx) * z, (v - f.K[1, 2] * sy) / (f.K[1, 1] * sy) * z, z], -1)
+        world = cam @ f.c2w[:3, :3].T + f.c2w[:3, 3]
+        keep = torch.ones(len(world), dtype=torch.bool)
+        for j in (k - 2, k + 2):
+            if 0 <= j < len(ids):
+                keep &= _agrees(world, frames[ids[j]], tolerance)
+        points.append(world[keep])
+        iu = (u[keep] / sx).long().clamp(max=f.width - 1)
+        iv = (v[keep] / sy).long().clamp(max=f.height - 1)
+        colours.append(f.image[iv, iu].float() / 255.0)
+    if not points:
+        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.float32)
+    xyz, rgb = torch.cat(points), torch.cat(colours)
+    _, cell = torch.unique(torch.floor(xyz / voxel).long(), dim=0, return_inverse=True)
+    first = torch.full((int(cell.max()) + 1,), len(xyz), dtype=torch.long).scatter_reduce(0, cell, torch.arange(len(xyz)), "amin")
+    xyz, rgb = xyz[first], rgb[first]
+    if len(xyz) > limit:
+        keep = torch.randperm(len(xyz), generator=torch.Generator().manual_seed(seed))[:limit]
+        xyz, rgb = xyz[keep], rgb[keep]
+    return xyz.numpy().astype(np.float32), rgb.numpy().astype(np.float32)
+
+
+IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+
+def rotation_6d_to_matrix(d6):
+    """6D rotation (Zhou et al., CVPR 2019) to a matrix by Gram-Schmidt, as in gsplat's examples/utils.py."""
+    a1, a2 = d6[..., :3], d6[..., 3:]
+    b1 = F.normalize(a1, dim=-1)
+    b2 = F.normalize(a2 - (b1 * a2).sum(-1, keepdim=True) * b1, dim=-1)
+    return torch.stack((b1, b2, torch.cross(b1, b2, dim=-1)), dim=-2)
+
+
+def corrected(c2w, delta):
+    """A camera pose with a learned correction (3 translation + 6D rotation) applied in the camera's own frame, as
+    gsplat's CameraOptModule applies it."""
+    rot = rotation_6d_to_matrix(delta[3:] + torch.tensor(IDENTITY_6D, device=delta.device, dtype=delta.dtype))
+    bottom = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=delta.device, dtype=delta.dtype)
+    return c2w @ torch.cat([torch.cat([rot, delta[:3, None]], 1), bottom], 0)
+
+
+def train_scale(step, steps):
+    """Coarse to fine: 1/4 resolution for the first tenth of a pass, 1/2 until 30%, then full."""
+    return 0.25 if step < 0.1 * steps else 0.5 if step < 0.3 * steps else 1.0
+
+
+def scaled_view(frame, scale):
+    """The frame's camera at a fraction of its resolution (pixel coordinates scale with the image)."""
+    if scale >= 1.0:
+        return frame
+    width, height = max(8, round(frame.width * scale)), max(8, round(frame.height * scale))
+    K = frame.K.clone()
+    K[0] *= width / frame.width
+    K[1] *= height / frame.height
+    return SimpleNamespace(name=frame.name, K=K, c2w=frame.c2w, width=width, height=height, camera=frame.camera)
+
+
+def init_splats(xyz, rgb, tc, scale, device, faint=0):
+    """Gaussians at the starting points; the last `faint` (depth-prior points) start nearly transparent, so any that
+    sit off a surface fade and MCMC recycles them instead of leaving haze."""
     from scipy.spatial import cKDTree
     points = torch.from_numpy(xyz)
     dist, _ = cKDTree(xyz).query(xyz, k=4)
@@ -219,19 +330,25 @@ def init_splats(xyz, rgb, tc, scale, device):
         "means": (points, 1.6e-4 * scale),
         "scales": (torch.log(dist_avg * tc.value("init_scale"))[:, None].repeat(1, 3), 5e-3),
         "quats": (F.normalize(torch.rand(n, 4), dim=-1), 1e-3),
-        "opacities": (torch.logit(torch.full((n,), tc.value("init_opacity"))), 5e-2),
+        "opacities": (torch.logit(torch.cat([torch.full((n - faint,), tc.value("init_opacity")),
+                                             torch.full((faint,), min(0.1, tc.value("init_opacity")))])), 5e-2),
         "sh0": (shs[:, :1], 2.5e-3),
         "shN": (shs[:, 1:], 2.5e-3 / 20),
     }
     return {k: v for k, (v, _) in params.items()}, {k: lr for k, (_, lr) in params.items()}
 
 
-def make_optimizers(splats, lrs):
+def make_optimizers(splats, lrs, selective=False):
+    """Adam per parameter; SelectiveAdam (same state, fused kernel) updates only the Gaussians a view saw."""
+    if selective:
+        return {k: backend().SelectiveAdam([{"params": splats[k], "lr": lrs[k], "name": k}], eps=1e-15, betas=(0.9, 0.999))
+                for k in splats}
     return {k: torch.optim.Adam([{"params": splats[k], "lr": lrs[k], "name": k}], eps=1e-15) for k in splats}
 
 
-def render(splats, frame, sh_degree, device, mode="RGB+ED"):
-    viewmat = torch.linalg.inv(frame.c2w).to(device)[None]
+def render(splats, frame, sh_degree, device, mode="RGB+ED", c2w=None):
+    """c2w: the pose to render from (a corrected pose while training), else the frame's own."""
+    viewmat = torch.linalg.inv(frame.c2w.to(device) if c2w is None else c2w)[None]
     colors = torch.cat([splats["sh0"], splats["shN"]], 1)
     renders, alphas, info = backend().rasterization(
         means=splats["means"], quats=splats["quats"], scales=torch.exp(splats["scales"]),
@@ -285,8 +402,19 @@ class Trainer:
         self.all_train_ids, self.all_test_ids = split(self.frames, self.tc.test_every)
         self.scale = scene_scale(self.frames)
         self.has_priors = any(f.depth is not None for f in self.frames)
-        params, self.lrs = init_splats(xyz, rgb, self.tc, self.scale, device)
+        self.start_points = {"sfm": len(xyz), "depth": 0}
+        if self.tc.init == "dense" and self.has_priors:
+            # The scene is in metres after the priors stage; the normalisation divided everything by self.norm.
+            extra, extra_rgb = depth_points(self.frames, self.all_train_ids, self.tc.init_voxel / self.norm, 10.0 / self.norm,
+                                            int(self.tc.init_fraction * self.tc.cap_max))
+            xyz, rgb = np.concatenate([xyz, extra]), np.concatenate([rgb, extra_rgb])
+            self.start_points["depth"] = len(extra)
+        params, self.lrs = init_splats(xyz, rgb, self.tc, self.scale, device, faint=self.start_points["depth"])
         n = len(self.frames)
+        # Per-frame pose corrections (3 translation + 6D rotation, zero = SfM pose); held-out frames borrow theirs.
+        self.pose = torch.nn.Parameter(torch.zeros(n, 9, device=device)) if self.tc.pose_opt else None
+        self.pose_opt = torch.optim.Adam([self.pose], lr=self.tc.pose_opt_lr, weight_decay=self.tc.pose_opt_reg) \
+            if self.pose is not None else None
         self.app_A = torch.nn.Parameter(torch.eye(3, device=device).repeat(n, 1, 1))
         self.app_b = torch.nn.Parameter(torch.zeros(n, 3, device=device))
         self.app_opt = torch.optim.Adam([self.app_A, self.app_b], lr=1e-3)
@@ -320,14 +448,44 @@ class Trainer:
 
     def _set_params(self, tensors):
         self.splats = torch.nn.ParameterDict({k: torch.nn.Parameter(v.to(self.device).contiguous()) for k, v in tensors.items()})
-        self.optimizers = make_optimizers(self.splats, self.lrs)
+        self.optimizers = make_optimizers(self.splats, self.lrs, self.tc.visible_adam)
         self.scheduler = torch.optim.lr_scheduler.ExponentialLR(self.optimizers["means"], gamma=0.01 ** (1.0 / self.steps))
 
-    def draw(self, frame, sh_degree, mode="RGB+ED"):
+    def draw(self, frame, sh_degree, mode="RGB+ED", c2w=None):
         """Render this pass's Gaussians, with a part's fixed background among them."""
         if self.background is None:
-            return render(self.splats, frame, sh_degree, self.device, mode)
-        return render({k: torch.cat([v, self.background[k]]) for k, v in self.splats.items()}, frame, sh_degree, self.device, mode)
+            return render(self.splats, frame, sh_degree, self.device, mode, c2w)
+        return render({k: torch.cat([v, self.background[k]]) for k, v in self.splats.items()}, frame, sh_degree, self.device,
+                      mode, c2w)
+
+    def camera(self, index):
+        """The pose to render frame `index` from: its SfM pose with its learned correction. A held-out frame has no
+        correction of its own and takes the mean of the nearest training frames before and after it in the same video
+        (a video's pose errors drift smoothly), so its score is not hurt by the training frames having moved."""
+        c2w = self.frames[index].c2w.to(self.device)
+        if self.pose is None:
+            return c2w
+        if index in self._train_set:
+            return corrected(c2w, self.pose[index])
+        video = self.frames[index].name.split("_", 1)[0]
+        same = self._train_by_video.get(video, [])
+        at = bisect.bisect_left(same, index)
+        around = [same[k] for k in (at - 1, at) if 0 <= k < len(same)]
+        return corrected(c2w, self.pose[around].mean(0).detach()) if around else c2w
+
+    @property
+    def _train_set(self):
+        if getattr(self, "_train_cache", None) is None:
+            by_video = {}
+            for i in self.all_train_ids:
+                by_video.setdefault(self.frames[i].name.split("_", 1)[0], []).append(i)
+            self._train_cache = (set(self.all_train_ids), by_video)
+        return self._train_cache[0]
+
+    @property
+    def _train_by_video(self):
+        self._train_set  # builds the cache
+        return self._train_cache[1]
 
     # ---- parts ------------------------------------------------------------------------------------
     def focus(self, part, centers, whole, folder, steps, offset):
@@ -365,6 +523,7 @@ class Trainer:
                  "app": {"A": self.app_A.detach().cpu(), "b": self.app_b.detach().cpu(), "opt": self.app_opt.state_dict()},
                  "isp": None if self.isp is None else {"model": self.isp.state_dict(), "opts": [o.state_dict() for o in self.isp_opts],
                                                        "scheds": [s.state_dict() for s in self.isp_scheds]},
+                 "pose": None if self.pose is None else {"delta": self.pose.detach().cpu(), "opt": self.pose_opt.state_dict()},
                  "order": self.order, "cursor": self.cursor, "rng": self.rng.bit_generator.state,
                  "torch_rng": torch.get_rng_state(), "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
                  "frames": [f.name for f in self.frames], "settings": self.settings}
@@ -397,6 +556,9 @@ class Trainer:
                 self.app_A.copy_(state["app"]["A"])
                 self.app_b.copy_(state["app"]["b"])
             self.app_opt.load_state_dict(state["app"]["opt"])
+            if self.pose is not None and state.get("pose"):
+                self.set_pose(state["pose"]["delta"])
+                self.pose_opt.load_state_dict(state["pose"]["opt"])
             if self.isp is not None:
                 self.isp.load_state_dict(state["isp"]["model"])
                 for opt, saved in zip(self.isp_opts, state["isp"]["opts"]):
@@ -412,6 +574,11 @@ class Trainer:
             self.ws.log(f"Resumed training at step {self.step} from {path.name} ({len(self.splats['means'])} Gaussians)")
             return True
         return False
+
+    def set_pose(self, delta):
+        if self.pose is not None and delta is not None:
+            with torch.no_grad():
+                self.pose.copy_(delta.to(self.device))
 
     # ---- one optimisation step ---------------------------------------------------------------
     def _next_frame(self):
@@ -446,14 +613,19 @@ class Trainer:
             self.ws.log(f"step {step}: Gaussians frozen; PPISP controller distillation")
         index = self._next_frame()
         frame = self.frames[index]
+        c2w = self.camera(index)
+        scale = train_scale(step, self.steps) if tc.coarse_to_fine and not self.warm else 1.0
+        view = scaled_view(frame, scale)
         gt = frame.image.to(self.device, non_blocking=True).float()[None] / 255.0
+        if scale < 1.0:
+            gt = F.interpolate(gt.permute(0, 3, 1, 2), size=(view.height, view.width), mode="area").permute(0, 2, 3, 1)
         sh_degree = tc.sh_degree if self.warm else min(step // tc.sh_degree_interval, tc.sh_degree)
-        renders, alphas, info = self.draw(frame, sh_degree)
+        renders, alphas, info = self.draw(view, sh_degree, c2w=c2w)
         if self.tc.strategy != "mcmc" and not self.frozen:  # frozen Gaussians have no gradients to record
             self.strategy.step_pre_backward(self.splats, self.optimizers, self.strategy_state, step, info)
         rgb, depth = renders[..., :3], renders[..., 3:4]
         if self.isp is not None:
-            rgb = self.apply_isp(rgb, frame, index)
+            rgb = self.apply_isp(rgb, view, index)
         elif tc.appearance and (self.warm or step >= 1000):  # a part uses the whole pass's colours, fixed
             rgb = torch.einsum("bhwc,dc->bhwd", rgb, self.app_A[index]) + self.app_b[index]
         rgb_c = rgb.clamp(0, 1)
@@ -461,15 +633,15 @@ class Trainer:
         loss = (1 - tc.ssim_lambda) * l1 + tc.ssim_lambda * backend().ssim_loss(rgb_c.permute(0, 3, 1, 2), gt.permute(0, 3, 1, 2))
         terms = {"l1": l1.item()}
         if frame.depth is not None and not self.frozen:
-            prior = _fit(frame.depth.to(self.device).float()[..., None], frame)[None]
+            prior = _fit(frame.depth.to(self.device).float()[..., None], view)[None]
             valid = (prior > 0) & (depth > 1e-4) & (alphas > 0.5)
             if valid.sum() > 100:
                 depth_loss = (torch.log(depth[valid]) - torch.log(prior[valid])).abs().mean()
                 loss = loss + lambda_at(step, self.steps, tc.depth_lambda, tc.depth_lambda_end) * depth_loss
                 terms["depth"] = depth_loss.item()
             if frame.normal is not None and step >= tc.normal_start:
-                normal_world = backend().depth_to_normal(depth, frame.c2w.to(self.device)[None], frame.K.to(self.device)[None])
-                prior_n = _fit(frame.normal.to(self.device).float(), frame) @ frame.c2w[:3, :3].to(self.device).T
+                normal_world = backend().depth_to_normal(depth, c2w[None], view.K.to(self.device)[None])
+                prior_n = _fit(frame.normal.to(self.device).float(), view) @ c2w[:3, :3].detach().T
                 h, w = normal_world.shape[1:3]
                 if (h, w) != prior_n.shape[:2]:  # some depth_to_normal versions crop the border
                     dy, dx = (prior_n.shape[0] - h) // 2, (prior_n.shape[1] - w) // 2
@@ -498,9 +670,16 @@ class Trainer:
         if bad:
             return self._skip(f"non-finite gradients in {bad}")
         if not self.frozen:
+            if tc.visible_adam:
+                radii = info["radii"] if info["radii"].dim() == 2 else info["radii"].amax(-1)  # [C, N] (newer gsplat: per axis)
+                seen = (radii[:, : len(self.splats["means"])] > 0).any(0)  # this pass's Gaussians come first (draw)
             for opt in self.optimizers.values():
-                opt.step()
+                opt.step(seen) if tc.visible_adam else opt.step()
                 opt.zero_grad(set_to_none=True)
+            if self.pose_opt is not None:
+                self.pose_opt.step()
+        if self.pose_opt is not None:
+            self.pose_opt.zero_grad(set_to_none=True)
         if self.isp is not None:
             for opt in self.isp_opts:
                 opt.step()
@@ -528,7 +707,7 @@ class Trainer:
         return terms
 
     def _skip(self, reason):
-        for opt in list(self.optimizers.values()) + [self.app_opt] + list(self.isp_opts):
+        for opt in list(self.optimizers.values()) + [self.app_opt] + list(self.isp_opts) + ([self.pose_opt] if self.pose_opt else []):
             opt.zero_grad(set_to_none=True)
         self.bad_steps += 1
         self.ws.log(f"step {self.step}: skipped, {reason}")
@@ -539,15 +718,17 @@ class Trainer:
 
     # ---- evaluation / previews ------------------------------------------------------------------
     @torch.no_grad()
-    def evaluate(self):
+    def evaluate(self, lpips=False):
         """Scores on held-out frames. psnr/ssim compare the plain render, which is what the web viewer shows;
         cc_psnr/cc_ssim compare it after the best colour map onto the photo, so exposure differences between
-        frames do not count; isp_psnr (PPISP runs) applies the colour corrections PPISP predicts for a new view."""
+        frames do not count; isp_psnr (PPISP runs) applies the colour corrections PPISP predicts for a new view;
+        lpips (final scores only, AlexNet, lower is better) is the perceptual distance papers report."""
         ids = self.test_ids or self.train_ids[:: max(1, len(self.train_ids) // 20)]
-        scores = {key: [] for key in ("psnr", "ssim", "cc_psnr", "cc_ssim", "isp_psnr")}
+        scores = {key: [] for key in ("psnr", "ssim", "cc_psnr", "cc_ssim", "isp_psnr", "lpips")}
+        perceptual = _lpips_model(self.device) if lpips else None
         for i in ids:
             frame = self.frames[i]
-            renders, _, _ = self.draw(frame, self.tc.sh_degree, mode="RGB")
+            renders, _, _ = self.draw(frame, self.tc.sh_degree, mode="RGB", c2w=self.camera(i))
             raw = renders[..., :3]
             rgb = raw.clamp(0, 1)
             gt = frame.image.to(self.device).float()[None] / 255.0
@@ -558,14 +739,17 @@ class Trainer:
             scores["cc_ssim"].append(ssim_value(matched, gt))
             if self.isp is not None:
                 scores["isp_psnr"].append(psnr_value(self.apply_isp(raw, frame).clamp(0, 1), gt))
+            if perceptual is not None:
+                scores["lpips"].append(float(perceptual(rgb.permute(0, 3, 1, 2) * 2 - 1, gt.permute(0, 3, 1, 2) * 2 - 1)))
         result = {"views": len(ids), "held_out": bool(self.test_ids)}
         result.update({key: float(np.mean(values)) for key, values in scores.items() if values})
         return result
 
     @torch.no_grad()
     def preview(self):
-        frame = self.frames[(self.test_ids or self.train_ids)[0]]
-        renders, alphas, _ = self.draw(frame, self.tc.sh_degree)
+        index = (self.test_ids or self.train_ids)[0]
+        frame = self.frames[index]
+        renders, alphas, _ = self.draw(frame, self.tc.sh_degree, c2w=self.camera(index))
         rgb = (renders[0, ..., :3].clamp(0, 1) * 255).byte().cpu().numpy()
         depth = renders[0, ..., 3].cpu().numpy()
         valid = alphas[0, ..., 0].cpu().numpy() > 0.5
@@ -578,6 +762,9 @@ class Trainer:
         path.parent.mkdir(exist_ok=True)
         cv2.imwrite(str(path), canvas, [cv2.IMWRITE_JPEG_QUALITY, 88])
         return path
+
+    def pose_state(self):
+        return None if self.pose is None else self.pose.detach().cpu().clone()
 
     def snapshot(self):
         return {k: v.detach().cpu().clone() for k, v in self.splats.items()}
@@ -595,6 +782,21 @@ class Trainer:
         path = self.ws.train / "final.pt"
         torch.save({"splats": splats, "sh_degree": self.tc.sh_degree}, path)
         return path
+
+
+_LPIPS = {}
+
+
+def _lpips_model(device):
+    """LPIPS (BSD-2, AlexNet) if it can be loaded here; scores without it otherwise."""
+    if device not in _LPIPS:
+        try:
+            import lpips
+            _LPIPS[device] = lpips.LPIPS(net="alex", verbose=False).to(device).eval()
+        except Exception as error:
+            print(f"LPIPS unavailable ({type(error).__name__}: {error})", flush=True)
+            _LPIPS[device] = None
+    return _LPIPS[device]
 
 
 def optimise(trainer, ws, label, done, passes, later_steps, on_checkpoint=None):
@@ -677,6 +879,7 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
     if whole:
         ws.log("whole space: already trained")
         trainer._set_params(whole["splats"])
+        trainer.set_pose(whole.get("pose"))
         with torch.no_grad():
             trainer.app_A.copy_(whole["app"]["A"])
             trainer.app_b.copy_(whole["app"]["b"])
@@ -686,7 +889,7 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
         history, exported = optimise(trainer, ws, "whole space" if parts else "training", 0, len(passes), sum(passes[1:]), on_checkpoint)
         if parts:
             torch.save({"splats": trainer.snapshot(), "app": {"A": trainer.app_A.detach().cpu(), "b": trainer.app_b.detach().cpu()},
-                        "settings": trainer.settings, "frames": names, "history": history}, whole_path)
+                        "pose": trainer.pose_state(), "settings": trainer.settings, "frames": names, "history": history}, whole_path)
             if on_saved:
                 on_saved(whole_path)
     part_metrics = []
@@ -702,10 +905,12 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
             done = _saved(path, trainer)
             if done:
                 ws.log(f"{label}: already trained")
+                trainer.set_pose(done.get("pose"))  # the corrections as this part left them
             else:
                 trainer.resume()
                 history += optimise(trainer, ws, label, n, len(passes), sum(passes[n + 1:]))[0]
-                done = {"splats": in_cell(trainer.splats, part.index, centers), "settings": trainer.settings, "frames": names}
+                done = {"splats": in_cell(trainer.splats, part.index, centers), "pose": trainer.pose_state(),
+                        "settings": trainer.settings, "frames": names}
                 torch.save(done, path)
                 if on_saved:
                     on_saved(path)
@@ -714,14 +919,22 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
         trainer.merge(pieces)
         trainer.preview()
         exported = None  # a best step of the whole pass says nothing about the merged parts
-    metrics = trainer.evaluate()
+    metrics = trainer.evaluate(lpips=True)
     if exported is not None:
         metrics["exported_step"] = exported
     final = trainer.export_final()
     if metrics["psnr"] < tc.min_psnr:
         raise RuntimeError(f"Training did not converge (held-out PSNR {metrics['psnr']:.1f} dB, scene scale "
                            f"{trainer.scale:.3g}). Check the camera reconstruction (outlier cameras, pose error).")
+    if trainer.pose is not None:  # how far training moved the cameras, in metres and degrees
+        moved = trainer.pose.detach()[trainer.all_train_ids]
+        rot = rotation_6d_to_matrix(moved[:, 3:] + torch.tensor(IDENTITY_6D, device=moved.device))
+        angle = torch.rad2deg(torch.arccos(((rot.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1)))
+        metrics["pose_correction"] = {"median_m": round(float(moved[:, :3].norm(dim=1).median()) * trainer.norm, 4),
+                                      "max_m": round(float(moved[:, :3].norm(dim=1).max()) * trainer.norm, 4),
+                                      "median_deg": round(float(angle.median()), 3), "max_deg": round(float(angle.max()), 3)}
     metrics.update(gaussians=len(trainer.splats["means"]), steps=tc.steps, minutes=round((time.time() - started) / 60, 1),
+                   start_points=trainer.start_points,
                    priors=trainer.has_priors, scene_scale=trainer.scale, world_scale=trainer.norm, eval_history=history,
                    colour_model="ppisp" if trainer.isp is not None else "affine" if tc.appearance else "none", parts=part_metrics)
     write_json(ws.train / "eval.json", metrics)

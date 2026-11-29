@@ -7,6 +7,7 @@ tape-measured). Each frame's depth prior is corrected by s_i / median so priors 
 If MoGe is unavailable the stage still writes the dataset, without priors or metric scale.
 """
 import math
+import os
 import shutil
 
 import cv2
@@ -73,8 +74,11 @@ def run(ws, cfg, repair=False):
         shutil.rmtree(ws.dataset, ignore_errors=True)
     shutil.rmtree(out_images, ignore_errors=True)
     out_images.mkdir(parents=True)
-    for name in names:
-        shutil.copy2(src / "images" / name, out_images / name)
+    for name in names:  # the same files: a hard link costs no space (a copy where links are not possible)
+        try:
+            os.link(src / "images" / name, out_images / name)
+        except OSError:
+            shutil.copy2(src / "images" / name, out_images / name)
     shutil.rmtree(ws.priors, ignore_errors=True)
     ws.priors.mkdir()
     if stored is not None:

@@ -9,7 +9,12 @@ pipeline allows commercial use.
 | Component | Role | Licence |
 | --- | --- | --- |
 | [gsplat](https://github.com/nerfstudio-project/gsplat) (commit `512d366`, patched in `env/patches/`) | Differentiable Gaussian splat rendering, MCMC training | Apache-2.0 |
-| [COLMAP / pycolmap](https://github.com/colmap/colmap) 4.2.1, CPU build | SIFT features, matching, camera poses, undistortion | BSD-3-Clause (GPU SiftGPU is never used) |
+| [COLMAP / pycolmap](https://github.com/colmap/colmap) 4.2.1, CPU build | SIFT features (fallback), matching, geometric verification, camera poses, undistortion | BSD-3-Clause (GPU SiftGPU is never used) |
+| [LightGlue](https://github.com/cvg/LightGlue) (commit `5a650c4`) code and ALIKED-LightGlue weights | Learned feature matching on the GPU for the camera solve | Apache-2.0 |
+| [ALIKED](https://github.com/Shiaoming/ALIKED) code (via LightGlue) and aliked-n16 weights | Learned keypoints and descriptors | BSD-3-Clause |
+| [Kornia](https://github.com/kornia/kornia) 0.8.2, kornia-rs | Image utilities used by LightGlue's ALIKED | Apache-2.0 |
+| [DINOv2](https://github.com/facebookresearch/dinov2) ViT-S/14 weights via [timm](https://github.com/huggingface/pytorch-image-models) | Finding look-alike frames (revisits, loops) for matching | Apache-2.0 / Apache-2.0 |
+| [LPIPS](https://github.com/richzhang/PerceptualSimilarity) with torchvision AlexNet weights | Perceptual score of held-out views (evaluation only) | BSD-2-Clause / BSD-3-Clause |
 | [PPISP](https://github.com/nv-tlabs/ppisp) (commit `a247368`, optional: `train.ppisp`) | Per-frame exposure, vignetting, colour and camera-response correction during training | Apache-2.0 |
 | [MoGe-2](https://github.com/microsoft/MoGe) code and [moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) weights | Monocular depth and normal priors | MIT |
 | [utils3d](https://github.com/EasternJournalist/utils3d) (MoGe dependency) | Geometry utilities | MIT |

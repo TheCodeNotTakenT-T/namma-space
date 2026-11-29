@@ -8,11 +8,14 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
 ## Camera settings
 
 - Main 1x lens (not ultra-wide), landscape, standard video. Prefer **4K at 30 fps** (sharper training
-  images); 1080p works.
+  images); 1080p works. A video filmed with the phone upright is turned the right way automatically.
+- **HDR video off** (iPhone: Settings, Camera, Record Video, HDR Video; Android: HDR10+ off). HDR footage is
+  decoded as ordinary video and its colours come out flat; the studio warns when it sees it.
 - Turn off "super steady" or "ultra steady" modes: they crop and warp each frame differently. Normal
   stabilisation is fine if it cannot be switched off.
 - On a camera: fast shutter (1/250 s or faster) so frames are not motion-blurred, and enough aperture depth
-  (f/5.6 to f/8) to keep near furniture and far walls in focus.
+  (f/5.6 to f/8) to keep near furniture and far walls in focus. On a phone with a Pro/manual mode: shutter
+  1/120 s or faster, ISO as low as the light allows, fixed white balance.
 - Lock focus and, if possible, exposure and white balance (on most phones: press and hold on the screen). No
   zoom or lens switching while recording; portrait or cinematic effects off.
 - Bright, steady light. Avoid shooting into backlit windows; keep doors, curtains and people still. Mirrors
@@ -43,7 +46,8 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
   the start of the next; a video that does not overlap its neighbour cannot be joined.
 - Walk slowly through every doorway you pass, in both directions if you can: doorways are where rooms join.
 - If you can, end the last video where the first one started; the loop corrects drift over long distances.
-- Keep each video under about 5 minutes and, for a first test, around 10 minutes in total.
+- One long video (up to about 30 minutes for a whole floor) works as well as several shorter ones; shorter
+  videos are quicker to upload and a bad one is cheaper to redo.
 - Use the same phone and settings for every video of one space.
 - Name the files in walking order, **`01_hallway.mp4`, `02_room_a.mp4`, ...**, and put them in one Google
   Drive folder. The studio joins them in file-name order.
@@ -57,10 +61,13 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
 
 ## What the pipeline checks
 
-Frame selection keeps only sharp frames (relative to the surrounding second) and adds a frame whenever the
-image has moved about 7% of its width. Each video gets its own camera model. Camera posing stops with a report
+Frame selection keeps only sharp frames (relative to the surrounding second), at least two per second and more
+whenever the image moves quickly (about 7% of its width). Each video gets its own camera model. Frames are matched
+with SIFT (the most precise poses); if it leaves frames unplaced, learned features (ALIKED + LightGlue) run on the
+GPU as well, as they hold on to plain walls better. Camera posing stops with a report
 if fewer than 50% of all frames can be placed and warns below 90%; it also names any video of which fewer
-than half the frames joined the others. Cameras placed far outside the space are detected and the slower,
-more accurate mapper is used instead. Training reports held-out image quality and stops below 16 dB PSNR.
+than half the frames joined the others. Cameras placed far outside the space are detected; the global solve is
+refined by re-triangulation and bundle adjustment, and the slower incremental mapper is added for shorter walks
+when the solve is still inaccurate. Training reports held-out image quality and stops below 16 dB PSNR.
 The website stage finds the floor and places the walking entrance where the first video started; if it cannot,
 the site still opens for free flight and says so.

@@ -23,7 +23,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 # Every check is required: setup passes only when all of them pass.
-CHECKS = ("environment", "torch_cuda", "gsplat", "ppisp", "pipeline_imports", "open3d_tsdf", "website")
+CHECKS = ("environment", "torch_cuda", "gsplat", "ppisp", "pipeline_imports", "matching", "open3d_tsdf", "website")
 
 
 class CheckFailed(AssertionError):
@@ -227,6 +227,46 @@ def check_pipeline_imports():
     assert not has_cuda, "pycolmap was built with CUDA: its GPU SIFT (SiftGPU) is not licensed for commercial use"
     return {"pycolmap": pycolmap.__version__, "pycolmap_cuda": has_cuda, "av": av.__version__,
             "moge": _module_file("moge")}
+
+
+def check_matching():
+    """Learned features for the camera solve: ALIKED + LightGlue on a synthetic image pair shifted by (24, 12) px, which
+    also downloads and caches their weights and the DINOv2 retrieval model. Passes with available=False when they
+    cannot be loaded here (no package, no download): the camera solve then uses SIFT, as before."""
+    try:
+        import torch
+        from lightglue import ALIKED, LightGlue
+        extractor = ALIKED(max_num_keypoints=1024, detection_threshold=0.01).eval().cuda()
+        matcher = LightGlue(features="aliked").eval().cuda()
+    except Exception as error:
+        return {"available": False, "error": f"{type(error).__name__}: {error}"}
+    import cv2
+    import numpy as np
+    from namma import matching
+    rng = np.random.default_rng(0)
+    base = cv2.GaussianBlur((rng.random((480, 640)) * 255).astype(np.uint8), (0, 0), 2)
+    for _ in range(40):
+        x, y = (int(v) for v in rng.integers(0, 600, 2))
+        cv2.rectangle(base, (x, y), (x + int(rng.integers(10, 80)), y + int(rng.integers(10, 80))), int(rng.integers(0, 255)), -1)
+    moved = cv2.warpAffine(base, np.float32([[1, 0, 24], [0, 1, 12]]), (640, 480), borderMode=cv2.BORDER_REFLECT)
+
+    def features(gray):
+        image = torch.from_numpy(np.repeat(gray[..., None], 3, -1)).cuda().permute(2, 0, 1).float()[None] / 255.0
+        return {**extractor({"image": image}), "image_size": torch.tensor([[640.0, 480.0]], device="cuda")}
+
+    with torch.inference_mode():
+        a, b = features(base), features(moved)
+        found = matcher({"image0": a, "image1": b})["matches"][0]
+    offset = (b["keypoints"][0][found[:, 1]] - a["keypoints"][0][found[:, 0]]).median(0).values.tolist()
+    assert len(found) > 100, f"only {len(found)} matches on an easy synthetic pair"
+    assert abs(offset[0] - 24) < 1 and abs(offset[1] - 12) < 1, f"matches disagree with the shift: {offset}"
+    try:
+        import timm
+        timm.create_model(matching.RETRIEVAL_MODEL, pretrained=True, num_classes=0, img_size=matching.THUMB)
+        retrieval = True
+    except Exception as error:  # the solve then matches along the walk only
+        retrieval = f"{type(error).__name__}: {error}"
+    return {"available": True, "matches": len(found), "median_offset": offset, "retrieval_model": retrieval}
 
 
 def check_open3d_tsdf():

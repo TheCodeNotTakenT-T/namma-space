@@ -34,7 +34,9 @@ def rasterization(means, quats, scales, opacities, colors, viewmats, Ks, width, 
     if render_mode in ("RGB+ED", "ED"):
         out.append(((weight * z[order, None]).sum(0) / acc.clamp_min(1e-6))[:, None])
     renders = torch.cat(out, -1).reshape(1, height, width, -1)
-    return renders, acc.reshape(1, height, width, 1), {}
+    radii = torch.zeros(1, len(means), 2, dtype=torch.int32, device=means.device)  # gsplat: per axis, 0 = not seen
+    radii[0, keep] = radius.detach().ceil().int()[:, None].expand(-1, 2)
+    return renders, acc.reshape(1, height, width, 1), {"radii": radii}
 
 
 class MCMCStrategy:
@@ -68,6 +70,16 @@ class DefaultStrategy:
         pass
 
 
+class SelectiveAdam(torch.optim.Adam):
+    """gsplat's SelectiveAdam updates only the Gaussians a view saw; the stand-in updates all of them."""
+
+    def __init__(self, params, eps, betas):
+        super().__init__(params, eps=eps, betas=betas)
+
+    def step(self, visibility):
+        return super().step()
+
+
 def ssim_loss(a, b):
     return F.mse_loss(a, b)
 
@@ -85,4 +97,4 @@ def depth_to_normal(depths, camtoworlds, Ks):
 
 
 BACKEND = SimpleNamespace(rasterization=rasterization, DefaultStrategy=DefaultStrategy, MCMCStrategy=MCMCStrategy,
-                          ssim_loss=ssim_loss, depth_to_normal=depth_to_normal)
+                          ssim_loss=ssim_loss, depth_to_normal=depth_to_normal, SelectiveAdam=SelectiveAdam)

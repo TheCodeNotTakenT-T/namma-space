@@ -11,11 +11,13 @@ Team ruakpeedkahem (rpk): Akarsh Shrivastav, Mayan S Hiremath, NIT Goa · Techfe
 - **Sample data:** [tests/sample/](tests/sample/) (30 s of our classroom capture)
 
 ```
-videos ──> keyframes ──> camera poses ──> depth/normal ──> Gaussian ──> collision ──> website
- (one or    (PyAV,        (COLMAP via      priors           splats       surface       (viewer, splats,
-  several,   sharpness +   pycolmap, CPU;   (MoGe-2,         (gsplat,     (TSDF of      collision, walking
-  joined)    flow)         one camera per   metric scale)    MCMC)        rendered      entrance, places)
-                           video)                                         depth)
+videos ──> keyframes ──> camera poses ──> depth/normal ──> Gaussian ──> collision ──> website ──> online
+ (one or    (PyAV, sharp, (SIFT; ALIKED +  priors           splats       surface       (viewer,     (Cloudflare
+  several,   >= 2/s,       LightGlue on    (MoGe-2,         (gsplat      (TSDF of      splats,      Pages, live
+  joined)    upright,      the GPU when    metric scale)    MCMC, pose   rendered      collision,   places)
+             HDR->SDR)     SIFT misses                      refinement)  depth)        entrance)
+                           frames; GLOMAP
+                           + refinement)
             all in the Namma Space Studio notebook on a free Molab GPU, every stage backed up to Google Drive
 ```
 
@@ -113,6 +115,23 @@ and checks that they join one camera solve with a camera model each. It runs eve
 renderer instead of gsplat, kills training after its first checkpoint and resumes it, checks the export format
 and the website, backs up to a local folder standing in for Drive, restores into a fresh job and checks that
 finished stages are not repeated. It tests the plumbing, not image quality.
+
+## How the reconstruction gets its quality
+
+- **Frames:** at least two sharp frames per second of walking (a walk forward barely moves the image, so a
+  motion-only trigger left about one frame per metre), turned upright for phones held vertically, and HDR
+  video (iPhone default) converted to ordinary colours.
+- **Camera poses:** SIFT, as it gives the most precise poses: on our classroom test, with the same frames and
+  trainer, 23.4 dB colour-matched PSNR against 22.7 dB from learned ALIKED + LightGlue features (which found 2.8x as
+  many 3D points but locate them less exactly). When SIFT leaves frames unplaced (plain walls, long corridors), the
+  learned features run on the GPU as a rescue, pairing frames along the walk and look-alike frames found with
+  DINOv2, and win if they place clearly more. The global (GLOMAP) solve is refined by re-triangulation and bundle
+  adjustment (1.63 to 1.03 px in 17 s on that test; the incremental mapper needed 210 s for 0.92 px and slows down
+  sharply on long walks, so it only runs for shorter walks or when frames are missing).
+- **Training:** gsplat MCMC with metric depth and normal priors from MoGe-2, a learned pose correction per frame
+  (phone video poses are slightly off), a dense start from the depth priors so plain surfaces begin covered,
+  per-frame colour correction, coarse-to-fine resolution and SelectiveAdam for speed. Held-out frames are scored
+  with PSNR, SSIM and LPIPS, from poses aligned like their neighbours'.
 
 ## Settings that matter
 

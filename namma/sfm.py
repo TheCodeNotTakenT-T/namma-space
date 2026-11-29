@@ -1,16 +1,19 @@
-"""Camera poses with pycolmap (BSD-3), CPU SIFT only.
+"""Camera poses with pycolmap (BSD-3).
 
-COLMAP's GPU SIFT is SiftGPU, licensed for non-profit research only, so it is never used here; the
-PyPI pycolmap wheel has no CUDA, which guarantees that. Each video gets its own camera model (two
-phones, two lenses). Matching is sequential in walking order, so the end of one video is matched with
-the start of the next, plus a quadratic long-range pass and, if the vocabulary tree can be fetched,
-loop detection (revisits, also across videos). The global mapper runs first; the incremental mapper
-is tried when too few frames register. The receipt reports how much of every video was placed, so a
-video that does not connect to the others is named.
+Features: CPU SIFT first, as it gives the most precise poses; when it leaves more than 10% of the frames unplaced
+(plain walls, long corridors), learned ALIKED keypoints matched by LightGlue on the GPU (namma.matching; commercially
+usable licences) run as well, and they win if they place clearly more frames. COLMAP's GPU SIFT is SiftGPU, licensed
+for non-profit research only, so it is never used: the PyPI pycolmap wheel has no CUDA.
+Each video gets its own camera model (two phones, two lenses). Matching follows the walking order, so the end of one
+video is matched with the start of the next, plus long-range pairs and loop detection (revisits, also across videos).
+The global mapper runs first; the incremental mapper is tried when too few frames register or the global solve is
+inaccurate. The receipt reports how much of every video was placed, so a video that does not connect is named.
 """
 import shutil
+import time
 import urllib.request
 
+import cv2
 import numpy as np
 import pycolmap
 
@@ -90,27 +93,16 @@ def _best(recs):
     return max(recs.values(), key=lambda r: (r.num_reg_images(), -r.compute_mean_reprojection_error())) if recs else None
 
 
-def run(ws, cfg):
-    sc = cfg.sfm
-    images = ws.frames / "images"
-    names = sorted(p.name for p in images.glob("*.jpg"))
-    if len(names) < 10:
-        raise RuntimeError(f"Only {len(names)} frames to reconstruct")
-    for old in ("database.db", "global", "incremental", "sparse", "undistorted"):
-        target = ws.sfm / old
-        shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
-    db = ws.sfm / "database.db"
-
+def _sift(ws, sc, db, images, names, videos):
+    """CPU SIFT features and matches into the database at db."""
+    started = time.time()
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = sc.camera_model
     extraction = pycolmap.FeatureExtractionOptions()
     extraction.use_gpu = False
     extraction.max_image_size = sc.max_image_size
     extraction.sift.max_num_features = sc.max_features
-    videos = {}  # v01 -> its frames; one extraction (so one camera model) per video
-    for name in names:
-        videos.setdefault(name.split("_", 1)[0], []).append(name)
-    for k, members in enumerate(videos.values(), 1):
+    for k, members in enumerate(videos.values(), 1):  # one extraction, so one camera model, per video
         ws.status(stage="sfm", message=f"Extracting SIFT features: video {k}/{len(videos)}, {len(members)} frames (CPU)",
                   progress=None)
         pycolmap.extract_features(db, images, image_names=members, camera_mode=pycolmap.CameraMode.SINGLE,
@@ -137,7 +129,32 @@ def run(ws, cfg):
         far.quadratic_overlap = True
         ws.status(message="Matching long-range frame pairs")
         pycolmap.match_sequential(db, matching_options=matching, pairing_options=far, device=pycolmap.Device.cpu)
+    return {"features": "sift", "loop_detection": bool(vocab), "seconds_features": round(time.time() - started, 1)}
 
+
+def _refine(ws, rec, db, images):
+    """Re-triangulate every verified match with the global solve's cameras fixed, then bundle-adjust: most of the
+    incremental mapper's accuracy for a fraction of its time (classroom test, 219 frames: 1.63 -> 1.03 px and 21k ->
+    37k points in 17 s; the incremental mapper reached 0.92 px in 210 s, and grows much faster with the frame count)."""
+    out = ws.sfm / "global-refined"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir()
+    try:
+        refined = pycolmap.triangulate_points(rec, db, images, out, clear_points=True)
+        options = pycolmap.BundleAdjustmentOptions()
+        options.refine_focal_length = True
+        options.refine_extra_params = True
+        pycolmap.bundle_adjustment(refined, options)
+        return refined
+    except Exception as error:
+        ws.log(f"refining the global solve failed ({type(error).__name__}: {error}); keeping it as it is")
+        return None
+
+
+def _map(ws, sc, db, images, names, max_error):
+    """Global mapping refined by re-triangulation and bundle adjustment; the incremental mapper as well when the global
+    solve is incomplete, or (up to incremental_max_frames frames, as it slows down sharply on long walks) still
+    inaccurate. Returns the candidate reconstructions."""
     candidates = {}
     if sc.mapper in ("auto", "global"):
         ws.status(message="Global mapping (rotation averaging + global positioning)")
@@ -150,10 +167,18 @@ def run(ws, cfg):
                 ws.log(f"global mapper: {_summary(best, len(names), sc.outlier_factor)}")
         except Exception as error:
             ws.log(f"global mapper failed: {error}")
+    if "global" in candidates:
+        ws.status(message="Refining the global solve (re-triangulation + bundle adjustment)")
+        before = candidates["global"].compute_mean_reprojection_error()
+        refined = _refine(ws, candidates["global"], db, images)
+        if refined is not None and refined.num_reg_images() > 0 and refined.compute_mean_reprojection_error() <= before:
+            candidates["global"] = refined
+            ws.log(f"refined global solve: {_summary(refined, len(names), sc.outlier_factor)}")
     glob = _summary(candidates["global"], len(names), sc.outlier_factor) if candidates else None
+    small = len(names) <= sc.incremental_max_frames
     if sc.mapper == "incremental" or (sc.mapper == "auto" and (
-            glob is None or glob["fraction"] < sc.warn_registered or glob["outlier_cameras"] > 0
-            or glob["mean_reprojection_error"] > sc.max_global_error)):
+            glob is None or glob["fraction"] < sc.warn_registered
+            or (small and (glob["outlier_cameras"] > 0 or glob["mean_reprojection_error"] > max_error)))):
         ws.status(message="Incremental mapping")
         out = ws.sfm / "incremental"
         out.mkdir()
@@ -161,15 +186,86 @@ def run(ws, cfg):
         if best is not None:
             candidates["incremental"] = best
             ws.log(f"incremental mapper: {_summary(best, len(names), sc.outlier_factor)}")
-    if not candidates:
-        raise RuntimeError("COLMAP could not reconstruct any cameras")
-    # Among models that pose at least 95% as many (non-outlier) frames as the best one, take the most accurate.
+    return candidates
+
+
+def _choose(candidates, names, sc):
+    """Among models that pose at least 95% as many (non-outlier) frames as the best one, the most accurate."""
     scored = {k: _summary(v, len(names), sc.outlier_factor) for k, v in candidates.items()}
     most = max(s["registered"] for s in scored.values())
-    mapper = min((k for k, s in scored.items() if s["registered"] >= 0.95 * most),
-                 key=lambda k: scored[k]["mean_reprojection_error"])
-    rec, summary = candidates[mapper], scored[mapper]
-    ws.log(f"chose the {mapper} reconstruction: {summary}")
+    key = min((k for k, s in scored.items() if s["registered"] >= 0.95 * most), key=lambda k: scored[k]["mean_reprojection_error"])
+    return key, candidates[key], scored[key]
+
+
+def _solve(ws, sc, images, names, videos, features):
+    """Features, matches and mapping with one kind of features in a fresh database. Returns (stats, candidates)."""
+    for old in ("database.db", "global", "incremental", "pairs.txt"):
+        target = ws.sfm / old
+        shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
+    db = ws.sfm / "database.db"
+    if features == "aliked":
+        from namma import matching
+        stats, resolution = matching.run(ws, sc, db, images, videos), sc.feature_long_side
+    else:
+        stats, resolution = _sift(ws, sc, db, images, names, videos), sc.max_image_size
+    # Reprojection errors are measured in full-resolution pixels; features found on a smaller image are
+    # proportionally less precise there, so the "inaccurate global solve" threshold scales with that.
+    max_error = sc.max_global_error * max(1.0, max(cv2.imread(str(images / names[0])).shape[:2]) / resolution)
+    started = time.time()
+    candidates = _map(ws, sc, db, images, names, max_error)
+    stats["seconds_mapping"] = round(time.time() - started, 1)
+    return stats, candidates
+
+
+def run(ws, cfg):
+    sc = cfg.sfm
+    images = ws.frames / "images"
+    names = sorted(p.name for p in images.glob("*.jpg"))
+    if len(names) < 10:
+        raise RuntimeError(f"Only {len(names)} frames to reconstruct")
+    for old in ("sparse", "undistorted"):
+        shutil.rmtree(ws.sfm / old, ignore_errors=True)
+    videos = {}  # v01 -> its frames; one camera model per video
+    for name in names:
+        videos.setdefault(name.split("_", 1)[0], []).append(name)
+    from namma import matching
+    # SIFT gives the most precise poses (classroom test, same frames and trainer: 23.4 dB colour-matched PSNR against
+    # 22.7 dB with ALIKED + LightGlue, whose keypoints are found on a smaller image); the learned features are the
+    # rescue when SIFT leaves frames unplaced, as on plain walls and long corridors.
+    plan = {"sift": ["sift"], "aliked": ["aliked", "sift"], "auto": ["sift", "aliked"]}[sc.features]
+    attempts, current = {}, None  # current: whose database and models sit at sfm/database.db, sfm/global, ...
+    for kind in plan:
+        if attempts and max(a[3]["fraction"] for a in attempts.values()) >= sc.warn_registered:
+            break
+        if kind == "aliked" and not matching.available():
+            ws.log("learned features need a CUDA GPU and the lightglue package; skipping them")
+            continue
+        if current:  # keep the earlier attempt's database and models beside the new one
+            if attempts:
+                ws.log(f"{'/'.join(attempts)} placed {max(a[3]['fraction'] for a in attempts.values()):.0%} of the "
+                       f"frames; trying {kind} as well")
+            for name in ("database.db", "global", "incremental"):
+                if (ws.sfm / name).exists():
+                    stem, dot, ext = name.partition(".")
+                    shutil.move(ws.sfm / name, ws.sfm / f"{stem}-{current}{dot}{ext}")
+        current = kind
+        try:
+            stats, candidates = _solve(ws, sc, images, names, videos, kind)
+            if candidates:
+                attempts[kind] = (stats, *_choose(candidates, names, sc))
+        except Exception as error:  # e.g. the GPU runs out of memory: the other kind may still work
+            ws.log(f"WARNING {kind} features failed ({type(error).__name__}: {error})")
+    if not attempts:
+        raise RuntimeError("COLMAP could not reconstruct any cameras")
+    # The first kind in the plan wins unless another places clearly more frames (5% of all frames).
+    most = max(a[3]["registered"] for a in attempts.values())
+    features = next(k for k in plan if k in attempts and attempts[k][3]["registered"] >= most - 0.05 * len(names))
+    feature_stats, mapper, rec, summary = attempts[features]
+    if features != current:  # the database kept with the stage belongs to the chosen solve
+        if (ws.sfm / "database.db").exists():
+            shutil.move(ws.sfm / "database.db", ws.sfm / f"database-{current}.db")
+        shutil.move(ws.sfm / f"database-{features}.db", ws.sfm / "database.db")
+    ws.log(f"chose the {features} {mapper} reconstruction: {summary}")
     if summary["fraction"] < sc.min_registered:
         raise RuntimeError(f"Only {summary['registered']}/{len(names)} frames got a camera pose "
                            f"({summary['fraction']:.0%} < {sc.min_registered:.0%}). The video may move too fast, "
@@ -202,5 +298,6 @@ def run(ws, cfg):
     undistort.max_image_size = sc.train_long_side
     pycolmap.undistort_images(ws.sfm / "undistorted", sparse, images, output_type="COLMAP",
                               undistort_options=undistort, jpeg_quality=95)
-    return {"mapper": mapper, **summary, **level, "candidates": {k: _summary(v, len(names)) for k, v in candidates.items()},
-            "videos": per_video, "loop_detection": bool(vocab), "warnings": warnings}  # trainer.load_dataset drops outlier cameras
+    return {"mapper": mapper, **summary, **level, **feature_stats,
+            "attempts": {k: {"mapper": a[1], **a[3]} for k, a in attempts.items()},
+            "videos": per_video, "warnings": warnings}  # trainer.load_dataset drops outlier cameras

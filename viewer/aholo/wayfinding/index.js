@@ -44,7 +44,7 @@ const REQUEST_WORDS = /\b(hey|ok|okay|please|take me to|navigate to|go to|direct
 
 export function createWayfinding({ app, container, viewer, camera, control, walk, dirty, toast, getSplat = () => null, getSplatSample = () => null, studioAllowed = false }) {
   let venue = emptyVenue();
-  let scene = null;        // {identity, title, saveUrl}
+  let scene = null;        // {identity, title, saveUrl, saveKey}
   let studioMode = false;
   let runtime = null;      // indexes and per-place geometry, rebuilt when the venue or the walkable area changes
   let selected = null;     // id of the selected place
@@ -171,13 +171,16 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     rebuild();
   }
 
+  /** Save the places: into the local scene library while developing, or onto the live site with its edit key. */
   async function saveToLibrary() {
-    if (!scene?.saveUrl) return 'Saving into the scene works in local development. Use Export on a hosted site.';
+    if (!scene?.saveUrl) return 'This copy cannot save places: open the editor link from the studio, or use Export.';
+    const headers = { 'Content-Type': 'application/json', ...(scene.saveKey ? { Authorization: `Bearer ${scene.saveKey}` } : {}) };
     try {
-      const response = await fetch(scene.saveUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(venue) });
-      if (!response.ok) throw Error((await response.text()) || 'The scene library refused the file.');
+      const response = await fetch(scene.saveUrl, { method: 'PUT', headers, body: JSON.stringify(venue) });
+      if (!response.ok) throw Error((await response.text()) || 'The site refused the file.');
       try { localStorage.removeItem(storageKey()); } catch { /* private window */ }
-      return 'Saved into the scene. It will be included when you package the site.';
+      return scene.saveKey ? 'Saved. Everyone who opens the site sees these places (within a minute).'
+        : 'Saved into the scene. It will be included when you package the site.';
     } catch (error) { return `Could not save: ${error.message}`; }
   }
 
@@ -190,7 +193,8 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
 
   /**
    * Point the layer at a loaded scene.
-   * @param {{identity: string|null, title: string, venueUrl?: string, saveUrl?: string, drafts?: boolean}} next
+   * @param {{identity: string|null, title: string, venueUrl?: string, saveUrl?: string, saveKey?: string, drafts?: boolean}} next
+   *   `saveKey`: the published site's edit key (saves go to its live places)
    *   `drafts`: this browser may hold unsaved tagging work for the scene (studio sessions only)
    */
   async function setScene(next) {

@@ -65,8 +65,11 @@ let baseSpeed = 0.5;
 let autoRotate = false;
 let walkingTools: ReturnType<typeof createWalkingTools>;
 let wayfinding: ReturnType<typeof createWayfinding>;
-// Tagging tools are offered while developing locally, or on a hosted space opened with ?studio=1.
-const studioAllowed = import.meta.env.DEV || new URLSearchParams(location.search).has('studio');
+// Tagging tools are offered while developing locally, or on a hosted space opened with ?studio=1. The studio's
+// editor link also carries the space's edit key after # (never sent to a server), which lets Save store places
+// on the live site (functions/scene/venue.json.js).
+const editKey = new URLSearchParams(location.hash.slice(1)).get('key');
+const studioAllowed = import.meta.env.DEV || new URLSearchParams(location.search).has('studio') || Boolean(editKey);
 const resolutionBudget = new ResolutionBudget();
 let performanceMode = 'native';
 const motionSamples: number[] = [];
@@ -610,10 +613,12 @@ async function loadRoomManifest(url: URL, {library = false} = {}) {
     await loadSplatSource(new URL(manifest.splat.file, url).href, manifest.title + '.spz',
         (manifest.splat.bytes / 1024 / 1024).toFixed(1) + ' MB', pairing);
     // Places and zones travel with the scene as venue.json. The local scene library always answers for it
-    // (and accepts saves); a packaged site lists it in the manifest when it exists.
+    // (and accepts saves); a packaged site lists it in the manifest when it exists, and a published one
+    // accepts saves made with its edit key.
     const venueUrl = library || manifest.venue ? new URL('venue.json', url).href : undefined;
     await wayfinding.setScene({identity: sceneIdentity(pairing), title: manifest.title, venueUrl,
-        saveUrl: library ? venueUrl : undefined, drafts: studioAllowed});
+        saveUrl: library || editKey ? venueUrl : undefined, saveKey: library ? undefined : editKey ?? undefined,
+        drafts: studioAllowed});
     // A scene with a saved walking setup opens straight into the walk: no setup panel, no extra click.
     if (walkingTools.hasSavedSetup()) {
         updateLoadingState(true, manifest.title, 'Working out where you can walk');

@@ -15,7 +15,7 @@ export function createStudio({ app, actions }) {
   const addZone = h('button', { class: 'wf-button', type: 'button' }, h('span', { html: icon('zone', 15) }), 'Add zone');
   const finishZone = h('button', { class: 'wf-button primary', type: 'button', hidden: true }, h('span', { html: icon('check', 15) }), 'Finish zone');
   const cancel = h('button', { class: 'wf-button quiet', type: 'button', hidden: true }, 'Cancel');
-  const save = h('button', { class: 'wf-button quiet', type: 'button', title: 'Save into this scene (local development)' }, h('span', { html: icon('save', 15) }), 'Save');
+  const save = h('button', { class: 'wf-button quiet', type: 'button', title: 'Save the places into this space' }, h('span', { html: icon('save', 15) }), 'Save');
   const exportButton = h('button', { class: 'wf-button quiet', type: 'button', title: 'Download venue.json' }, h('span', { html: icon('download', 15) }), 'Export');
   const importButton = h('button', { class: 'wf-button quiet', type: 'button', title: 'Load a venue.json' }, h('span', { html: icon('upload', 15) }), 'Import');
   const root = h('section', { class: 'wf-studio wf-glass', hidden: true },
@@ -87,7 +87,7 @@ export function createStudio({ app, actions }) {
   });
   cancel.addEventListener('click', () => reset());
   save.addEventListener('click', async () => say(await actions.saveToLibrary()));
-  exportButton.addEventListener('click', () => { actions.exportVenue(); say('venue.json downloaded. Keep it with the scene when you package the site.'); });
+  exportButton.addEventListener('click', () => { actions.exportVenue(); say('venue.json downloaded: a copy of these places.'); });
   importButton.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];

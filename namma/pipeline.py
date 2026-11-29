@@ -13,7 +13,7 @@ import time
 import traceback
 from pathlib import Path
 
-from namma import backup
+from namma import backup, site
 from namma.config import Config, smoke_config
 from namma.workspace import STAGES, Workspace, sha256_file, write_json
 
@@ -69,7 +69,7 @@ def prepare(videos, jobs_root, title=None, overrides=None):
 
 
 def _stage(ws, cfg, name, repair=False):
-    from namma import export, frames, mesh, priors, sfm, site, trainer
+    from namma import export, frames, mesh, priors, sfm, trainer
     if name == "frames":
         return frames.run(ws, cfg, ws.job["videos"]), [ws.frames / "images", ws.frames / "frame_metrics.csv"]
     if name == "sfm":
@@ -111,6 +111,8 @@ def run(job_dir, until=None):
     try:
         for name in STAGES:
             settings = cfg.stage_hash(*SECTIONS[name])
+            if name == "site":  # a newer web viewer remakes the website
+                settings += "-" + site.viewer_build()
             if ws.is_done(name, settings):
                 ws.log(f"{name}: already done, skipping")
                 continue

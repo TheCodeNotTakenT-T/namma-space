@@ -4,9 +4,10 @@ Chains the viewer's own tools, with Node.js from the GPU venv (nodejs-wheel):
   viewer/scripts/scene-pipeline.py        checks the exported result, compresses the splats for the browser,
   viewer/scripts/walking-setup.mjs        derives floor, scale and entrance with the viewer's navigation code,
   viewer/scripts/package-aholo-scene.mjs  writes the site: viewer, scene, walking setup, places, licences.
-<job>/site/ is the site and <job>/site.zip the same as one file for any static host (Cloudflare Pages:
-drag and drop). If no walking entrance can be derived, the site still opens for free flight, with a warning.
+<job>/site/ is the site (namma.publish puts it online) and <job>/site.zip the same as one file for any other
+static host. If no walking entrance can be derived, the site still opens for free flight, with a warning.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -32,8 +33,14 @@ def _run(ws, *cmd, stdin=None):
     return result.stdout
 
 
+def viewer_build():
+    """Identity of the built web viewer (its index names the hashed bundles), so a newer viewer remakes the site."""
+    index = VIEWER / "dist" / "aholo" / "index.html"
+    return hashlib.sha256(index.read_bytes()).hexdigest()[:10] if index.exists() else "unbuilt"
+
+
 def zip_site(ws):
-    """site.zip: the site folder as one upload (Cloudflare Pages accepts a zip)."""
+    """site.zip: the site folder as one file to download."""
     target = ws.root / "site.zip"
     tmp = target.with_suffix(".part")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -45,7 +52,7 @@ def zip_site(ws):
 
 
 def add_places(ws, venue_text):
-    """Put places tagged on the hosted site (?studio=1, Export: venue.json) into this site and remake site.zip.
+    """Put places (venue.json text, e.g. those saved on the live site) into this site and remake site.zip.
     The viewer's own validator checks the file first."""
     check = "import {validateVenue} from './viewer/src/venue.js'; import fs from 'node:fs'; " \
             "const v = validateVenue(JSON.parse(fs.readFileSync(0, 'utf8'))); console.log(v.pois.length + ' ' + v.zones.length);"

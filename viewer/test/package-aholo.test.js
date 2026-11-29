@@ -36,7 +36,9 @@ test('portable Aholo package has relative scene URLs and setup but no private pr
   const manifest=JSON.parse(await fs.readFile(path.join(f.output,'scene/scene.json'),'utf8'));
   assert.equal(manifest.walkingSetup.metricVerified,false);assert.equal(manifest.provenance,undefined);
   assert.equal(hash(await fs.readFile(path.join(f.output,'scene/preview.spz'))),manifest.splat.sha256);
-  assert.match(await fs.readFile(path.join(f.output,'index.html'),'utf8'),/\.\/aholo\/\?manifest=\.\.\/scene\/scene.json/);
+  const front=await fs.readFile(path.join(f.output,'index.html'),'utf8');
+  assert.match(front,/\.\/aholo\/\?manifest=\.\.\/scene\/scene.json/);
+  assert.ok(front.includes("location.search.replace(/^\\?/,'&')+location.hash"),'an editor link keeps ?studio=1 and #key through the front door');
   await assert.rejects(packageAholoScene(f),/already exists/);
 });
 test('a room over 24 MiB is split into hosted parts that rejoin to the original',async t=>{

@@ -2,14 +2,14 @@
 
 The look is the viewer's own (viewer/aholo/wayfinding/wayfinding.css): building signage, solid ink plates,
 one signal colour, condensed sign lettering. A build is drawn as a route with one station per stage.
-`build_view` turns a jobs folder (driver_status.json, the job's status.json and stage receipts) into what
-the route shows.
+`build_view` turns a jobs folder (driver_status.json, the job's status.json, stage receipts and publish.json)
+into what the route and the result show.
 """
 import html
 import time
 from pathlib import Path
 
-from namma import session
+from namma import publish, session
 from namma.workspace import read_json
 
 # (station, label, the job stages it covers)
@@ -140,6 +140,15 @@ html, body { background: var(--ns-page); }
 .ns-steps li::before { content: counter(s); width: 26px; height: 26px; border-radius: 5px; background: var(--ns-raised);
   border: 1px solid var(--ns-line); display: grid; place-items: center; font: 700 14px 'Barlow Condensed', sans-serif; color: var(--ns-signal); }
 .ns-steps code, .ns-plate code { background: var(--ns-raised); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+/* the live link: a sign plate in the signal colour; the editor link below it as plain, copyable text */
+.ns a.ns-live { display: grid; grid-template-columns: 1fr auto; gap: 2px 18px; align-items: center; padding: 16px 20px;
+  border-radius: 8px; background: var(--ns-signal); color: var(--ns-signal-ink); text-decoration: none; }
+.ns-live small { font: 600 13px 'Barlow Condensed', sans-serif; letter-spacing: .08em; text-transform: uppercase; opacity: .72; }
+.ns-live b { font: 700 32px/1.05 'Barlow Condensed', sans-serif; letter-spacing: .02em; word-break: break-all; }
+.ns-live svg { grid-row: 1 / 3; grid-column: 2; width: 34px; height: 34px; }
+.ns a.ns-live:hover { background: #ffe04d; }
+.ns a.ns-key { display: block; padding: 10px 12px; border: 1px dashed var(--ns-line); border-radius: 5px; background: var(--ns-page);
+  color: var(--ns-paper); font: 13px/1.45 ui-monospace, Consolas, monospace; word-break: break-all; text-decoration: none; user-select: all; }
 .ns-foot { color: var(--ns-faint); font-size: 13px; border-top: 1px solid var(--ns-line); margin-top: 34px; padding-top: 14px; }
 .ns-advanced { margin-top: 14px; }
 .ns-advanced summary { cursor: pointer; color: var(--ns-soft); font: 600 14px 'Barlow Condensed', sans-serif; letter-spacing: .06em;
@@ -169,6 +178,7 @@ CONTROLS = """<style title="marimo-custom">
   background: #0b0c0e !important; color: #f4f2ec !important; border: 1px solid #3a3f47 !important; border-radius: 5px !important;
   box-shadow: none !important; font: 400 15px 'Barlow', 'Segoe UI', system-ui, sans-serif !important; }
 .marimo input:not([type=checkbox]):not([type=file]) { height: 40px !important; padding: 0 12px !important; margin: 0 !important; }
+.marimo input[type=password]:not([type=checkbox]):not([type=file]) { padding-left: 34px !important; }  /* marimo's lock icon */
 .marimo textarea { padding: 10px 12px !important; font: 13px/1.5 ui-monospace, Consolas, monospace !important; }
 .marimo input:focus, .marimo textarea:focus { border-color: #ffd400 !important; outline: none !important; }
 .marimo input::placeholder, .marimo textarea::placeholder { color: #777c86 !important; }
@@ -202,12 +212,13 @@ def duration(seconds):
     return f"{seconds // 3600} h {seconds % 3600 // 60:02d} min" if seconds >= 3600 else f"{max(1, seconds // 60)} min"
 
 
-def masthead(gpu, drive, engine, refresh=""):
-    """The studio's sign: name, then the machine's state as a status board."""
+def masthead(gpu, drive, engine, web, refresh=""):
+    """The studio's sign: name, then the machine's state as a status board (web: a Cloudflare token is at hand)."""
     engine_chip = {"ready": ("ok", "ready"), "running": ("busy", "installing"), "failed": ("bad", "failed")}.get(engine, ("", "not installed"))
     chips = [("ok" if gpu else "bad", "GPU", gpu.split(",")[0] if gpu else "none: choose a GPU runtime"),
              ("ok" if drive else "", "Drive", "connected" if drive else "not connected"),
-             (engine_chip[0], "Engine", engine_chip[1])]
+             (engine_chip[0], "Engine", engine_chip[1]),
+             ("ok" if web else "", "Web", "goes online by itself" if web else "download only")]
     board = "".join(f'<span class="ns-chip {cls}"><i></i>{label} <small>{esc(text)}</small></span>' for cls, label, text in chips)
     return (f'<header class="ns ns-mast"><div class="ns-brand"><div class="ns-mark">{ARROW}</div><div>'
             f'<h1 class="ns-word">Namma Space <span>Studio</span></h1>'
@@ -284,13 +295,28 @@ def footage(folder, find, videos, checks, title, problem):
     return f'<p class="ns-lede">{lede}</p>{body}</div>'
 
 
-def build_head(button, ppisp, overrides):
+TOKEN_HELP = """<details class="ns-advanced"><summary>How to get the token (free, once)</summary><div class="ns-plate">
+<ol class="ns-steps" style="margin:0">
+<li><div>Sign in at <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">dash.cloudflare.com</a>; a free account is enough.</div></li>
+<li><div>Profile icon, top right: <i>My Profile</i>, <i>API Tokens</i>, <i>Create Token</i>, then <i>Custom token</i>: <i>Get started</i>.</div></li>
+<li><div>Name it <code>Namma Space</code>. Under <i>Permissions</i> add three rows, all <i>Account</i>: <i>Cloudflare Pages</i> · <i>Edit</i>,
+<i>Workers KV Storage</i> · <i>Edit</i>, <i>Account Settings</i> · <i>Read</i>.</div></li>
+<li><div><i>Continue to summary</i>, <i>Create Token</i>, then copy the token and paste it above.</div></li>
+</ol></div></details>"""
+
+
+def build_head(button, ppisp, overrides, token, remember):
     lede = ('Copies the videos to the GPU, checks every stage on the first 20 seconds, then builds: frames, camera '
-            'positions, depth, splats, collision surface and the website. A large space trains in parts of about 700 '
-            'frames, each with up to a million splats, then joined: roughly 20 minutes per part. You can close this '
-            'tab. Everything finished is saved to Google Drive, so if molab stops, open this notebook again and press '
-            '<b>Build</b> with the same videos: it carries on from there.')
-    return (f'<p class="ns-lede">{lede}</p><div class="ns-row">{button}</div>'
+            'positions, depth, splats, collision surface and the website, and puts it online. A large space trains in '
+            'parts of about 700 frames, each with up to a million splats, then joined: roughly 20 minutes per part. You '
+            'can close this tab. Everything finished is saved to Google Drive, so if molab stops, open this notebook '
+            'again and press <b>Build</b> with the same videos: it carries on from there.')
+    online = (f'<div class="ns-plate" style="margin-bottom:16px"><span class="ns-label">Put it online by itself</span>'
+              f'<p class="ns-lede" style="margin-bottom:10px">With a Cloudflare API token, the finished space goes live on its '
+              f'own address with an editor link for tagging places. Cloudflare&#39;s free plan is enough. Without a token you '
+              f'can still download the website.</p><div class="ns-row"><div class="ns-grow">{token}</div></div>'
+              f'<div style="margin-top:10px">{remember}</div>{TOKEN_HELP}</div>')
+    return (f'<p class="ns-lede">{lede}</p>{online}<div class="ns-row">{button}</div>'
             f'<details class="ns-advanced"><summary>Advanced settings</summary><div class="ns-plate">{ppisp}'
             f'<p class="ns-hint">Settings overrides (JSON), for experiments only:</p>{overrides}</div></details>')
 
@@ -359,7 +385,8 @@ def build_view(jobs_root):
             "job_id": driver.get("job_id"), "stations": stations, "active": active, "message": message, "progress": progress,
             "elapsed": time.time() - driver.get("started", time.time()), "error": driver.get("error") or status.get("error"),
             "warnings": warnings, "joins": ((receipts.get("sfm") or {}).get("metrics") or {}).get("videos", []),
-            "preview": str(previews[-1]) if previews else None, "receipts": receipts}
+            "preview": str(previews[-1]) if previews else None, "receipts": receipts,
+            "online": publish.status(job) if job else {}}
 
 
 def route(view):
@@ -396,7 +423,7 @@ def route(view):
 
 
 def result(view, site_bytes):
-    """The finished space: headline numbers, then how to put it online and tag places."""
+    """The finished space: headline numbers and what the website holds."""
     r = {k: (v or {}).get("metrics", {}) for k, v in view["receipts"].items()}
     walking = r["site"].get("walking") or {}
     stats = [(f"{walking['walkableSquareMetres']:,} m²" if walking else "—", "walkable floor"),
@@ -407,15 +434,36 @@ def result(view, site_bytes):
     entrance = (f'and a walking entrance where your first video starts. Scale is estimated from {esc(walking["scaleSource"])}; '
                 f'it is not surveyed.' if walking else
                 'but no walking entrance (see the build notes above): visitors fly freely instead of walking.')
-    return (f'<div class="ns-stats">{tiles}</div><p class="ns-lede">The download is a complete website '
-            f'({size(site_bytes)}): the viewer, your space, its collision surface, {entrance}</p>')
+    return (f'<div class="ns-stats">{tiles}</div><p class="ns-lede">The website ({size(site_bytes)}) holds the viewer, '
+            f'your space, its collision surface, {entrance}</p>')
 
 
-PUBLISH = """<ol class="ns-steps">
-<li><div><b>Put it online.</b> In Cloudflare (free): <i>Workers &amp; Pages</i>, <i>Create</i>, <i>Pages</i>,
-<i>Upload assets</i>, name the project, then drop the downloaded zip. The address it gives is your live link.</div></li>
-<li><div><b>Tag places.</b> Open your live link with <code>?studio=1</code> at the end, add places and zones with
-<i>Tag places</i>, then <i>Export</i>. Upload that <code>venue.json</code> here to get the website with your places.</div></li>
-<li><div><b>Update.</b> In Cloudflare, <i>Create deployment</i> on the same project and drop the new zip. Visitors can
-then search, click places and get walking directions.</div></li>
+EDITING = """<ol class="ns-steps">
+<li><div><b>Tag places.</b> Open the editor link and press <i>Tag places</i>. Click a spot to add a place, or the corners
+of an area on the floor to add a zone, name it, then press <i>Save</i>. Visitors see it within a minute; nothing to upload.</div></li>
+<li><div><b>Share the live link.</b> Visitors walk with WASD and the mouse, search for a place or click it, and follow the
+route around walls and furniture, on a phone or a computer.</div></li>
 </ol>"""
+
+
+def online(record, token_ready, button, download):
+    """Section 04 below the numbers: the live link and the editor link, or how far putting it online has got."""
+    state = record.get("state")
+    if state == "online":
+        host = record["url"].split("//", 1)[-1]
+        late = "" if record.get("reachable") else notice(
+            "Cloudflare is still switching the new address on. If it does not open yet, try again in a few minutes.")
+        return (f'<a class="ns-live" href="{esc(record["url"])}" target="_blank" rel="noopener"><small>Live link · share it</small>'
+                f'<b>{esc(host)}</b>{ARROW}</a>{late}<span class="ns-label" style="margin-top:18px">Editor link · keep it private: '
+                f'whoever has it can change the places</span><a class="ns-key" href="{esc(record["editor"])}" target="_blank" '
+                f'rel="noopener">{esc(record["editor"])}</a>{EDITING}<div class="ns-row" style="margin-top:18px">{download}</div>'
+                '<p class="ns-hint">The download is this website with the places saved so far, for any other host. '
+                'A rebuild goes online at the same address and keeps the places.</p>')
+    if state == "publishing":
+        return (notice(f"Putting it online: {esc(record.get('step') or 'starting')}")
+                + f'<div class="ns-row" style="margin-top:14px">{download}</div>')
+    head = (notice("It did not go online.", bad=True, detail=record.get("error")) if state == "failed" else
+            '<p class="ns-lede">Ready to go online.</p>' if token_ready else
+            '<p class="ns-lede">To put it online, paste a Cloudflare token in step 03, then press <b>Put it online</b>. '
+            'Or download the website and upload it to any static host.</p>')
+    return f'{head}<div class="ns-row" style="margin-top:14px">{button if token_ready else ""}{download}</div>'

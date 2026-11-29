@@ -70,7 +70,8 @@ export async function packageAholoScene({scenePath, setupPath, output, inspectio
   }
   await fs.mkdir(path.join(output,'scene'));
   for (const [name, contents] of [
-    ['index.html',`<!doctype html><html lang="en"><meta charset="utf-8"><link rel="icon" href="data:,"><meta http-equiv="refresh" content="0;url=./aholo/?manifest=../scene/scene.json"><title>${escapeHtml(m.title)} · Namma Space</title><a href="./aholo/?manifest=../scene/scene.json">Open the walkthrough</a></html>`],
+    // The front door forwards to the viewer and keeps ?studio=1 and #key=… of an editor link (a meta refresh drops them).
+    ['index.html',`<!doctype html><html lang="en"><meta charset="utf-8"><link rel="icon" href="data:,"><title>${escapeHtml(m.title)} · Namma Space</title><script>location.replace('./aholo/?manifest=../scene/scene.json'+location.search.replace(/^\\?/,'&')+location.hash)</script><noscript><meta http-equiv="refresh" content="0;url=./aholo/?manifest=../scene/scene.json"></noscript><a href="./aholo/?manifest=../scene/scene.json">Open the walkthrough</a></html>`],
     ['scene/scene.json',JSON.stringify(manifest,null,2)],
     ...(parts.length ? parts : [['scene/preview.spz',assets.splat]]), ['scene/collision.glb',assets.collision],
     ['scene/venue.json',venue],

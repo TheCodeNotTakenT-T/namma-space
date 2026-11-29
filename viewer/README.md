@@ -49,10 +49,13 @@ setup panel again.
 
 Once you are walking, the room is a searchable venue:
 
-- **Tag places** (local development, or `?studio=1` on a hosted room) opens the tagging tools. **Add place**,
-  then click the spot in the room; **Add zone**, then click the corners of a floor area and **Finish zone**.
-  Give each a name, a kind and other names people might search for. **Save** writes `venue.json` next to the
-  scene in `data/scene-library/<id>/` (the packager includes it); **Export** / **Import** move it as a file.
+- **Tag places** (local development, `?studio=1` on a hosted room, or the studio's editor link) opens the
+  tagging tools. **Add place**, then click the spot in the room; **Add zone**, then click the corners of a floor
+  area and **Finish zone**. Give each a name, a kind and other names people might search for. **Save** writes
+  `venue.json` next to the scene in `data/scene-library/<id>/` while developing (the packager includes it), or,
+  on a site published by the studio and opened with its editor link (`/?studio=1#key=…`), stores the places on
+  the live site through `functions/scene/venue.json.js` (Cloudflare Pages Function + Workers KV; the key is
+  checked against its SHA-256, the file with `src/venue.js`). **Export** / **Import** move it as a file.
 - **Search** (press `/`): results appear while typing, tolerate typos (`projecter`), understand other words
   (`toilet` finds a washroom, `where can I sit` finds seating) and are listed nearest first by walking
   distance. `nearest exit` sorts by distance.

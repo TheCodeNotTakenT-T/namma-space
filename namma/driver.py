@@ -6,8 +6,9 @@ Runs with the notebook's Python (it holds molab's Google Drive login) and drives
   3. create the job (named after the videos' content, so every session finds the same backups),
   4. restore whatever is already verified on Drive, then start one uploader per job,
   5. run the ~10 minute smoke test (first 20 s of the first video, tiny settings) unless it already passed,
-  6. run or resume the full job: frames, cameras, depth, splats, collision, result, website.
-Progress goes to <jobs-root>/driver_status.json; each job keeps its own status.json.
+  6. run or resume the full job: frames, cameras, depth, splats, collision, result, website,
+  7. put the website online (namma.publish) when the studio passed a Cloudflare token (CLOUDFLARE_API_TOKEN).
+Progress goes to <jobs-root>/driver_status.json; each job keeps its own status.json and publish.json.
 
     python -m namma.driver --videos "Namma/01_hall.mp4" "Namma/02_lab.mp4" --title "Gyan Mandir" \
         --venv-python .venv/bin/python
@@ -21,7 +22,7 @@ import time
 import traceback
 from pathlib import Path
 
-from namma import backup, session
+from namma import backup, publish, session
 from namma.workspace import read_json, write_json
 
 
@@ -90,6 +91,7 @@ def main(argv=None):
     parser.add_argument("--fs", default="drive")
     parser.add_argument("--settings", help="JSON overrides for a new job")
     args = parser.parse_args(argv)
+    token = os.environ.pop("CLOUDFLARE_API_TOKEN", "").strip()  # for publishing only; never passed to the GPU work
     repo = str(Path(__file__).resolve().parents[1])
     root = Path(args.jobs_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -132,6 +134,12 @@ def main(argv=None):
         if _run_stage_process(args.venv_python, info["job"], repo, "driver-run.log"):
             error = read_json(Path(info["job"]) / "status.json", {}).get("error")
             raise RuntimeError(f"Reconstruction failed: {error}")
+        if token:
+            _status(root, step="putting the space online")
+            try:
+                publish.run(info["job"], token, jobs[1][1], args.fs)
+            except Exception as error:  # the space is built; the studio shows this and offers to try again
+                _status(root, publish_error=f"{type(error).__name__}: {error}")
         _status(root, state="finished", step="done; the last Drive uploads finish in the background")
         return 0
     except Exception as error:

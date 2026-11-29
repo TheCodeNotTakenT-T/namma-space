@@ -16,13 +16,17 @@ https://github.com/TheCodeNotTakenT-T/namma-space.
    shows GPU, Drive and engine.
 3. **02 Footage:** the Drive folder holding the videos, then **Find videos**. Videos are joined in file-name
    order; untick any to leave out. An absolute path (`/home/...`) means a folder on this machine instead.
-4. **03 Build:** starts `python -m namma.driver` detached, with the notebook's Python (it holds the Drive login).
+4. **03 Build:** a Cloudflare API token pasted here is checked at once (read-only calls) and, with *Remember*,
+   kept in `NammaSpaceBackups/_settings/` on Drive for later sessions. **Build** starts `python -m namma.driver`
+   detached, with the notebook's Python (it holds the Drive login).
    It waits for the engine if it is still installing, copies the videos, creates the job
    (`/opt/namma-jobs/<first video>-<hash of all videos>`), restores anything already verified on Drive, starts
    the uploaders, runs the smoke test (first 20 s of the first video, tiny settings) and then the full job
-   (`python -m namma run`, GPU venv). *Advanced settings* take a PPISP switch and JSON setting overrides.
-5. **04 Your space:** download the website zip, publish it, and add places (`venue.json` exported from the
-   hosted site's tagging tools) to get the website with them.
+   (`python -m namma run`, GPU venv), then, with a token, `namma.publish`: the space's own Cloudflare Pages
+   project with the live-places function and its KV store. *Advanced settings* take a PPISP switch and JSON
+   setting overrides.
+5. **04 Your space:** the live link, the editor link (tag places there and press **Save**; visitors see them
+   within a minute), **Put it online** when no token was given at build time, and the website as a zip.
 
 If Molab stops: open the notebook again, connect Drive and press **Build** with the same videos. The job id
 comes from the videos' content, so finished stages and the newest training checkpoint are restored from Drive.
@@ -41,7 +45,7 @@ if it fails):
 | ppisp-source | PPISP at a pinned commit in `/opt/namma-src/ppisp` (Apache-2.0; optional colour model, `train.ppisp`) |
 | extensions | builds gsplat (required) and PPISP (optional), each reused when toolchain and sources match and cached in `/opt/namma-cache` |
 | moge | MoGe-2 + utils3d at pinned commits, `--no-deps` (keeps NumPy 1.26.4) |
-| viewer | `npm ci` and `npm run build` in `viewer/` with the venv's Node.js; skipped when this viewer source was already built |
+| viewer | `npm ci` and `npm run build` in `viewer/` with the venv's Node.js (also installs wrangler, used to publish); skipped when this viewer source was already built |
 | gpu-checks | `python -m namma check`: environment, torch_cuda, gsplat (render + backward, relocation kernel, depth→normal), ppisp (passes as not installed when absent), pipeline_imports (incl. pycolmap without CUDA), open3d_tsdf, website (Node.js, built viewer, walking-setup and packager tests) |
 
 ## Stages and what survives a Molab stop
@@ -56,12 +60,15 @@ Everything is uploaded with a checksum check and VERIFIED.json, to `NammaSpaceBa
 | train | gsplat MCMC (1M Gaussians, 30,000 steps), L1+SSIM, depth/normal priors, per-frame colour correction, checkpoints every 2,500 steps; more than 700 frames: the whole space (15,000 steps), then parts of ~700 frames with up to 1M Gaussians each, merged (README, "Large spaces") | every checkpoint, the whole-space model and each finished part, final model |
 | mesh | TSDF fusion of rendered depth (Open3D 0.19), cleanup, ≤200k triangles, GLB | room.glb |
 | export | `DOWNLOAD_THIS/result-<id>/` zip (parts ≤ 90 MiB) in the desktop importer's format | the files themselves |
-| site | the website: compressed splats, collision, automatic walking setup, empty places file, viewer, licences | the site, and `site.zip` as a plain file |
+| site | the website: compressed splats, collision, automatic walking setup, empty places file, viewer, licences; a newer viewer remakes it | the site, and `site.zip` as a plain file |
+| (publish) | not a stage: after a build with a Cloudflare token, the site goes online (`namma/publish.py`) | `publish.json`: address and editor link |
 
 ## Licences (commercial use)
 
 gsplat (Apache-2.0), pycolmap/COLMAP CPU path (BSD-3; GPU SIFT is never used), MoGe-2 code and weights (MIT),
-PyAV (BSD-3), OpenCV (Apache-2.0), Open3D (MIT), trimesh (MIT), PyTorch (BSD), Node.js via nodejs-wheel (MIT).
+PyAV (BSD-3), OpenCV (Apache-2.0), Open3D (MIT), trimesh (MIT), PyTorch (BSD), Node.js via nodejs-wheel (MIT),
+wrangler (MIT or Apache-2.0; a publishing tool, not part of the site). wrangler's local emulator pulls in sharp,
+whose prebuilt libvips binaries are LGPL-3.0 (dynamically linked, unmodified, never shipped in a site).
 The vocabulary tree used for loop detection is downloaded from COLMAP's release page; its licence is unstated
 (set `sfm.loop_detection` false to avoid it). MoGe's weights are MIT-licensed, but they were trained partly on
 research-only datasets; that is a general legal uncertainty, not a stated restriction.

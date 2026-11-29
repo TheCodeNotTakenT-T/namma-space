@@ -190,6 +190,8 @@ def upload_loop(job_dir, remote, fs_spec="drive", once=False):
                 errors += 1
                 write_json(status_path, {"state": "retrying", "entry": entry.name, "error": f"{type(error).__name__}: {error}",
                                          "uploaded_bytes": uploaded_bytes, "errors": errors, "time": time.time()})
+                if once:  # one pass only; the caller decides whether to try again
+                    return 1
                 time.sleep(min(300, 10 * errors))
                 break
         else:
@@ -243,6 +245,11 @@ def restore(job_dir, remote, fs_spec="drive"):
                 item = manifest["files"][0]
                 get_verified(fs, f"{base}/{name}/{item['name']}", ws.root / manifest["meta"]["dest"] / item["name"], item["sha256"])
                 restored.append(f"{manifest['meta']['dest']}/{item['name']}")
+            continue
+        if stage == "published":  # the live address and edit key (namma.publish); the newest copy wins
+            item = manifest["files"][0]
+            get_verified(fs, f"{base}/{name}/{item['name']}", ws.root / "publish.json", item["sha256"])
+            restored += [] if "publish.json" in restored else ["publish.json"]
             continue
         if stage == "checkpoint":
             usable = manifest["files"] and not manifest["files"][0].get("missing")

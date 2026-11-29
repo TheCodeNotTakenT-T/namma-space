@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -249,18 +250,26 @@ def check_open3d_tsdf():
 
 
 def check_website():
-    """The website stage's tools in this environment: the venv's Node.js, the built viewer, and the automatic
-    walking setup and site packager passing their own tests."""
+    """The website's tools in this environment: the venv's Node.js, the built viewer, the automatic walking setup,
+    site packager and live-places function passing their own tests, and wrangler compiling that function for
+    Cloudflare Pages (publishing itself needs the user's token and is not checked here)."""
     node = Path(sys.executable).parent / "node"
     assert node.exists(), "Node.js is missing from the venv (nodejs-wheel)"
     assert (REPO / "viewer" / "dist" / "aholo" / "index.html").exists(), "the web viewer is not built (setup step 'viewer')"
-    env = {**os.environ, "PATH": os.pathsep.join((str(node.parent), os.environ.get("PATH", "")))}
-    tests = subprocess.run([str(node), "--test", "--test-reporter=tap", "test/walking-setup.test.js", "test/package-aholo.test.js"],
-                           cwd=REPO / "viewer", env=env, capture_output=True, text=True, timeout=600)
+    env = {**os.environ, "PATH": os.pathsep.join((str(node.parent), os.environ.get("PATH", ""))), "WRANGLER_SEND_METRICS": "false"}
+    tests = subprocess.run([str(node), "--test", "--test-reporter=tap", "test/walking-setup.test.js", "test/package-aholo.test.js",
+                            "test/live-places.test.js"], cwd=REPO / "viewer", env=env, capture_output=True, text=True, timeout=600)
     summary = [line[2:] for line in tests.stdout.splitlines() if line.startswith(("# tests", "# pass", "# fail"))]
     if tests.returncode:
         raise CheckFailed("viewer tests failed", {"output": (tests.stdout + tests.stderr)[-4000:]})
-    return {"node": _command([str(node), "--version"]), "tests": summary}
+    with tempfile.TemporaryDirectory() as tmp:
+        build = subprocess.run([str(node), "node_modules/wrangler/bin/wrangler.js", "pages", "functions", "build", "--outdir",
+                                f"{tmp}/out", "--output-routes-path", f"{tmp}/routes.json"], cwd=REPO / "viewer", env=env,
+                               capture_output=True, text=True, timeout=300)
+        routes = json.loads(Path(tmp, "routes.json").read_text()).get("include") if build.returncode == 0 else None
+    if routes != ["/scene/venue.json"]:
+        raise CheckFailed("wrangler could not compile the live-places function", {"output": (build.stdout + build.stderr)[-4000:]})
+    return {"node": _command([str(node), "--version"]), "tests": summary, "publish_function_routes": routes}
 
 
 def run_one(name):

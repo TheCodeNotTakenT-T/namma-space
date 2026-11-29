@@ -26,7 +26,7 @@ research datasets; that is a general uncertainty, not a stated restriction.
 ## Viewer (`viewer/`)
 
 See [`viewer/THIRD_PARTY_NOTICES.md`](viewer/THIRD_PARTY_NOTICES.md): Aholo Viewer, Three.js, recast-navigation,
-PlayCanvas splat-transform and Vite, all MIT.
+PlayCanvas splat-transform and Vite, all MIT; wrangler (MIT or Apache-2.0) publishes the site to Cloudflare Pages.
 
 ## Methods
 

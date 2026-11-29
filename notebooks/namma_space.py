@@ -69,12 +69,12 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
         + (f'<pre style="color:#ff6b5e;white-space:pre-wrap;margin-top:14px">{_problem}</pre>' if _problem else "")
         + "</div>"))
     sys.path.insert(0, str(REPO))
-    from namma import backup, session, site, studio
+    from namma import backup, publish, session, site, studio
     from namma.workspace import Workspace
     code = _git("-C", REPO, "log", "-1", "--format=%h").stdout.strip() or "local copy"
     gpu = session.gpu()
     mo.Html(studio.STYLE)  # first, so every control drawn later picks up the studio's look
-    return Workspace, backup, code, gpu, session, site, studio
+    return Workspace, backup, code, gpu, publish, session, site, studio
 
 
 @app.cell(hide_code=True)
@@ -84,10 +84,12 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(REPO, gpu, mo, refresh, session, studio):
+def _(BACKUPS, REPO, cf_token, gpu, mo, publish, refresh, session, studio):
     refresh
     machine = {"drive": session.drive_connected(), "setup": session.setup_state(REPO)}
-    mo.Html(studio.masthead(gpu, machine["drive"], machine["setup"]["state"], refresh.text))
+    # A Cloudflare token pasted in step 03 that passed its check, or one remembered on Drive (read once).
+    machine["token"] = publish.usable_token(cf_token.value, BACKUPS)
+    mo.Html(studio.masthead(gpu, machine["drive"], machine["setup"]["state"], bool(machine["token"]), refresh.text))
     return (machine,)
 
 
@@ -155,19 +157,42 @@ def _(mo):
     build = mo.ui.run_button(label="Build the space")
     ppisp = mo.ui.checkbox(label="PPISP camera model (experimental): per-frame exposure, vignetting and response")
     overrides = mo.ui.text_area(placeholder='{"train": {"steps": 40000}}', full_width=True, rows=3)
+    cf_token = mo.ui.text(kind="password", placeholder="Cloudflare API token", full_width=True)
+    cf_remember = mo.ui.checkbox(value=True, label="Remember it on my Google Drive, so later sessions go online by themselves")
     get_launch, set_launch = mo.state(None)
-    return build, get_launch, overrides, ppisp, set_launch
+    return build, cf_remember, cf_token, get_launch, overrides, ppisp, set_launch
 
 
 @app.cell(hide_code=True)
-def _(build, mo, overrides, ppisp, studio):
-    mo.Html(studio.section(3, "Build", "active", studio.build_head(build.text, ppisp.text, overrides.text)))
+def _(build, cf_remember, cf_token, mo, overrides, ppisp, studio):
+    mo.Html(studio.section(3, "Build", "active", studio.build_head(build.text, ppisp.text, overrides.text, cf_token.text,
+                                                                   cf_remember.text)))
     return
 
 
 @app.cell(hide_code=True)
-def _(BACKUPS, JOBS, REPO, build, json, mo, os, overrides, picks, ppisp, session, set_launch, subprocess, sys, title,
-      videos):
+def _(BACKUPS, cf_remember, cf_token, mo, publish, session, studio):
+    # A pasted token is checked straight away (read-only calls), then kept on Drive when asked.
+    _typed = cf_token.value.strip()
+    mo.stop(not _typed)
+    try:
+        _account = publish.check_token(_typed)
+        _text = f"The token works (Cloudflare account {_account}). "
+        if cf_remember.value and session.drive_connected():
+            publish.remember_token(_typed, BACKUPS)
+            _text += "Saved on your Google Drive: every build goes online by itself, now and in later sessions."
+        else:
+            _text += "Kept for this session" + (": connect Google Drive to remember it." if cf_remember.value else ".")
+        _out = studio.notice(studio.esc(_text))
+    except Exception as _error:
+        _out = studio.notice(studio.esc(f"This token cannot be used: {_error}"), bad=True)
+    mo.Html(studio.continued(_out))
+    return
+
+
+@app.cell(hide_code=True)
+def _(BACKUPS, JOBS, REPO, build, cf_token, json, mo, os, overrides, picks, ppisp, publish, session, set_launch, subprocess,
+      sys, title, videos):
     mo.stop(not build.value)
     _chosen = [v["path"] for v, keep in zip(videos, picks.value) if keep]
     _local = bool(_chosen) and _chosen[0].startswith("/")
@@ -200,11 +225,14 @@ def _(BACKUPS, JOBS, REPO, build, json, mo, os, overrides, picks, ppisp, session
         _args += ["--local"] if _local else []
         _args += [] if _drive else ["--fs", f"local:{JOBS / '_backups'}"]  # no Drive: back up next to the jobs
         _args += ["--settings", json.dumps(_settings)] if _settings else []
+        _token = publish.usable_token(cf_token.value, BACKUPS)
         with open(JOBS / "driver.log", "ab") as _log:
-            subprocess.Popen(_args, cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO)}, stdin=subprocess.DEVNULL,
-                             stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
+            subprocess.Popen(_args, cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO),
+                                                   **({"CLOUDFLARE_API_TOKEN": _token} if _token else {})},
+                             stdin=subprocess.DEVNULL, stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
         set_launch({"ok": True, "text": f"Started with {len(_chosen)} video{'s' if len(_chosen) > 1 else ''}. "
-                                        "It keeps going if you close this tab."})
+                                        + ("It goes online by itself when it is built. " if _token else "")
+                                        + "It keeps going if you close this tab."})
     return
 
 
@@ -227,47 +255,52 @@ def _(JOBS, Path, get_launch, mo, refresh, studio):
 
 @app.cell(hide_code=True)
 def _(mo):
-    places = mo.ui.file(filetypes=[".json"], label="Upload venue.json")
-    get_places, set_places = mo.state(None)
-    return get_places, places, set_places
+    put_online = mo.ui.run_button(label="Put it online")
+    return (put_online,)
 
 
 @app.cell(hide_code=True)
-def _(BACKUPS, JOBS, REPO, Workspace, backup, mo, os, places, session, set_places, site, studio, subprocess, sys):
-    mo.stop(not places.value)
+def _(BACKUPS, JOBS, Path, REPO, cf_token, mo, os, publish, put_online, session, studio, subprocess, sys):
+    # Without a token at build time, or after a failed try: publish the finished space now (namma.publish).
+    # Deliberately not tied to the refresh timer: only a click runs this.
+    mo.stop(not put_online.value)
     _view = studio.build_view(JOBS)
-    try:
-        if not _view or _view["state"] != "finished":
-            raise RuntimeError("Build the space first.")
-        _ws = Workspace(_view["job"])
-        _added = site.add_places(_ws, places.contents().decode("utf-8"))
-        if session.drive_connected():  # keep the website with its places on Drive too
-            backup.commit(_ws, "website", files=[_ws.root / "site.zip"])
-            subprocess.Popen([sys.executable, "-m", "namma.backup", "upload", "--job", str(_ws.root), "--remote",
-                              f"{BACKUPS}/{_view['job_id']}", "--once"], cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO)},
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        set_places({"ok": True, "text": f"Added {_added['places']} places and {_added['zones']} zones. "
-                                        "Download the website again and upload it as a new deployment."})
-    except Exception as _error:
-        set_places({"ok": False, "text": f"That file was not used: {_error}"})
+    _token = publish.usable_token(cf_token.value, BACKUPS)
+    if _view and _view["state"] == "finished" and _token and _view["online"].get("state") != "publishing":
+        _fs = "drive" if session.drive_connected() else f"local:{JOBS / '_backups'}"
+        with open(Path(_view["job"]) / "logs" / "publish-run.log", "ab") as _log:
+            subprocess.Popen([sys.executable, "-m", "namma.publish", "--job", _view["job"], "--remote",
+                              f"{BACKUPS}/{_view['job_id']}", "--fs", _fs], cwd=REPO,
+                             env={**os.environ, "PYTHONPATH": str(REPO), "CLOUDFLARE_API_TOKEN": _token},
+                             stdin=subprocess.DEVNULL, stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
     return
 
 
 @app.cell(hide_code=True)
-def _(Workspace, get_places, mo, places, site, studio, view):
+def _(Workspace, machine, mo, publish, put_online, site, studio, view):
     if not view or view["state"] != "finished":
         _out = mo.Html(studio.section(4, "Your space", "todo", '<p class="ns-lede">When the build finishes, your space is '
-                                      'here as a website you can download, put online for free and tag with places.</p>'))
+                                      'here: a live link to share, an editor link for tagging places, and the website '
+                                      'as a download.</p>'))
     else:
         _ws = Workspace(view["job"])
         _zip = _ws.root / "site.zip"
         if not _zip.exists():  # restored from Drive: the folder comes back, the zip is remade
             site.zip_site(_ws)
+        _record = view["online"]
+
+        def _website():
+            if _record.get("state") == "online":  # the copy carries the places saved on the live site so far
+                try:
+                    site.add_places(_ws, publish.live_places(_record["url"]))
+                except Exception:
+                    pass
+            return _zip.read_bytes()
+
         _name = "".join(c if c.isalnum() else "-" for c in (view["title"] or "space")).strip("-").lower()
-        _download = mo.download(data=lambda: _zip.read_bytes(), filename=f"{_name}-website.zip", label="Download the website")
-        _placed = get_places()
-        _body = (studio.result(view, _zip.stat().st_size) + f'<div class="ns-row">{_download.text}{places.text}</div>'
-                 + (studio.notice(studio.esc(_placed["text"]), bad=not _placed["ok"]) if _placed else "") + studio.PUBLISH)
+        _download = mo.download(data=_website, filename=f"{_name}-website.zip", label="Download the website")
+        _body = studio.result(view, _zip.stat().st_size) + studio.online(_record, bool(machine["token"]), put_online.text,
+                                                                         _download.text)
         _out = mo.Html(studio.section(4, "Your space", "done", _body, note=view["title"] or ""))
     _out
     return
@@ -284,6 +317,8 @@ def _(BACKUPS, JOBS, Path, code, machine, mo, refresh, view):
     _logs = {"Build": _tail(JOBS / "driver.log"), "Engine install": "\n".join(machine["setup"].get("tail", [])) or "(nothing yet)"}
     if view and view["job"]:
         _logs["Pipeline"] = _tail(Path(view["job"]) / "logs" / "pipeline.log")
+        if (Path(view["job"]) / "logs" / "publish.log").exists():
+            _logs["Publishing"] = _tail(Path(view["job"]) / "logs" / "publish.log")
     mo.vstack([
         mo.accordion({f"Logs for helpers: {name}": mo.plain_text(text) for name, text in _logs.items()}),
         mo.Html(f'<footer class="ns ns-foot">Backups: Google Drive, folder <b>{BACKUPS}</b>, one folder per space. '

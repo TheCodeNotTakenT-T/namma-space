@@ -34,21 +34,23 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
    by an earlier session can be reused, longer the first time.
 4. **02 Footage:** type the Drive folder and press **Find videos**. The videos appear as stops on a walk, in
    the order they will be joined; name the space.
-5. **03 Build:** press **Build the space**. A route shows each stage as it runs (frames, cameras, depth,
-   splats, collision, website) with live numbers and training previews, and names any video that did not
-   join the others. You can close the tab. If Molab stops, open the notebook again and press **Build** with
-   the same videos: finished work comes back from Drive.
-6. **04 Your space:** download the website (one zip). Put it online for free: Cloudflare, *Workers & Pages*,
-   *Create*, *Pages*, *Upload assets*, drop the zip. The link opens straight into walking at the start of your
-   first video.
-7. **Tag places:** open your link with `?studio=1`, add places and zones with **Tag places**, **Export**
-   `venue.json`, upload it in **04 Your space** and redeploy the new zip. Visitors can now search, click places
-   and follow walking directions.
+5. **03 Build:** paste a Cloudflare API token once (free account; the studio lists the three permissions it
+   needs and checks the token straight away; tick *Remember* to keep it on your Drive for later sessions), then
+   press **Build the space**. A route shows each stage as it runs (frames, cameras, depth, splats, collision,
+   website) with live numbers and training previews, and names any video that did not join the others. You can
+   close the tab. If Molab stops, open the notebook again and press **Build** with the same videos: finished work
+   comes back from Drive.
+6. **04 Your space:** the space is online by itself: a **live link** to share, which opens straight into walking
+   at the start of your first video, and a private **editor link**. Without a token, press **Put it online**
+   later, or download the website (one zip) for any static host.
+7. **Tag places:** open the editor link, press **Tag places**, add places and zones, then **Save**. Visitors see
+   them within a minute and can search, click places and follow walking directions. Nothing to upload again.
 
 ## Places, search and navigation (Round 2)
 
 - **Tag places and zones** in the browser: click a spot in the room, or click the corners of a floor area.
-  Places are stored in `venue.json` next to the scene, in the scene's own coordinates.
+  Places are stored in the scene's own coordinates: on the live site (editor link, **Save**), or in `venue.json`
+  next to the scene.
 - **Instant search** that forgives typos and understands other words ("toilet", "where can I sit",
   "nearest exit"), ranked by walking distance.
 - **Click any label or zone** to see its name, distance and walking time.
@@ -70,6 +72,15 @@ writes the site. Scale comes from the depth model when it agrees with how high t
 from that height (~1.45 m); it is an estimate, not a survey. If no entrance can be found the site still opens
 for free flight and the studio says why.
 
+## How it goes online
+
+`namma/publish.py` gives every space its own Cloudflare Pages site on the free plan, named after the space (a name
+already used by anything else gets the job's hash added; nothing is overwritten). It uploads the site with
+wrangler, together with `viewer/functions/scene/venue.json.js`: that function serves the places saved on the live
+site (Workers KV) and accepts **Save** from the editor link, whose key never leaves the browser (it sits after `#`;
+the site stores only its SHA-256). The studio runs it after every build when it has a token, and keeps the address
+and the editor link with the job's backups on Drive, so a rebuild goes to the same address and keeps the places.
+
 ## Repository layout
 
 | Path | What it is |
@@ -77,7 +88,7 @@ for free flight and the studio says why.
 | `notebooks/namma_space.py` | **Namma Space Studio**: the marimo notebook you open on Molab (engine, footage, build, your space) |
 | `notebooks/quality_experiment.py` | Retrains a finished space under several settings and compares them side by side |
 | `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-2, Node.js, the built viewer, self-checks |
-| `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check` |
+| `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `publish` (puts the site online), `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check` |
 | `env/` | Locked Python requirements and the one gsplat patch |
 | `viewer/` | Browser viewer, importer, automatic walking setup and site packager ([viewer/README.md](viewer/README.md)) |
 | `tests/` | Local end-to-end pipeline test (stand-in renderer, two joined clips) and the sample clip |

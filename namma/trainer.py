@@ -18,15 +18,23 @@ L1 + SSIM, opacity/scale regularisation, SH degree warm-up) and adds:
     it collapsed): first the whole space (half the steps), then each part, a cluster of camera positions on
     the floor plane, refined at its own budget from the whole-space Gaussians in and around its cell, with the
     rest of the space drawn as a fixed background and the whole pass's colour correction held fixed. Each part
-    keeps the Gaussians in its own cell (Voronoi on the floor plane), and the parts are merged.
+    keeps the Gaussians in its own cell (Voronoi on the floor plane); the parts are merged and then trained all
+    together (`joint_steps`): a part trained in front of a frozen neighbour grows Gaussians that hide the
+    neighbour's errors, and those show as smears and seams once the neighbour is replaced by its own refined part
+    (the Round 1 classroom split in two scored 19.7 dB with a smeared foreground, against 20.7 dB as one model).
+    A space whose cameras span less than `part_min_extent` (one room or hall, however long the walk) is one model,
+  * frames are read from disk as training uses them, a few ahead in the background, instead of all being held in
+    memory (decoded with their depth maps they took ~10 MB each: ~60 GB for a 6,000-frame floor).
 """
 import bisect
 import hashlib
 import json
 import math
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
@@ -42,6 +50,7 @@ from namma.workspace import sha256_file, write_json
 SH_C0 = 0.28209479177387814
 PPISP_CONTROLLER_START = 25_000 / 30_000  # gsplat simple_trainer: the last sixth trains PPISP's controller, Gaussians frozen
 OUTLIER_FACTOR = 6.0  # same rule as namma.sfm.outlier_cameras
+PREFETCH = 6  # training frames read ahead in the background
 BACKEND = None  # tests may install a stand-in renderer here
 
 
@@ -60,15 +69,47 @@ def backend():
 
 @dataclass
 class Frame:
+    """One view. Its photo and depth maps stay on disk and are read when used."""
     name: str
     K: torch.Tensor          # [3, 3]
     c2w: torch.Tensor        # [4, 4] OpenCV convention
     width: int
     height: int
-    image: torch.Tensor      # [H, W, 3] uint8 (CPU)
-    depth: Optional[torch.Tensor] = None    # [H, W] float16 metres (0 = invalid)
-    normal: Optional[torch.Tensor] = None   # [H, W, 3] float16, camera frame, facing the camera
-    camera: int = 0                         # which video's camera model (0, 1, ...), for PPISP's per-camera terms
+    image_path: Optional[Path] = None   # the photo (the dataset's undistorted image)
+    prior_path: Optional[Path] = None   # .npz: depth [h, w] float16 metres (0 = invalid), normal [h, w, 3] float16
+    camera: int = 0                     # which video's camera model (0, 1, ...), for PPISP's per-camera terms
+    depth_scale: float = 1.0            # depths are divided by this (the training normalisation)
+
+    @property
+    def image(self):
+        """[H, W, 3] uint8 (CPU)."""
+        bgr = cv2.imread(str(self.image_path))
+        if bgr is None:
+            raise RuntimeError(f"Cannot read {self.image_path}")
+        if bgr.shape[:2] != (self.height, self.width):
+            raise RuntimeError(f"{self.image_path} is {bgr.shape[1]}x{bgr.shape[0]}; its camera is {self.width}x{self.height}")
+        return torch.from_numpy(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+    @property
+    def has_depth(self):
+        return self.prior_path is not None
+
+    def _prior(self, key):
+        if self.prior_path is None:
+            return None
+        with np.load(self.prior_path) as data:
+            return torch.from_numpy(data[key]) if key in data else None
+
+    @property
+    def depth(self):
+        """[h, w] float16 in training units (0 = invalid), or None."""
+        depth = self._prior("depth")
+        return depth if depth is None or self.depth_scale == 1.0 else depth / self.depth_scale
+
+    @property
+    def normal(self):
+        """[h, w, 3] float16, camera frame, facing the camera, or None."""
+        return self._prior("normal")
 
 
 def load_dataset(ws, with_priors=True):
@@ -83,17 +124,11 @@ def load_dataset(ws, with_priors=True):
         w2c = np.eye(4)
         w2c[:3, :3] = np.asarray(pose.rotation.matrix())
         w2c[:3, 3] = np.asarray(pose.translation)
-        rgb = cv2.cvtColor(cv2.imread(str(ws.dataset / "images" / img.name)), cv2.COLOR_BGR2RGB)
-        frame = Frame(img.name, torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32),
-                      torch.from_numpy(np.linalg.inv(w2c)).float(), rgb.shape[1], rgb.shape[0], torch.from_numpy(rgb),
-                      camera=camera_index[img.camera_id])
         prior = ws.priors / f"{img.name}.npz"
-        if with_priors and prior.exists():
-            data = np.load(prior)
-            frame.depth = torch.from_numpy(data["depth"])
-            if "normal" in data:
-                frame.normal = torch.from_numpy(data["normal"])
-        return frame
+        return Frame(img.name, torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32),
+                     torch.from_numpy(np.linalg.inv(w2c)).float(), int(cam.width), int(cam.height),
+                     image_path=ws.dataset / "images" / img.name,
+                     prior_path=prior if with_priors and prior.exists() else None, camera=camera_index[img.camera_id])
 
     # A few cameras (and points) placed absurdly far away by SfM would set the scene scale, learning rates
     # and initial Gaussians for the whole room: leave them out.
@@ -103,8 +138,9 @@ def load_dataset(ws, with_priors=True):
     dist = np.linalg.norm(centers - middle, axis=1)
     keep = dist <= OUTLIER_FACTOR * max(float(np.median(dist)), 1e-9)
     images = [img for img, k in zip(images, keep) if k]
-    with ThreadPoolExecutor(8) as pool:
-        frames = list(pool.map(load, images))
+    frames = [load(img) for img in images]
+    if frames:
+        frames[0].image  # the photos must match their cameras' sizes (raises otherwise)
     reach = 4 * max(float(dist[keep].max()), 1e-6) + 20 * max(float(np.median(dist)), 1e-6)
     xyz, rgb = [], []
     for point in rec.points3D.values():
@@ -169,13 +205,19 @@ def plan_parts(trainer, tc):
     """Split a space with more than tc.part_frames frames into parts of about that many: k-means of the camera
     positions on the floor plane, started from consecutive stretches of the walk (frames are in walking order) so
     a stray camera cannot claim a part; a part under a quarter of the target size is folded into its neighbour.
+    A metric space whose cameras span less than tc.part_min_extent on the floor is never split.
     A part trains on the frames in its cell and on any frame with a quarter of its observed sparse points in the
     cell. Returns (centres, parts), or (None, []) when one model suffices."""
     frames = trainer.frames
     if tc.strategy != "mcmc" or tc.part_frames <= 0 or len(frames) <= tc.part_frames:
         return None, []
-    k = min(tc.max_parts, math.ceil(len(frames) / tc.part_frames))
     cams = floor_xz(torch.stack([f.c2w[:3, 3] for f in frames]))
+    if trainer.metric and tc.part_min_extent > 0:
+        extent = float((torch.quantile(cams, 0.98, dim=0) - torch.quantile(cams, 0.02, dim=0)).max()) * trainer.norm
+        if extent < tc.part_min_extent:
+            trainer.ws.log(f"{len(frames)} frames, cameras spanning {extent:.1f} m: one model (parts above {tc.part_min_extent:g} m)")
+            return None, []
+    k = min(tc.max_parts, math.ceil(len(frames) / tc.part_frames))
     centers = _lloyd(cams, torch.stack([cams[chunk].mean(0) for chunk in torch.tensor_split(torch.arange(len(cams)), k)]))
     while len(centers) > 1:
         counts = torch.bincount(nearest(cams, centers), minlength=len(centers))
@@ -209,8 +251,7 @@ def normalise(frames, xyz):
     for f in frames:
         f.c2w = f.c2w.clone()
         f.c2w[:3, 3] = (f.c2w[:3, 3] - center) / norm
-        if f.depth is not None:
-            f.depth = f.depth / norm
+        f.depth_scale = f.depth_scale * norm  # depths are read in training units from here on
     xyz -= center.numpy()
     xyz /= norm
     return center, norm
@@ -240,11 +281,9 @@ def depth_points(frames, ids, voxel, max_depth, limit, seed=0, tolerance=0.03):
     from frame to frame; agreeing points lie on real surfaces), then one point per voxel and at most `limit`.
     Returns (xyz, rgb) as float32 arrays in the frames' world."""
     points, colours = [], []
-    ids = [i for i in ids if frames[i].depth is not None]
+    ids = [i for i in ids if frames[i].has_depth]
     for k, i in enumerate(ids):
         f = frames[i]
-        if f.depth is None:
-            continue
         d = f.depth.float()
         h, w = d.shape
         step = max(2, int(math.sqrt(h * w / 6000)))
@@ -401,7 +440,8 @@ class Trainer:
         self.center, self.norm = normalise(self.frames, xyz) if self.tc.normalize_world else (torch.zeros(3), 1.0)
         self.all_train_ids, self.all_test_ids = split(self.frames, self.tc.test_every)
         self.scale = scene_scale(self.frames)
-        self.has_priors = any(f.depth is not None for f in self.frames)
+        self.has_priors = any(f.has_depth for f in self.frames)
+        self.metric = self.has_priors and bool((ws.receipt("priors") or {}).get("metrics", {}).get("metric_scale"))
         self.start_points = {"sfm": len(xyz), "depth": 0}
         if self.tc.init == "dense" and self.has_priors:
             # The scene is in metres after the priors stage; the normalisation divided everything by self.norm.
@@ -428,13 +468,15 @@ class Trainer:
         # A part trains in front of a fixed background and starts from trained Gaussians and colours ("warm").
         self.background, self.warm, self.offset = None, False, 0
         self.train_ids, self.test_ids, self.settings = self.all_train_ids, self.all_test_ids, self.base_settings
+        self._pool, self._ahead = ThreadPoolExecutor(2), deque()
         self._begin(params, self.tc.cap_max, ws.train / "ckpt", self.tc.steps)
 
-    def _begin(self, params, cap, ckpt_dir, steps):
-        """Fresh optimisation state for one pass of `steps` over self.train_ids."""
+    def _begin(self, params, cap, ckpt_dir, steps, means_lr=1.0):
+        """Fresh optimisation state for one pass of `steps` over self.train_ids (positions at means_lr x the usual rate)."""
         self.ckpt_dir, self.steps = ckpt_dir, steps
         ckpt_dir.mkdir(parents=True, exist_ok=True)
-        self._set_params(params)
+        self._ahead.clear()
+        self._set_params(params, means_lr)
         start = min(500, steps // 10)
         if self.tc.strategy == "mcmc":
             self.strategy = backend().MCMCStrategy(cap_max=cap, refine_stop_iter=int(steps * 0.83), refine_start_iter=start)
@@ -446,9 +488,11 @@ class Trainer:
         self.step, self.order, self.cursor, self.bad_steps = 0, [], 0, 0
         self.rng = np.random.default_rng(0)
 
-    def _set_params(self, tensors):
+    def _set_params(self, tensors, means_lr=1.0):
         self.splats = torch.nn.ParameterDict({k: torch.nn.Parameter(v.to(self.device).contiguous()) for k, v in tensors.items()})
         self.optimizers = make_optimizers(self.splats, self.lrs, self.tc.visible_adam)
+        for group in self.optimizers["means"].param_groups:
+            group["lr"] *= means_lr
         self.scheduler = torch.optim.lr_scheduler.ExponentialLR(self.optimizers["means"], gamma=0.01 ** (1.0 / self.steps))
 
     def draw(self, frame, sh_degree, mode="RGB+ED", c2w=None):
@@ -513,6 +557,16 @@ class Trainer:
         self.background, self.warm = None, False
         self.train_ids, self.test_ids, self.settings = self.all_train_ids, self.all_test_ids, self.base_settings
         self._set_params({k: torch.cat([p[k] for p in pieces]) for k in pieces[0]})
+
+    def unite(self, folder, steps, offset):
+        """After the merge: every Gaussian trains on every training frame, so that the seams between parts, and what a
+        part grew to hide its frozen neighbour's errors, are corrected. The Gaussians are trained already: positions
+        move at a tenth of the usual rate, none are added (MCMC only recycles dead ones) and colours stay fixed."""
+        merged = self.snapshot()
+        self.background, self.warm, self.offset = None, True, offset
+        self.train_ids, self.test_ids = self.all_train_ids, self.all_test_ids
+        self.settings = f"{self.base_settings}:joint"
+        self._begin(merged, len(merged["means"]), folder / "ckpt", steps, means_lr=0.1)
 
     # ---- checkpoints ----------------------------------------------------------------------
     def save(self):
@@ -581,6 +635,18 @@ class Trainer:
                 self.pose.copy_(delta.to(self.device))
 
     # ---- one optimisation step ---------------------------------------------------------------
+    def _read(self, index):
+        frame = self.frames[index]
+        return frame.image, frame.depth, frame.normal
+
+    def _next_view(self):
+        """The next training frame with its photo and priors; the frames after it are read in the background."""
+        while len(self._ahead) < PREFETCH:
+            index = self._next_frame()
+            self._ahead.append((index, self._pool.submit(self._read, index)))
+        index, pending = self._ahead.popleft()
+        return index, pending.result()
+
     def _next_frame(self):
         if self.cursor >= len(self.order):
             self.order = [int(i) for i in self.rng.permutation(self.train_ids)]
@@ -611,12 +677,12 @@ class Trainer:
                 p.requires_grad_(False)
             self.frozen = True
             self.ws.log(f"step {step}: Gaussians frozen; PPISP controller distillation")
-        index = self._next_frame()
+        index, (image, depth_prior, normal_prior) = self._next_view()
         frame = self.frames[index]
         c2w = self.camera(index)
         scale = train_scale(step, self.steps) if tc.coarse_to_fine and not self.warm else 1.0
         view = scaled_view(frame, scale)
-        gt = frame.image.to(self.device, non_blocking=True).float()[None] / 255.0
+        gt = image.to(self.device, non_blocking=True).float()[None] / 255.0
         if scale < 1.0:
             gt = F.interpolate(gt.permute(0, 3, 1, 2), size=(view.height, view.width), mode="area").permute(0, 2, 3, 1)
         sh_degree = tc.sh_degree if self.warm else min(step // tc.sh_degree_interval, tc.sh_degree)
@@ -632,16 +698,16 @@ class Trainer:
         l1 = (rgb - gt).abs().mean()
         loss = (1 - tc.ssim_lambda) * l1 + tc.ssim_lambda * backend().ssim_loss(rgb_c.permute(0, 3, 1, 2), gt.permute(0, 3, 1, 2))
         terms = {"l1": l1.item()}
-        if frame.depth is not None and not self.frozen:
-            prior = _fit(frame.depth.to(self.device).float()[..., None], view)[None]
+        if depth_prior is not None and not self.frozen:
+            prior = _fit(depth_prior.to(self.device).float()[..., None], view)[None]
             valid = (prior > 0) & (depth > 1e-4) & (alphas > 0.5)
             if valid.sum() > 100:
                 depth_loss = (torch.log(depth[valid]) - torch.log(prior[valid])).abs().mean()
                 loss = loss + lambda_at(step, self.steps, tc.depth_lambda, tc.depth_lambda_end) * depth_loss
                 terms["depth"] = depth_loss.item()
-            if frame.normal is not None and step >= tc.normal_start:
+            if normal_prior is not None and step >= tc.normal_start:
                 normal_world = backend().depth_to_normal(depth, c2w[None], view.K.to(self.device)[None])
-                prior_n = _fit(frame.normal.to(self.device).float(), view) @ c2w[:3, :3].detach().T
+                prior_n = _fit(normal_prior.to(self.device).float(), view) @ c2w[:3, :3].detach().T
                 h, w = normal_world.shape[1:3]
                 if (h, w) != prior_n.shape[:2]:  # some depth_to_normal versions crop the border
                     dy, dx = (prior_n.shape[0] - h) // 2, (prior_n.shape[1] - w) // 2
@@ -866,14 +932,15 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
     trainer = Trainer(ws, cfg)
     centers, parts = plan_parts(trainer, tc)
     names = [f.name for f in trainer.frames]
+    joint = (tc.steps // 2 if tc.joint_steps is None else tc.joint_steps) if parts else 0
     if parts:
         if trainer.isp is not None:
             ws.log("Training in parts uses the per-frame colour correction; PPISP is left out")
             trainer.isp, trainer.isp_opts, trainer.isp_scheds = None, [], []
         trainer._begin(trainer.snapshot(), tc.cap_max, ws.train / "ckpt", tc.steps // 2)
         ws.log(f"{len(names)} frames: the whole space ({tc.steps // 2} steps), then {len(parts)} parts of up to "
-               f"{parts[0].cap:,} Gaussians ({[len(p.frames) for p in parts]} frames)")
-    passes = [trainer.steps] + [tc.steps] * len(parts)
+               f"{parts[0].cap:,} Gaussians ({[len(p.frames) for p in parts]} frames), then all together ({joint} steps)")
+    passes = [trainer.steps] + [tc.steps] * len(parts) + ([joint] if joint else [])
     whole_path = ws.train / "whole.pt"
     whole = _saved(whole_path, trainer) if parts else None
     if whole:
@@ -917,6 +984,23 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
             pieces.append(done["splats"])
             part_metrics.append({"frames": len(part.frames), "gaussians": len(done["splats"]["means"]), "trained": True})
         trainer.merge(pieces)
+        if joint:
+            path = ws.train / "joint.pt"
+            trainer.unite(path.parent / "joint", joint, sum(passes[:-1]))
+            done = _saved(path, trainer)
+            if done:
+                ws.log("all parts together: already trained")
+                trainer._set_params(done["splats"])
+                trainer.set_pose(done.get("pose"))
+            else:
+                ws.log(f"all parts together: {joint} steps, {len(trainer.splats['means']):,} Gaussians, "
+                       f"{len(trainer.train_ids)} training frames")
+                trainer.resume()
+                history += optimise(trainer, ws, "all parts together", len(passes) - 1, len(passes), 0)[0]
+                torch.save({"splats": trainer.snapshot(), "pose": trainer.pose_state(), "settings": trainer.settings,
+                            "frames": names}, path)
+                if on_saved:
+                    on_saved(path)
         trainer.preview()
         exported = None  # a best step of the whole pass says nothing about the merged parts
     metrics = trainer.evaluate(lpips=True)
@@ -933,7 +1017,8 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
         metrics["pose_correction"] = {"median_m": round(float(moved[:, :3].norm(dim=1).median()) * trainer.norm, 4),
                                       "max_m": round(float(moved[:, :3].norm(dim=1).max()) * trainer.norm, 4),
                                       "median_deg": round(float(angle.median()), 3), "max_deg": round(float(angle.max()), 3)}
-    metrics.update(gaussians=len(trainer.splats["means"]), steps=tc.steps, minutes=round((time.time() - started) / 60, 1),
+    metrics.update(gaussians=len(trainer.splats["means"]), steps=tc.steps, joint_steps=joint,
+                   minutes=round((time.time() - started) / 60, 1),
                    start_points=trainer.start_points,
                    priors=trainer.has_priors, scene_scale=trainer.scale, world_scale=trainer.norm, eval_history=history,
                    colour_model="ppisp" if trainer.isp is not None else "affine" if tc.appearance else "none", parts=part_metrics)

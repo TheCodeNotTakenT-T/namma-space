@@ -127,6 +127,8 @@ def main(video, work):
     check("whole space: already trained" in log and f"part 1 of {count}: already trained" in log,
           "after a stop, the whole-space pass and the finished part are not trained again")
     parts = [torch.load(f, weights_only=False)["splats"]["means"].shape[0] for f in sorted((ws.train / "parts").glob("part_*.pt"))]
+    check("all parts together" in log and trained["joint_steps"] > 0,
+          f"after the merge the parts trained together ({trained['joint_steps']} steps)")
     check(count >= 2 and len(parts) == count and sum(parts) == trained["gaussians"],
           f"79 frames trained in {count} parts ({[p['frames'] for p in trained['parts']]} frames) and merged: "
           f"{parts} Gaussians = {trained['gaussians']}")

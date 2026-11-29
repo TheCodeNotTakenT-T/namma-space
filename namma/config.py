@@ -83,6 +83,18 @@ class TrainConfig:
     cap_max: int = 1_000_000     # mcmc only, per model: gsplat's default; one 3M model collapsed to fog (cause not found)
     part_frames: int = 700       # mcmc only: a space with more frames than this trains in parts of about this many frames,
                                  # each with its own cap_max, then merged (namma.trainer); 0 = always one model
+    part_min_extent: float = 25.0  # metres: a space whose cameras span less (one room or hall, however long the walk) is
+                                   # one model. The Round 1 classroom (713 frames) split in two scored 19.7 dB with a
+                                   # smeared foreground (Molab, 29 Nov); as one model in Round 1 it scored 20.7 dB.
+                                   # Laptop test, same budget (219 frames, 18k steps, 485k): one model cc_psnr 24.69 /
+                                   # cc_ssim 0.892 / LPIPS 0.227 vs 2 parts + joint 24.56 / 0.890 / 0.228, so splitting
+                                   # a room adds no detail. Parts score ~1 dB higher in plain PSNR only because colour
+                                   # maps frozen after the whole pass push exposure changes into the scene
+    joint_steps: Optional[int] = None  # after the merge, all parts train together this many steps (None = steps / 2), so
+                                       # that the seams, and what each part grew to hide its frozen neighbour's errors, go.
+                                       # Laptop classroom test (219 frames, 2 parts, 29 Nov): 21.39 dB / SSIM 0.876 /
+                                       # LPIPS 0.228 with it, 20.79 / 0.870 / 0.241 without
+    # part_min_extent and joint_steps are deliberately not in LATER_DEFAULTS: training made with the old parts is redone.
     max_parts: int = 8
     max_splats: int = 5_000_000  # all parts together, the browser's budget (~120 MB web model): each part gets at most
                                  # max_splats / parts

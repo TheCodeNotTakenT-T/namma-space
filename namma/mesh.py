@@ -20,7 +20,7 @@ def scaled(frame, long_side):
     s = min(1.0, long_side / max(frame.width, frame.height))
     K = frame.K.clone()
     K[:2] *= s
-    return T.Frame(frame.name, K, frame.c2w, max(1, round(frame.width * s)), max(1, round(frame.height * s)), frame.image)
+    return T.Frame(frame.name, K, frame.c2w, max(1, round(frame.width * s)), max(1, round(frame.height * s)))
 
 
 def run(ws, cfg, device="cuda"):

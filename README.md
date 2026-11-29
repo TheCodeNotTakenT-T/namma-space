@@ -128,9 +128,11 @@ finished stages are not repeated. It tests the plumbing, not image quality.
   adjustment (1.63 to 1.03 px in 17 s on that test; the incremental mapper needed 210 s for 0.92 px and slows down
   sharply on long walks, so it only runs for shorter walks or when frames are missing).
 - **Training:** gsplat MCMC with metric depth and normal priors from MoGe-2, a learned pose correction per frame
-  (phone video poses are slightly off), a dense start from the depth priors so plain surfaces begin covered,
-  per-frame colour correction, coarse-to-fine resolution and SelectiveAdam for speed. Held-out frames are scored
-  with PSNR, SSIM and LPIPS, from poses aligned like their neighbours'.
+  (phone video poses are slightly off), a dense start from the depth priors so plain surfaces begin covered, and
+  per-frame colour correction. Coarse-to-fine resolution and SelectiveAdam are available but off: both cost
+  quality in our classroom test. Frames are read from disk as training uses them (a few ahead), so memory does
+  not grow with the length of the walk. Held-out frames are scored with PSNR, SSIM and LPIPS, from poses aligned
+  like their neighbours'.
 
 ## Settings that matter
 
@@ -138,13 +140,17 @@ Defaults (`namma/config.py`) are the ones that produced the Round 1 room. Option
 settings** take them as JSON):
 
 - **Large spaces train in parts.** One model stays healthy up to 1M Gaussians (`train.cap_max`; a 3M model
-  collapsed to fog), so a capture with more than `train.part_frames` (700) frames is split: the whole space
-  trains first (half the steps), then each part, a cluster of camera positions on the floor plane, is refined
-  with its own budget from the whole-space Gaussians in and around its cell, with the rest of the space drawn
-  as a fixed background and the colour correction held fixed. Each part keeps the Gaussians in its own cell
-  and the parts are merged, up to `train.max_splats` (5M, about a 120 MB web model) in total. Collision,
-  export and the website work on the merged model; collision uses `mesh.max_views` views per part. Finished
-  parts are backed up to Drive, so a Molab stop costs at most the part in progress.
+  collapsed to fog), so a capture with more than `train.part_frames` (700) frames whose cameras span more than
+  `train.part_min_extent` (25 m) is split: the whole space trains first (half the steps), then each part, a
+  cluster of camera positions on the floor plane, is refined with its own budget from the whole-space Gaussians
+  in and around its cell, with the rest of the space drawn as a fixed background and the colour correction held
+  fixed. Each part keeps the Gaussians in its own cell; the parts are merged, up to `train.max_splats` (5M,
+  about a 120 MB web model) in total, and then all of them train together for `train.joint_steps` (half the
+  steps). A part refined in front of a frozen neighbour grows Gaussians that hide the neighbour's errors; once
+  the neighbour is replaced by its own refined part they show as smears and seams (the Round 1 classroom, split
+  in two, scored 19.7 dB against 20.7 dB as one model in Round 1). A room or hall trains as one model however
+  long the walk. Collision, export and the website work on the merged model; collision uses `mesh.max_views`
+  views per part. Finished parts are backed up to Drive, so a Molab stop costs at most the part in progress.
 
 - `train.ppisp = true`: NVIDIA PPISP models each frame's exposure, vignetting, colour and camera response
   during training instead of a simple per-frame colour fix (the studio has a checkbox for it).

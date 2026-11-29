@@ -85,6 +85,25 @@ RANSAC_TRIALS = {"walk": 1000, "look-alike": 2000}  # COLMAP's default 10,000 co
                              # (2,000) and 98 (1,000) for 0.5% and 1.4% fewer inliers (classroom test, 8,192 features)
 
 
+def verify(db_path, folder, names, groups, status, min_inlier_ratio=None, step=20_000):
+    """pycolmap's geometric check of index pairs, `step` pairs at a time with progress in between. `groups` maps a
+    RANSAC trial limit to the pairs checked with it."""
+    total, checked, chunk_file = sum(map(len, groups.values())), 0, folder / "pairs-chunk.txt"
+    for trials, todo in groups.items():
+        options = pycolmap.TwoViewGeometryOptions()
+        options.ransac.max_num_trials = trials
+        if min_inlier_ratio is not None:
+            options.ransac.min_inlier_ratio = min_inlier_ratio
+        for k in range(0, len(todo), step):
+            status(f"Checking the matches geometrically (CPU): {checked:,}/{total:,} frame pairs",
+                   progress=0.6 + 0.4 * checked / total)
+            chunk = todo[k:k + step]
+            chunk_file.write_text("".join(f"{names[i]} {names[j]}\n" for i, j in chunk))
+            pycolmap.verify_matches(db_path, chunk_file, options)
+            checked += len(chunk)
+    chunk_file.unlink(missing_ok=True)
+
+
 def match_sift(ws, sc, db_path, images, names, status):
     """Match the SIFT features already in the database on the GPU with COLMAP's rule (sift_matches), then verify them
     with pycolmap. Pairs: each frame with its next `sc.match_overlap` frames along the walk and its `sc.retrieval`
@@ -140,19 +159,10 @@ def match_sift(ws, sc, db_path, images, names, status):
         torch.backends.cuda.matmul.allow_tf32 = tf32
     matched = time.time()
     (ws.sfm / "pairs.txt").write_text("".join(f"{names[i]} {names[j]}\n" for i, j in pairs))
-    chunk_file, step, checked = ws.sfm / "pairs-chunk.txt", 20_000, 0
-    for group, trials in RANSAC_TRIALS.items():  # COLMAP's own check, with fewer RANSAC trials
-        todo_group = [(i, j) for i, j in unverified if kind(i, j) == group]
-        options = pycolmap.TwoViewGeometryOptions()
-        options.ransac.max_num_trials = trials
-        for k in range(0, len(todo_group), step):
-            status(f"Checking the matches geometrically (CPU): {checked:,}/{len(unverified):,} frame pairs",
-                   progress=0.6 + 0.4 * checked / len(unverified))
-            chunk = todo_group[k:k + step]
-            chunk_file.write_text("".join(f"{names[i]} {names[j]}\n" for i, j in chunk))
-            pycolmap.verify_matches(db_path, chunk_file, options)
-            checked += len(chunk)
-    chunk_file.unlink(missing_ok=True)
+    groups = {}  # COLMAP's own check, with fewer RANSAC trials
+    for i, j in unverified:
+        groups.setdefault(RANSAC_TRIALS[kind(i, j)], []).append((i, j))
+    verify(db_path, ws.sfm, names, groups, status)
     db = pycolmap.Database.open(db_path)
     try:
         verified = db.num_verified_image_pairs()
@@ -295,18 +305,16 @@ def run(ws, sc, db_path, images, videos):
             db.write_keypoints(ids[name], (feats[name]["keypoints"] + 0.5).cpu().numpy().astype(np.float32))
         extracted = time.time()
         desc = retrieval_descriptors(thumbs, ws.log) if sc.retrieval > 0 else None
-        pairs = frame_pairs(len(names), sc.match_overlap, sc.retrieval, desc)
+        # A long walk (the rescue after SIFT placed too few frames): no hops, and the RANSAC limit of SIFT's
+        # look-alikes, or ~260k pairs at up to 20,000 trials would take most of a night on 4 CPU cores.
+        long_walk = len(names) > sc.incremental_max_frames
+        pairs = frame_pairs(len(names), sc.match_overlap, sc.retrieval, desc, hops=not long_walk)
         found = match(feats, names, pairs, ids, db, status)
     finally:
         db.close()
     matched = time.time()
-    pairs_file = ws.sfm / "pairs.txt"
-    pairs_file.write_text("".join(f"{names[i]} {names[j]}\n" for i, j in pairs))
-    status("Checking the matches geometrically (RANSAC)", progress=0.9)
-    options = pycolmap.TwoViewGeometryOptions()
-    options.ransac.max_num_trials = 20000
-    options.ransac.min_inlier_ratio = 0.1
-    pycolmap.verify_matches(db_path, pairs_file, options)
+    (ws.sfm / "pairs.txt").write_text("".join(f"{names[i]} {names[j]}\n" for i, j in pairs))
+    verify(db_path, ws.sfm, names, {RANSAC_TRIALS["look-alike"] if long_walk else 20000: pairs}, status, min_inlier_ratio=0.1)
     db = pycolmap.Database.open(db_path)
     try:
         verified = db.num_verified_image_pairs()

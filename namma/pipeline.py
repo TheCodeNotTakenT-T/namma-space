@@ -7,8 +7,10 @@ training resumes from its newest checkpoint. Finished stages and checkpoints are
 uploader (namma.backup).
 """
 import hashlib
+import os
 import re
 import shutil
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -112,6 +114,39 @@ def _safe_commit(ws, stage, **kwargs):
         ws.log(f"WARNING could not queue {stage} for Drive backup: {type(error).__name__}: {error}")
 
 
+def _resources(ws):
+    """Memory (the container's own limit when it has one), disk and load in one line."""
+    parts = []
+    cgroup = Path("/sys/fs/cgroup")
+    if (cgroup / "memory.current").exists():
+        used = int((cgroup / "memory.current").read_text()) / 2**30
+        limit = (cgroup / "memory.max").read_text().strip()
+        parts.append(f"memory {used:.1f}" + (f" of {int(limit) / 2**30:.0f} GiB" if limit.isdigit() else " GiB"))
+        events = dict(line.split() for line in (cgroup / "memory.events").read_text().splitlines() if line.strip())
+        if int(events.get("oom_kill", 0)):
+            parts.append(f"{events['oom_kill']} processes killed for memory so far")
+    else:
+        info = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
+        parts.append(f"memory {(info['MemTotal'] - info['MemAvailable']) / 2**20:.1f} of {info['MemTotal'] / 2**20:.0f} GiB")
+    parts.append(f"disk {shutil.disk_usage(ws.root).free / 2**30:,.0f} GiB free")
+    quota = (cgroup / "cpu.max").read_text().split() if (cgroup / "cpu.max").exists() else ["max"]
+    cpus = int(quota[0]) / int(quota[1]) if quota[0] != "max" else os.cpu_count()
+    parts.append(f"load {os.getloadavg()[0]:.1f} on {cpus:g} CPUs")
+    return ", ".join(parts)
+
+
+def _watch_resources(ws, every=600):
+    """Log _resources every 10 minutes, so a session that dies part-way leaves a trace of how full it was."""
+    def loop():
+        while True:
+            try:
+                ws.log("resources: " + _resources(ws))
+            except Exception:  # a trace is a nicety; never let it disturb the job
+                pass
+            time.sleep(every)
+    threading.Thread(target=loop, daemon=True, name="resources").start()
+
+
 def run(job_dir, until=None):
     ws = Workspace(job_dir)
     job = ws.job
@@ -120,6 +155,7 @@ def run(job_dir, until=None):
     cfg = Config.from_dict(job["config"])
     ws.status(state="running", started=time.time(), error=None)
     ws.log(f"Job {job['job_id']} ({'smoke test' if job.get('smoke') else 'full run'})")
+    _watch_resources(ws)
     try:
         for name in STAGES:
             settings = cfg.stage_hash(*SECTIONS[name])

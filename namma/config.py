@@ -29,20 +29,27 @@ class SfmConfig:
                                  # over 10% of the frames unplaced; "aliked": learned first; "sift": SIFT only
     max_keypoints: int = 4096    # ALIKED keypoints per frame
     feature_long_side: int = 1600  # ALIKED runs on the frame scaled to this long side
-    match_overlap: int = 12      # ALIKED: each frame is matched with this many next frames along the walk
-    retrieval: int = 10          # ALIKED: and with this many look-alike frames elsewhere (DINOv2; 0 = off)
+    match_overlap: int = 12      # GPU matching (ALIKED, or SIFT on the GPU): each frame with this many next frames
+    retrieval: int = 10          # along the walk, and with this many look-alike frames elsewhere (DINOv2; 0 = off)
     max_image_size: int = 3200   # SIFT extraction resolution (long side)
     max_features: int = 8192
     camera_model: str = "OPENCV"
     overlap: int = 20            # sequential neighbours matched per frame
     quadratic_overlap: int = 10  # second pass: +1,+2,+4,... long-range hops
-    loop_detection: bool = True  # only if the vocabulary tree can be fetched
+    loop_detection: bool = True  # COLMAP matcher only, if the vocabulary tree can be fetched
+    sift_matcher: str = "auto"   # "colmap": COLMAP's CPU matcher with guided matching (pairs: overlap, quadratic_overlap,
+                                 # loop_detection); "gpu": COLMAP's matching rule (nearest descriptor, ratio 0.8, angle
+                                 # 0.7, both ways) on the GPU for match_overlap walk neighbours and `retrieval` DINOv2
+                                 # look-alikes, then pycolmap's check with fewer RANSAC trials (namma.matching); "auto":
+                                 # the GPU above incremental_max_frames frames. COLMAP's way, 8,585 frames on molab's
+                                 # 4 CPU cores meant ~300k pairs at 0.6-1.7 s of CPU each (29 Nov)
     vocab_tree_url: str = ("https://github.com/colmap/colmap/releases/download/3.11.1/"
                            "vocab_tree_faiss_flickr100K_words256K.bin")
     mapper: str = "auto"         # auto = global, then incremental if registration is low
     max_global_error: float = 1.5  # px at the feature resolution; above this after refining (or with outlier cameras)
                                    # the incremental mapper also runs, for walks up to incremental_max_frames frames
-    incremental_max_frames: int = 1500  # longer walks: the incremental mapper only when the global solve misses frames
+    incremental_max_frames: int = 1500  # longer walks: the incremental mapper only when the global mapper finds nothing
+                                        # (hours on 4 CPU cores), and SIFT matching on the GPU (sift_matcher "auto")
     outlier_factor: float = 6.0    # cameras farther than this x the median distance from the median centre are outliers
     min_registered: float = 0.5  # below this the job stops; below warn_registered it continues with a warning
     warn_registered: float = 0.9
@@ -68,7 +75,8 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("train", "pose_opt_reg"): 1e-6, ("train", "init"): "dense", ("train", "init_voxel"): 0.03,
                   ("train", "init_fraction"): 0.5, ("train", "coarse_to_fine"): False, ("train", "visible_adam"): False,
                   ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
-                  ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500}
+                  ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
+                  ("sfm", "sift_matcher"): "auto"}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).

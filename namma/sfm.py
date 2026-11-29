@@ -6,16 +6,24 @@ usable licences) run as well, and they win if they place clearly more frames. CO
 for non-profit research only, so it is never used: the PyPI pycolmap wheel has no CUDA.
 Each video gets its own camera model (two phones, two lenses). Matching follows the walking order, so the end of one
 video is matched with the start of the next, plus long-range pairs and loop detection (revisits, also across videos).
+A long walk's SIFT features are matched on the GPU with COLMAP's own rule (namma.matching.match_sift): on molab's
+4 CPU cores COLMAP's matcher would take many hours for ~8,000 frames.
 The global mapper runs first; the incremental mapper is tried when too few frames register or the global solve is
 inaccurate. The receipt reports how much of every video was placed, so a video that does not connect is named.
+A run that stops part-way (a lost session) leaves its database; the next run continues it instead of starting over.
 """
+import hashlib
 import shutil
+import sqlite3
 import time
 import urllib.request
+from contextlib import closing
 
 import cv2
 import numpy as np
 import pycolmap
+
+from namma.workspace import read_json, write_json
 
 
 def cam_from_world(image):
@@ -93,8 +101,25 @@ def _best(recs):
     return max(recs.values(), key=lambda r: (r.num_reg_images(), -r.compute_mean_reprojection_error())) if recs else None
 
 
+EXTRACT_CHUNK = 250  # frames per SIFT extraction call: progress shows between calls
+
+
+def _extracted(db):
+    """{frame name: camera id} for the frames whose SIFT keypoints and descriptors are both in the database."""
+    if not db.exists():
+        return {}
+    database = pycolmap.Database.open(db)
+    try:
+        return {image.name: image.camera_id for image in database.read_all_images()
+                if database.exists_keypoints(image.image_id) and database.exists_descriptors(image.image_id)}
+    finally:
+        database.close()
+
+
 def _sift(ws, sc, db, images, names, videos):
-    """CPU SIFT features and matches into the database at db."""
+    """CPU SIFT features (COLMAP) into the database at db, then matches: COLMAP's CPU matcher, or its rule on the GPU
+    for long walks (sfm.sift_matcher). Frames and pairs already in the database are skipped (COLMAP does this itself),
+    so a run that was interrupted continues."""
     started = time.time()
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = sc.camera_model
@@ -102,11 +127,34 @@ def _sift(ws, sc, db, images, names, videos):
     extraction.use_gpu = False
     extraction.max_image_size = sc.max_image_size
     extraction.sift.max_num_features = sc.max_features
-    for k, members in enumerate(videos.values(), 1):  # one extraction, so one camera model, per video
-        ws.status(stage="sfm", message=f"Extracting SIFT features: video {k}/{len(videos)}, {len(members)} frames (CPU)",
-                  progress=None)
-        pycolmap.extract_features(db, images, image_names=members, camera_mode=pycolmap.CameraMode.SINGLE,
-                                  reader_options=reader, extraction_options=extraction, device=pycolmap.Device.cpu)
+    have = _extracted(db)
+    done = sum(name in have for name in names)
+    if done:
+        ws.log(f"SIFT features: {done:,} of {len(names):,} frames were extracted before")
+    for k, members in enumerate(videos.values(), 1):  # one camera model per video
+        camera = next((have[name] for name in members if name in have), -1)
+        todo = [name for name in members if name not in have]
+        for start in range(0, len(todo), EXTRACT_CHUNK):
+            chunk = todo[start:start + EXTRACT_CHUNK]
+            ws.status(stage="sfm", message=f"Extracting SIFT features (CPU): {done:,}/{len(names):,} frames "
+                                           f"(video {k}/{len(videos)})", progress=None)
+            reader.existing_camera_id = camera  # later chunks of a video share the camera its first chunk made
+            pycolmap.extract_features(db, images, image_names=chunk, camera_mode=pycolmap.CameraMode.SINGLE,
+                                      reader_options=reader, extraction_options=extraction, device=pycolmap.Device.cpu)
+            done += len(chunk)
+            if camera < 0:
+                camera = _extracted(db).get(chunk[0], -1)
+    seconds_features = round(time.time() - started, 1)
+
+    from namma import matching as learned
+    gpu = sc.sift_matcher == "gpu" or (sc.sift_matcher == "auto" and len(names) > sc.incremental_max_frames)
+    if gpu and not learned.cuda_available():
+        ws.log("WARNING no CUDA GPU for SIFT matching: COLMAP's CPU matcher instead (hours for a long walk)")
+        gpu = False
+    if gpu:
+        stats = learned.match_sift(ws, sc, db, images, names,
+                                   lambda message, progress=None: ws.status(stage="sfm", message=message, progress=progress))
+        return {"features": "sift", "seconds_features": seconds_features, **stats}
 
     matching = pycolmap.FeatureMatchingOptions()
     matching.use_gpu = False
@@ -129,7 +177,8 @@ def _sift(ws, sc, db, images, names, videos):
         far.quadratic_overlap = True
         ws.status(message="Matching long-range frame pairs")
         pycolmap.match_sequential(db, matching_options=matching, pairing_options=far, device=pycolmap.Device.cpu)
-    return {"features": "sift", "loop_detection": bool(vocab), "seconds_features": round(time.time() - started, 1)}
+    return {"features": "sift", "matcher": "colmap", "loop_detection": bool(vocab), "seconds_features": seconds_features,
+            "seconds_match": round(time.time() - started - seconds_features, 1)}
 
 
 def _refine(ws, rec, db, images):
@@ -153,8 +202,10 @@ def _refine(ws, rec, db, images):
 
 def _map(ws, sc, db, images, names, max_error):
     """Global mapping refined by re-triangulation and bundle adjustment; the incremental mapper as well when the global
-    solve is incomplete, or (up to incremental_max_frames frames, as it slows down sharply on long walks) still
-    inaccurate. Returns the candidate reconstructions."""
+    solve is incomplete or inaccurate, for walks up to incremental_max_frames frames. A longer walk gets it only when
+    the global mapper found nothing: it slows down sharply with the frame count (many hours for ~8,000 frames on
+    4 CPU cores), and the learned features (namma.matching) are the faster rescue for unplaced frames.
+    Returns the candidate reconstructions."""
     candidates = {}
     if sc.mapper in ("auto", "global"):
         ws.status(message="Global mapping (rotation averaging + global positioning)")
@@ -176,9 +227,9 @@ def _map(ws, sc, db, images, names, max_error):
             ws.log(f"refined global solve: {_summary(refined, len(names), sc.outlier_factor)}")
     glob = _summary(candidates["global"], len(names), sc.outlier_factor) if candidates else None
     small = len(names) <= sc.incremental_max_frames
-    if sc.mapper == "incremental" or (sc.mapper == "auto" and (
-            glob is None or glob["fraction"] < sc.warn_registered
-            or (small and (glob["outlier_cameras"] > 0 or glob["mean_reprojection_error"] > max_error)))):
+    if sc.mapper == "incremental" or (sc.mapper == "auto" and (glob is None or (small and (
+            glob["fraction"] < sc.warn_registered or glob["outlier_cameras"] > 0
+            or glob["mean_reprojection_error"] > max_error)))):
         ws.status(message="Incremental mapping")
         out = ws.sfm / "incremental"
         out.mkdir()
@@ -197,12 +248,50 @@ def _choose(candidates, names, sc):
     return key, candidates[key], scored[key]
 
 
+def _database_key(sc, names, features):
+    """What a database's features depend on: an interrupted run's database is continued only when this matches."""
+    return {"features": features, "camera_model": sc.camera_model, "max_image_size": sc.max_image_size,
+            "max_features": sc.max_features, "frames": hashlib.sha256("\n".join(names).encode()).hexdigest()[:16]}
+
+
+def _continuable(ws, sc, db, key, names):
+    """True when db holds SIFT work of an interrupted run on these frames with these settings, and reads back intact.
+    A database from before the key file (29 Nov) was made with that day's defaults, which are checked instead."""
+    if key["features"] != "sift" or not db.exists():
+        return False
+    marker = db.with_suffix(".json")
+    if marker.exists():
+        if read_json(marker) != key:
+            return False
+    elif (sc.camera_model, sc.max_image_size, sc.max_features) != ("OPENCV", 3200, 8192):
+        return False
+    ws.status(stage="sfm", message="Checking the camera database an interrupted run left", progress=None)
+    try:
+        with closing(sqlite3.connect(db)) as con:  # read-write, so SQLite replays the write-ahead log of a killed run
+            if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                ws.log("the camera database an interrupted run left is damaged; starting it again")
+                return False
+            stored = {row[0] for row in con.execute("SELECT name FROM images")}
+    except sqlite3.Error as error:
+        ws.log(f"the camera database an interrupted run left cannot be read ({error}); starting it again")
+        return False
+    return stored <= set(names)
+
+
 def _solve(ws, sc, images, names, videos, features):
-    """Features, matches and mapping with one kind of features in a fresh database. Returns (stats, candidates)."""
-    for old in ("database.db", "global", "incremental", "pairs.txt"):
+    """Features, matches and mapping with one kind of features. The SIFT database of an interrupted run on the same
+    frames and settings is continued; otherwise the database starts empty. Returns (stats, candidates)."""
+    for old in ("global", "incremental", "pairs.txt"):
         target = ws.sfm / old
         shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
     db = ws.sfm / "database.db"
+    key = _database_key(sc, names, features)
+    if _continuable(ws, sc, db, key, names):
+        ws.log("continuing the camera database of an interrupted run")
+    else:  # with its write-ahead log: a new database must not inherit an old one's
+        for path in (db, ws.sfm / "database.db-wal", ws.sfm / "database.db-shm"):
+            path.unlink(missing_ok=True)
+    write_json(db.with_suffix(".json"), key)
     if features == "aliked":
         from namma import matching
         stats, resolution = matching.run(ws, sc, db, images, videos), sc.feature_long_side

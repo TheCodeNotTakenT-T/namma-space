@@ -126,7 +126,13 @@ finished stages are not repeated. It tests the plumbing, not image quality.
   learned features run on the GPU as a rescue, pairing frames along the walk and look-alike frames found with
   DINOv2, and win if they place clearly more. The global (GLOMAP) solve is refined by re-triangulation and bundle
   adjustment (1.63 to 1.03 px in 17 s on that test; the incremental mapper needed 210 s for 0.92 px and slows down
-  sharply on long walks, so it only runs for shorter walks or when frames are missing).
+  sharply, so walks over 1,500 frames get it only when the global solve fails).
+- **Long walks:** COLMAP's CPU matcher would need many hours for a whole floor (~300k frame pairs on molab's 4 CPU
+  cores), so above 1,500 frames the SIFT features are matched on the GPU with COLMAP's own rule (nearest descriptor
+  by angle, ratio 0.8, both ways: every match COLMAP's brute force finds, 16x faster even on a laptop GPU), for
+  walk neighbours and DINOv2 look-alikes, then checked by COLMAP with fewer RANSAC trials. A camera step that stops
+  part-way (a lost session) leaves its database, and the next run continues it: finished frames and pairs are
+  skipped. Every 10 minutes the log records memory, disk and load.
 - **Training:** gsplat MCMC with metric depth and normal priors from MoGe-2, a learned pose correction per frame
   (phone video poses are slightly off), a dense start from the depth priors so plain surfaces begin covered, and
   per-frame colour correction. Coarse-to-fine resolution and SelectiveAdam are available but off: both cost

@@ -6,9 +6,13 @@ Why: an indoor walk has long plain walls and floors where SIFT finds few feature
 ALIKED + LightGlue keep more of them connected, and on the GPU a long walk is matched in minutes instead of hours.
 Pairs: each frame with its next `match_overlap` frames in walking order (joins between videos included), with frames
 32, 64, 128 ... further on, and with the `retrieval` most similar frames elsewhere in the walk (revisits and loops).
+
+`match_sift` is the same idea for SIFT: COLMAP extracts the features on the CPU as before, and its own matching rule
+(`sift_matches`) runs on the GPU for the same kind of pairs, so a long walk's SIFT matching takes minutes, not hours.
 """
 import math
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -27,6 +31,136 @@ def available():
         return torch.cuda.is_available()
     except Exception:
         return False
+
+
+def cuda_available():
+    """True when PyTorch sees a CUDA GPU (SIFT matching on the GPU needs nothing else)."""
+    try:
+        import torch
+        return torch.cuda.is_available()
+    except Exception:
+        return False
+
+
+def thumbnails(images, names, workers=4):
+    """Every frame as a THUMB x THUMB square for look-alike retrieval, decoded at a quarter of its size (fast)."""
+    def load(name):
+        bgr = cv2.imread(str(images / name), cv2.IMREAD_REDUCED_COLOR_4)
+        if bgr is None:
+            raise RuntimeError(f"Cannot read {images / name}")
+        return cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), (THUMB, THUMB), interpolation=cv2.INTER_AREA)
+    with ThreadPoolExecutor(workers) as pool:
+        return np.stack(list(pool.map(load, names)))
+
+
+def sift_matches(d1, d2, max_ratio=0.8, max_distance=0.7):
+    """COLMAP's brute-force SIFT rule (feature/sift.cc, FindBestMatchesBruteForce), on the GPU: a descriptor's nearest
+    neighbour by angle is kept when that angle is at most `max_distance` and below `max_ratio` times the second
+    nearest's, in both directions (cross-check). d1, d2: uint8 [n, 128] CUDA tensors as COLMAP stores them (unit
+    length x 512). Returns int64 [m, 2] row indices."""
+    import torch
+    if len(d1) < 2 or len(d2) < 2:
+        return torch.empty((0, 2), dtype=torch.long, device=d1.device)
+    dots = d1.float() @ d2.float().T  # integer sums below 2^24: exact in float32 (the caller turns TF32 off)
+    norm = 1.0 / (512 * 512)
+
+    def nearest(values, indices):
+        best = torch.acos((values[:, 0] * norm).clamp(max=1.0))
+        second = torch.acos((values[:, 1] * norm).clamp(max=1.0))
+        keep = (best <= max_distance) & (best < max_ratio * second)
+        return torch.where(keep, indices[:, 0], torch.full_like(indices[:, 0], -1))
+
+    v12, i12 = dots.topk(2, dim=1)
+    v21, i21 = dots.topk(2, dim=0)
+    m12, m21 = nearest(v12, i12), nearest(v21.T, i21.T)
+    i = torch.nonzero(m12 >= 0).squeeze(1)
+    j = m12[i]
+    both = m21[j] == i
+    return torch.stack([i[both], j[both]], dim=1)
+
+
+LOOK_ALIKE_MIN_MATCHES = 30  # fewer raw matches: the look-alike pair is not checked (65% of them in the classroom test,
+                             # holding 8% of the look-alikes' inliers, each costing ~0.2 s of CPU in RANSAC)
+RANSAC_TRIALS = {"walk": 1000, "look-alike": 2000}  # COLMAP's default 10,000 cost 598 ms of CPU per pair against 175
+                             # (2,000) and 98 (1,000) for 0.5% and 1.4% fewer inliers (classroom test, 8,192 features)
+
+
+def match_sift(ws, sc, db_path, images, names, status):
+    """Match the SIFT features already in the database on the GPU with COLMAP's rule (sift_matches), then verify them
+    with pycolmap. Pairs: each frame with its next `sc.match_overlap` frames along the walk and its `sc.retrieval`
+    look-alikes elsewhere (DINOv2). No hops of 32, 64, ... frames: in the classroom test 0.7% of them held a usable
+    geometry, against 97% (1-5 frames apart), 67% (6-12), 28% (13-20) and 46% (look-alikes). Pairs already in the
+    database are skipped and the geometric check runs in chunks, so a run that was interrupted continues."""
+    import torch
+    started = time.time()
+    status("Finding look-alike frames for loops (DINOv2, GPU)", progress=None)
+    desc = retrieval_descriptors(thumbnails(images, names), ws.log) if sc.retrieval > 0 else None
+    pairs = frame_pairs(len(names), sc.match_overlap, sc.retrieval, desc, hops=False)
+
+    def kind(i, j):
+        return "walk" if j - i <= sc.match_overlap else "look-alike"
+    retrieval = desc is not None
+    del desc
+    tf32 = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    db = pycolmap.Database.open(db_path)
+    try:
+        ids = {image.name: image.image_id for image in db.read_all_images()}
+        todo = [(i, j) for i, j in pairs if not db.exists_matches(ids[names[i]], ids[names[j]])]
+        if len(todo) < len(pairs):
+            ws.log(f"SIFT matching: {len(pairs) - len(todo):,} of {len(pairs):,} frame pairs were matched before; "
+                   "matching the rest")
+        cache, used, budget = OrderedDict(), 0, int(0.5 * torch.cuda.mem_get_info()[0])
+
+        def descriptors(name):  # kept on the GPU, the least recently used dropped first beyond half the free memory
+            nonlocal used
+            if name in cache:
+                cache.move_to_end(name)
+                return cache[name]
+            data = torch.from_numpy(np.ascontiguousarray(db.read_descriptors(ids[name]).data, dtype=np.uint8)).cuda()
+            cache[name] = data
+            used += data.numel()
+            while used > budget and len(cache) > 2:
+                used -= cache.popitem(last=False)[1].numel()
+            return data
+
+        with torch.inference_mode():
+            for k, (i, j) in enumerate(todo):
+                if k % 2000 == 0:
+                    status(f"Matching frame pairs (SIFT, GPU): {k:,}/{len(todo):,}", progress=0.6 * k / len(todo))
+                m = sift_matches(descriptors(names[i]), descriptors(names[j])).cpu().numpy().astype(np.uint32)
+                if kind(i, j) == "look-alike" and len(m) < LOOK_ALIKE_MIN_MATCHES:
+                    m = m[:0]  # stored empty, so a rerun does not match it again and the check skips it
+                id_i, id_j = ids[names[i]], ids[names[j]]
+                db.write_matches(id_i, id_j, m) if id_i < id_j else db.write_matches(id_j, id_i, m[:, ::-1].copy())
+        cache.clear()
+        unverified = [(i, j) for i, j in pairs if not db.exists_two_view_geometry(ids[names[i]], ids[names[j]])]
+    finally:
+        db.close()
+        torch.backends.cuda.matmul.allow_tf32 = tf32
+    matched = time.time()
+    (ws.sfm / "pairs.txt").write_text("".join(f"{names[i]} {names[j]}\n" for i, j in pairs))
+    chunk_file, step, checked = ws.sfm / "pairs-chunk.txt", 20_000, 0
+    for group, trials in RANSAC_TRIALS.items():  # COLMAP's own check, with fewer RANSAC trials
+        todo_group = [(i, j) for i, j in unverified if kind(i, j) == group]
+        options = pycolmap.TwoViewGeometryOptions()
+        options.ransac.max_num_trials = trials
+        for k in range(0, len(todo_group), step):
+            status(f"Checking the matches geometrically (CPU): {checked:,}/{len(unverified):,} frame pairs",
+                   progress=0.6 + 0.4 * checked / len(unverified))
+            chunk = todo_group[k:k + step]
+            chunk_file.write_text("".join(f"{names[i]} {names[j]}\n" for i, j in chunk))
+            pycolmap.verify_matches(db_path, chunk_file, options)
+            checked += len(chunk)
+    chunk_file.unlink(missing_ok=True)
+    db = pycolmap.Database.open(db_path)
+    try:
+        verified = db.num_verified_image_pairs()
+    finally:
+        db.close()
+    return {"matcher": "gpu", "pairs": len(pairs), "matched_now": len(todo), "verified_pairs": verified,
+            "retrieval": retrieval, "seconds_match": round(matched - started, 1),
+            "seconds_verify": round(time.time() - matched, 1)}
 
 
 def _load(path, long_side):
@@ -81,14 +215,15 @@ def retrieval_descriptors(thumbs, log):
     return torch.cat(out)
 
 
-def frame_pairs(n, overlap, retrieval, desc):
-    """Index pairs (i < j): neighbours along the walk, hops of 32, 64, ..., and look-alike frames further away."""
+def frame_pairs(n, overlap, retrieval, desc, hops=True):
+    """Index pairs (i < j): neighbours along the walk, hops of 32, 64, ... (when `hops`), and look-alike frames
+    further away."""
     import torch
     pairs = set()
     for i in range(n):
         pairs.update((i, j) for j in range(i + 1, min(n, i + overlap + 1)))
         hop = 32
-        while i + hop < n:
+        while hops and i + hop < n:
             pairs.add((i, i + hop))
             hop *= 2
     if desc is not None and retrieval > 0 and n > 2 * overlap + 2:

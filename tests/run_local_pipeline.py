@@ -106,7 +106,18 @@ def main(video, work):
     info = pipeline.prepare(clips, work / "jobs", "Classroom, two clips", SETTINGS)
     job = info["job"]
     ws = Workspace(job)
+
+    def camera_step_halfway():  # the first clip's features are in the database
+        try:
+            message = json.loads((ws.root / "status.json").read_text()).get("message") or ""
+        except (OSError, ValueError):
+            return False
+        return "(video 2/2)" in message or "Matching" in message
+    check(run_child(job, "priors", kill_when=camera_step_halfway) == "killed", "camera step interrupted part-way")
     check(run_child(job, "priors") == 0, "frames, sfm, priors stages")
+    log = (ws.logs / "pipeline.log").read_text()
+    check("continuing the camera database of an interrupted run" in log and "were extracted before" in log,
+          "the camera step continued the interrupted run's database instead of starting again")
     frames = sorted(p.name for p in (ws.frames / "images").glob("*.jpg"))
     check({n.split("_")[0] for n in frames} == {"v01", "v02"}, f"frames named by video ({len(frames)} frames)")
     solve = ws.receipt("sfm")["metrics"]

@@ -30,7 +30,8 @@ BLOCK = 64 * 2 ** 20
 VIDEO_TYPES = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
 STAGE_FILES = {  # what each finished stage contributes to a restore (paths relative to the job)
     "frames": ["frames/images", "frames/frame_metrics.csv"],
-    "sfm": ["sfm/sparse", "sfm/undistorted/images", "sfm/undistorted/sparse", "sfm/database.db"],
+    "sfm": ["sfm/sparse", "sfm/undistorted/images", "sfm/undistorted/sparse"],  # not the database: nothing later
+                                                                                 # reads it, and a long walk's is 10+ GB
     "priors": ["dataset/sparse", "dataset/priors_scales.json"],  # MoGe maps are recomputed (repair mode)
     "mesh": ["mesh/room.glb"],
     "export": ["export/DOWNLOAD_THIS"],

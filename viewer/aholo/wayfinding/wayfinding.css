@@ -371,15 +371,6 @@ select.wf-tool option { background: var(--ink); color: var(--paper); }
   color: var(--signal-ink); font: 700 12px/1 var(--font-sign); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap;
 }
 
-/* ---- voice ---- */
-.wf-mic { color: var(--paper-soft); }
-.wf-mic:hover { color: var(--signal); }
-.wf-plate.listening { border-color: var(--signal); }
-.wf-plate.listening .wf-mic { background: var(--signal); color: var(--signal-ink); animation: wf-listen 1.2s ease-in-out infinite; }
-.wf-plate.listening .wf-search-key { display: none; }
-@keyframes wf-listen { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 212, 0, 0.55); } 50% { box-shadow: 0 0 0 7px rgba(255, 212, 0, 0); } }
-.wf-sign-button.icon { width: 38px; padding: 0; justify-content: center; }
-
 /* ---- visit with several stops ---- */
 .wf-visit { padding: 14px; display: flex; flex-direction: column; gap: 12px; background: var(--ink); border: 1px solid var(--ink-line); border-radius: var(--plate-radius); box-shadow: var(--shadow); }
 .wf-visit-head { display: flex; align-items: center; gap: 9px; }

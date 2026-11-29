@@ -59,8 +59,7 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
 - **Obstacle-aware walking routes** on a navigation mesh built from the reconstruction, drawn on the floor
   with turn-by-turn directions that update as you walk, and an optional guided walk.
 - **Visits with several stops**, ordered by an exact shortest-route solver.
-- **Bird's-eye view** of the real scan with the ceiling cut away, a heading-up radar, voice search and spoken
-  directions.
+- **Bird's-eye view** of the real scan with the ceiling cut away, and a heading-up radar.
 
 Details, module map and tests: [viewer/README.md](viewer/README.md).
 

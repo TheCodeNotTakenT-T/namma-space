@@ -14,8 +14,7 @@ export function createPanel({ app, actions }) {
   const input = h('input', { id: 'wf-search-input', class: 'wf-search-input', type: 'search', placeholder: 'Where to?', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search places', 'aria-controls': 'wf-results' });
   const shortcut = h('kbd', { class: 'wf-search-key', title: 'Press / to search' }, '/');
   const clear = h('button', { class: 'wf-icon-button', type: 'button', title: 'Clear search', hidden: true, html: icon('close', 15) });
-  const mic = h('button', { class: 'wf-icon-button wf-mic', type: 'button', title: 'Search by voice: say a place, e.g. “take me to the projector”', hidden: true, html: icon('mic', 17) });
-  const searchBox = h('label', { class: 'wf-search', for: 'wf-search-input' }, h('span', { class: 'wf-search-icon', html: icon('search', 18) }), input, shortcut, clear, mic);
+  const searchBox = h('label', { class: 'wf-search', for: 'wf-search-input' }, h('span', { class: 'wf-search-icon', html: icon('search', 18) }), input, shortcut, clear);
   const chips = h('div', { class: 'wf-chips', role: 'toolbar', 'aria-label': 'Show one kind of place' });
   const results = h('ul', { id: 'wf-results', class: 'wf-results', role: 'listbox', hidden: true });
   const card = h('section', { class: 'wf-card', hidden: true, 'aria-live': 'polite' });
@@ -23,7 +22,6 @@ export function createPanel({ app, actions }) {
   const root = h('aside', { class: 'wf-panel', hidden: true },
     h('header', { class: 'wf-masthead' }, h('span', { class: 'wf-wordmark' }, 'Namma Space'), venueName),
     h('div', { class: 'wf-plate' }, searchBox, chips, results), visitPlate, card);
-  const plate = searchBox.parentElement;
   const sign = h('section', { class: 'wf-sign', hidden: true, 'aria-live': 'polite' });
   app.append(root, sign);
 
@@ -82,18 +80,6 @@ export function createPanel({ app, actions }) {
   });
   clear.addEventListener('click', () => { input.value = ''; input.focus(); runSearch(); });
 
-  // Voice search: words appear in the field as they are heard; the final phrase picks a place.
-  let stopListening = null;
-  const finishListening = () => { stopListening = null; plate.classList.remove('listening'); input.placeholder = 'Where to?'; mic.title = 'Search by voice'; };
-  mic.addEventListener('click', event => {
-    event.preventDefault();
-    if (stopListening) { stopListening(); finishListening(); return; }
-    plate.classList.add('listening'); input.value = ''; input.placeholder = 'Listening… say a place'; mic.title = 'Stop listening';
-    stopListening = actions.listen((text, final) => {
-      input.value = text; runSearch();
-      if (final) { finishListening(); input.blur(); actions.voicePick(text); }
-    }, error => { finishListening(); if (error) actions.notify(error); });
-  });
 
   function setCategories(present) {
     chips.hidden = present.size < 2;
@@ -130,27 +116,18 @@ export function createPanel({ app, actions }) {
     card.hidden = false; sign.hidden = true; results.hidden = true;
   }
 
-  let signArrow = null, signStep = null, signLeft = null, signName = null, walkButton = null, speaker = null;
-  const paintSpeaker = () => {
-    if (!speaker) return;
-    const on = actions.voiceEnabled();
-    speaker.innerHTML = icon(on ? 'volume' : 'mute', 17);
-    speaker.title = on ? 'Spoken directions are on' : 'Spoken directions are off';
-    speaker.setAttribute('aria-pressed', String(on));
-  };
-  /** Put up the direction sign: next instruction, distance left, walk-for-me, voice and end. */
+  let signArrow = null, signStep = null, signLeft = null, signName = null, walkButton = null;
+  /** Put up the direction sign: next instruction, distance left, walk-for-me and end. */
   function showDirections(place, description) {
     signArrow = h('span', { class: 'wf-sign-arrow' });
     signStep = h('strong', { class: 'wf-sign-step' });
     signLeft = h('span', { class: 'wf-sign-left' });
     signName = h('span', {}, place.name);
     walkButton = h('button', { class: 'wf-sign-button', type: 'button', onclick: () => actions.toggleGuide() });
-    speaker = actions.canSpeak() ? h('button', { class: 'wf-sign-button plain icon', type: 'button', onclick: () => { actions.setVoice(!actions.voiceEnabled()); paintSpeaker(); } }) : null;
-    paintSpeaker();
     sign.replaceChildren(
       signArrow,
       h('div', { class: 'wf-sign-text' }, signStep, h('span', { class: 'wf-sign-to' }, h('span', {}, 'to '), signName, h('span', { class: 'wf-sign-dot' }, '·'), signLeft)),
-      h('div', { class: 'wf-sign-actions' }, walkButton, speaker,
+      h('div', { class: 'wf-sign-actions' }, walkButton,
         h('button', { class: 'wf-sign-button plain', type: 'button', title: 'End directions (Esc)', onclick: () => actions.endRoute() }, 'End')),
       h('details', { class: 'wf-sign-steps' }, h('summary', {}, `All ${description.steps.length} step${description.steps.length === 1 ? '' : 's'}`),
         h('ol', {}, ...description.steps.map(step => h('li', {}, h('span', { html: icon(step.type, 16) }), step.text)))));
@@ -198,7 +175,6 @@ export function createPanel({ app, actions }) {
 
   return {
     setCategories, showPlace, showDirections, updateDirections, showVisit,
-    enableVoice(canListen) { mic.hidden = !canListen; },
     show() { root.hidden = false; },
     /** 'setup' shows only the masthead and whatever is docked below it; 'walk' shows search and the rest. */
     setMode(mode) { root.classList.toggle('setup', mode === 'setup'); },

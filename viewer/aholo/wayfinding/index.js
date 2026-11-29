@@ -22,7 +22,6 @@ import { createDollhouse } from './dollhouse.js';
 import { boundaryEdges } from '../../src/route.js';
 import { dominantAngle, roomBox } from '../../src/room.js';
 import { bestOrder, tourLength } from '../../src/tour.js';
-import { createVoice } from './voice.js';
 
 const OFF_ROUTE = 1.2;      // metres off the line before the route is recalculated
 const ARRIVED = 0.75;       // metres from the destination that count as arriving
@@ -36,11 +35,6 @@ const PROGRESS_BACK = 2;    // metres: how far back along the route the walker i
 const PROGRESS_AHEAD = 4;   // metres: and how far ahead (keeps a route that doubles back in order)
 const DWELL = 1.4;          // seconds a guided visit pauses at each stop, facing it
 
-/** Directions as they are read aloud: "4 m" becomes "4 metres". */
-const spoken = text => text.replace(/under 1 m\b/g, 'less than a metre').replace(/\b1 m\b/g, '1 metre').replace(/(\d+) m\b/g, '$1 metres').replace(/ \u00b7 /g, ', ');
-const metresText = metres => (metres < 1 ? 'less than a metre' : `${Math.round(metres)} metre${Math.round(metres) === 1 ? '' : 's'}`);
-/** Words around a spoken request that are not the place itself. */
-const REQUEST_WORDS = /\b(hey|ok|okay|please|take me to|navigate to|go to|directions to|show me|walk me to|guide me to|i want to go to|i need|where is|where's|find)\b/gi;
 
 export function createWayfinding({ app, container, viewer, camera, control, walk, dirty, toast, getSplat = () => null, getSplatSample = () => null, studioAllowed = false }) {
   let venue = emptyVenue();
@@ -52,8 +46,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   let distances = { origin: null, values: new Map() };
   let rerouteAfter = 0, lastPose = '', fade = null;
   let visit = [], visitPlan = null;   // place ids of a visit with several stops, and its plan
-  let spotlightTimer = 0, stopSpokenAt = 0;
-  const voice = createVoice();
+  let spotlightTimer = 0;
 
   // Controls reminder: shown on arrival, steps back once you have walked a few metres.
   const hint = app.appendChild(Object.assign(document.createElement('div'), { className: 'wf-hint', hidden: true }));
@@ -117,12 +110,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       toggleVisit: place => toggleVisit(place.id),
       clearVisit: () => setVisit([]),
       startVisit: () => startVisit(),
-      listen: (onText, onEnd) => voice.listen(onText, onEnd),
-      voicePick: text => voiceQuery(text),
-      notify: message => toast(message, 'error'),
-      canSpeak: () => voice.canSpeak,
-      voiceEnabled: () => voice.enabled(),
-      setVoice: on => { voice.setEnabled(on); if (on) voice.say('Spoken directions on.'); },
       jump: place => jumpTo(place.id),
       endRoute: () => clearSelection(),
       toggleGuide: () => setGuiding(!active?.guiding),
@@ -130,7 +117,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       remove: place => { commit(removePlace(venue, place.id)); clearSelection(); toast(`Deleted ${place.name}`); },
     },
   });
-  panel.enableVoice(voice.canListen);
   function setupMode() {
     panel.setMode('setup'); panel.show();
     if (setupPanel) { panel.dock(setupPanel); setupPanel.open = true; }
@@ -322,23 +308,22 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     dirty();
   }
 
-  /** Directions to a place: route, sign, a ring of light from you and, with voice on, the first instruction. */
+  /** Directions to a place: route, sign and a ring of light from you. */
   function startDirections(id) {
     if (dollhouse.isActive()) dollhouse.close();
-    if (!startRoute(id, { panel: true, intro: true })) return false;
+    if (!startRoute(id, { panel: true })) return false;
     pingFrom(walk.player().point);
     return true;
   }
 
   /** Compute and draw the route to a place. With `panel` the live directions replace the place card. */
-  function startRoute(id, { panel: openPanel, intro = false }) {
+  function startRoute(id, { panel: openPanel }) {
     const entry = runtime?.entries.get(id), player = walk.player();
     if (!entry?.target || !player) { path.clear(); minimap.setRoute(null); active = null; return false; }
     const points = walk.navigation().route(player.point, entry.target.point);
     if (!points) { path.clear(); minimap.setRoute(null); active = null; return false; }
     const description = describeRoute(points, { destination: entry.place.name });
-    active = { place: entry.place, target: entry.target.point, points, description, travelled: 0, guiding: active?.guiding && active.place.id === id, arrived: false, live: openPanel || Boolean(active?.live && active.place.id === id),
-      intro: intro ? `${entry.place.name}, ${metresText(description.length)}.` : '' };
+    active = { place: entry.place, target: entry.target.point, points, description, travelled: 0, guiding: active?.guiding && active.place.id === id, arrived: false, live: openPanel || Boolean(active?.live && active.place.id === id) };
     path.show(points);
     minimap.setRoute(points);
     if (openPanel) panel.showDirections(entry.place, description);
@@ -392,12 +377,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     return progress;
   }
 
-  /** Read a sentence aloud when directions are live. A stop just announced is not cut off by the next turn. */
-  function announce(text, { interrupt = true } = {}) {
-    if (!active?.live || !voice.enabled()) return;
-    voice.say(spoken(text), { interrupt: interrupt && performance.now() - stopSpokenAt > 2500 });
-  }
-
   /** For a moment everything but the place loses its colour: "this is it". */
   function spotlight(point) {
     clearTimeout(spotlightTimer);
@@ -417,8 +396,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       const stop = visiting.stops[visiting.next], number = visiting.done + visiting.next + 1;
       visiting.next++;
       toast(`Stop ${number} of ${visiting.total}: ${stop.place.name}`);
-      announce(`${stop.place.name}. Stop ${number} of ${visiting.total}.`);
-      stopSpokenAt = performance.now();
       spotlight(stop.nav);
       if (active.guiding) { active.dwell = DWELL; active.dwellAt = stop.nav; }
     }
@@ -427,7 +404,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       active.arrived = true; active.guiding = false;
       const name = visiting ? visiting.stops.at(-1).place.name : active.place.name;
       toast(visiting ? `Visit complete: ${name} was the last stop` : `You have arrived at ${name}`);
-      announce(visiting ? `${name}. That was the last stop.` : `You have arrived at ${name}.`, { interrupt: true });
       const place = visiting ? visiting.stops.at(-1) : runtime?.entries.get(active.place.id);
       if (place) spotlight(place.nav);
       path.clear();                                       // the beacon would fill the view at arrival
@@ -440,17 +416,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     const untilTurn = Math.max(0, step.at - progress.travelled);
     const base = step.text.replace(/ in \d+ m$| for \d+ m$/, '');
     const text = step.type === 'arrive' ? base + (untilTurn >= 2 ? ` in ${Math.round(untilTurn)} m` : '') : base + (untilTurn >= 1 ? ` in ${Math.round(untilTurn)} m` : ' now');
-    if (active.live && !active.arrived) {
-      // Each instruction is read once when it comes up, and once more as "now" when the turn is close.
-      const index = active.description.steps.indexOf(step), close = step.type !== 'arrive' && untilTurn < 1.5;
-      if (index !== active.spokenIndex) {
-        announce(`${active.intro ?? ''} ${text}`.trim(), { interrupt: !active.intro });
-        active.intro = ''; active.spokenIndex = index; active.spokenClose = close;
-      } else if (close && !active.spokenClose) {
-        announce(`${base} now`);
-        active.spokenClose = true;
-      }
-    }
     const destination = visiting ? `${goal} \u00b7 ${visiting.done + visiting.next + 1} of ${visiting.total}` : undefined;
     if (active.live) panel.updateDirections({ remaining: progress.remaining, step: { ...step, text }, guiding: active.guiding, arrived: active.arrived, destination });
     return progress;
@@ -518,13 +483,11 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     renderVisit();
     selected = null; labels.select(null); minimap.select(null);
     const last = plan.stops.at(-1);
-    const order = plan.stops.map(stop => stop.place.name).join(', then ');
     active = {
       place: { id: '', name: last.place.name, category: 'info', kind: 'visit' }, target: last.target.point,
       points: route.points, description: { length: route.length, seconds: route.length / 1.3, steps: route.steps }, travelled: 0,
       guiding: false, arrived: false, live: true,
       visit: { stops: plan.stops, ends: route.ends, next: 0, done: 0, total: plan.stops.length },
-      intro: `${plan.stops.length} stops: ${order}. ${metresText(route.length)}${plan.saved >= 1 ? `, ${metresText(plan.saved)} shorter than your order` : ''}.`,
     };
     path.show(route.points); minimap.setRoute(route.points);
     panel.showDirections({ name: plan.stops[0].place.name }, active.description);
@@ -540,15 +503,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     Object.assign(active, { points: route.points, travelled: 0, description: { length: route.length, seconds: route.length / 1.3, steps: route.steps } });
     active.visit = { stops: remaining, ends: route.ends, next: 0, done: v.done + v.next, total: v.total };
     path.show(route.points); minimap.setRoute(route.points);
-  }
-
-  /** A spoken request: the best matching place, then directions to it. */
-  function voiceQuery(text) {
-    if (!runtime) return;
-    const query = text.replace(REQUEST_WORDS, ' ').replace(/\s+/g, ' ').trim() || text;
-    const [best] = runtime.search.search(query, { limit: 1, distanceOf: entry => distanceTo(entry.id) });
-    if (!best) { toast(`Nothing here matches \u201c${text}\u201d.`, 'error'); voice.say(`Sorry, I could not find ${query}.`); return; }
-    if (!startDirections(best.entry.id)) { toast(`${best.entry.name} cannot be reached on foot from here.`, 'error'); select(best.entry.id); }
   }
 
   function updatePlayer() {
@@ -698,11 +652,11 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       effects.reveal({ x: player.point.x, y: player.point.y + 1, z: player.point.z }, reach + 4);
     },
     /** For tests and deep links. */
-    select, clearSelection, jumpTo, voiceQuery, startVisit, toggleVisit, voice, venue: () => venue,
+    select, clearSelection, jumpTo, startVisit, toggleVisit, venue: () => venue,
     visit: () => ({ stops: [...visit], plan: visitPlan }),
     state: () => ({ selected, routing: Boolean(active), guiding: Boolean(active?.guiding), arrived: Boolean(active?.arrived),
       remaining: active ? progressNow(walk.player().point, { keep: false }).remaining : null, places: runtime?.entries.size ?? 0,
-      stop: active?.visit ? active.visit.done + active.visit.next + 1 : null, spoken: voice.last() }),
+      stop: active?.visit ? active.visit.done + active.visit.next + 1 : null }),
   };
   return api;
 }

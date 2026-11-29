@@ -71,10 +71,7 @@ Once you are walking, the room is a searchable venue:
 - **Visits with several stops:** add places with **Add to a visit**, then **Walk the shortest route**. Walking
   distances between every pair of stops come from the navmesh and the order is solved exactly (Held-Karp, up
   to 12 stops). The plan says how much shorter it is than the order you picked; the guided walk pauses at
-  each stop, announces it and lights it up.
-- **Voice:** the microphone in the search field takes a spoken request ("take me to the projector") and
-  starts directions; the speaker on the direction sign reads each instruction aloud. Both use the browser's
-  own speech features (no download, no account); the microphone appears only where the browser supports it.
+  each stop, shows its name and lights it up.
 - **Arrival:** the room assembles outwards from where you stand when it opens, and a ring of light runs out
   from you when directions start.
 

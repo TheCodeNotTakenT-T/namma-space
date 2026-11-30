@@ -1014,8 +1014,16 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
         metrics["exported_step"] = exported
     final = trainer.export_final()
     if metrics["psnr"] < tc.min_psnr:
-        raise RuntimeError(f"Training did not converge (held-out PSNR {metrics['psnr']:.1f} dB, scene scale "
-                           f"{trainer.scale:.3g}). Check the camera reconstruction (outlier cameras, pose error).")
+        # A person who has looked at the previews can keep a soft result (a long walk trains fewer steps per frame
+        # than a room); the training is reused, so building again only remakes the later stages.
+        if (ws.train / "keep-low-score").exists():
+            ws.log(f"WARNING held-out PSNR {metrics['psnr']:.1f} dB is under {tc.min_psnr:g} dB; kept because "
+                   "train/keep-low-score exists")
+        else:
+            raise RuntimeError(f"Training did not converge (held-out PSNR {metrics['psnr']:.1f} dB, scene scale "
+                               f"{trainer.scale:.3g}). Check the camera reconstruction (outlier cameras, pose error). "
+                               "To keep this result anyway, create train/keep-low-score in the job folder and build "
+                               "again: the finished training is reused.")
     if trainer.pose is not None:  # how far training moved the cameras, in metres and degrees
         moved = trainer.pose.detach()[trainer.all_train_ids]
         rot = rotation_6d_to_matrix(moved[:, 3:] + torch.tensor(IDENTITY_6D, device=moved.device))

@@ -10,6 +10,33 @@ Team ruakpeedkahem (rpk): Akarsh Shrivastav, Mayan S Hiremath, NIT Goa · Techfe
 - **Capture SOP:** [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md) (one video per room, or several that join into a floor)
 - **Sample data:** [tests/sample/](tests/sample/) (30 s of our classroom capture)
 
+## Round 2 at a glance: places, search and navigation
+
+The live app is our Round 1 classroom (the same 1M-Gaussian reconstruction) with every Round 2 feature: 6 tagged
+places and a zone, instant search, names revealed on click, walking routes that bend around the benches,
+multi-stop visits, a bird's-eye view, and live tagging through a private editor link.
+
+| Module | Role |
+| --- | --- |
+| [`viewer/src/venue.js`](viewer/src/venue.js) | The venue document: places, zones and levels in the reconstruction's own coordinates, validated on load and save |
+| [`viewer/src/spatial-index.js`](viewer/src/spatial-index.js) | Uniform-grid spatial index: nearest places and "which zone am I in" in constant time |
+| [`viewer/src/search.js`](viewer/src/search.js) | Instant search: typo-, prefix- and synonym-aware, ranked by match, then walking distance |
+| [`viewer/src/navigation.js`](viewer/src/navigation.js) | Recast navigation mesh from the collision surface; tagged places brought down to the floor; shortest paths |
+| [`viewer/src/route.js`](viewer/src/route.js) | Turn-by-turn steps, progress while walking, floor arrows, clearance from obstacles |
+| [`viewer/src/tour.js`](viewer/src/tour.js) | Visits with several stops: exact (Held-Karp) up to 12 stops, 2-opt beyond |
+| [`viewer/src/bvh.js`](viewer/src/bvh.js) | Bounding-volume hierarchy for click picking and sight lines on the collision mesh |
+| [`viewer/aholo/wayfinding/`](viewer/aholo/wayfinding/) | Search panel, place cards, labels, route on the floor, radar and map, bird's-eye view, tagging tools |
+| [`viewer/functions/scene/venue.json.js`](viewer/functions/scene/venue.json.js) | Live places on the hosted site (Cloudflare Pages Function + Workers KV; the edit key is checked by its SHA-256) |
+
+`cd viewer && npm ci && npm test` runs 67 tests, among them: routes stay within 2% of an exhaustive grid
+search's shortest path, a 75 cm aisle stays walkable while walls and benches block, search survives typos and
+understands synonyms, and saving places needs the edit key. They run on every push
+([.github/workflows/checks.yml](.github/workflows/checks.yml)).
+
+**Why a classroom again.** End-semester exams took most of November, so we could not capture and process a
+larger venue to our standard in time. The pipeline already handles them (several videos joined into one floor,
+training in parts, camera matching on the GPU for long walks); a larger venue is our next step.
+
 ```
 videos ──> keyframes ──> camera poses ──> depth/normal ──> Gaussian ──> collision ──> website ──> online
  (one or    (PyAV, sharp, (SIFT; ALIKED +  priors           splats       surface       (viewer,     (Cloudflare
@@ -30,8 +57,8 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
    and put them in one Google Drive folder.
 2. **Open the studio:** on Molab, create a notebook from [`notebooks/namma_space.py`](notebooks/namma_space.py),
    choose a **GPU** runtime and connect Google Drive (Files panel, *Remote storage*, *Google Drive*, then run the
-   cell it adds). The studio fetches its code from GitHub, or from a `namma-space.bundle` file uploaded next to
-   the notebook (code not published yet: `git bundle create namma-space.bundle round2`).
+   cell it adds). The studio fetches its code from this repository's `round2` branch (a `namma-space.bundle`
+   uploaded next to the notebook takes precedence, for code not on GitHub yet).
 3. **01 Engine** installs itself once Drive is connected: about 10 minutes when compiled builds saved on Drive
    by an earlier session can be reused, longer the first time.
 4. **02 Footage:** type the Drive folder and press **Find videos**. The videos appear as stops on a walk, in

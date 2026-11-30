@@ -181,19 +181,30 @@ def _sift(ws, sc, db, images, names, videos):
             "seconds_match": round(time.time() - started - seconds_features, 1)}
 
 
-def _refine(ws, rec, db, images):
+def _refine(ws, rec, db, images, factor):
     """Re-triangulate every verified match with the global solve's cameras fixed, then bundle-adjust: most of the
     incremental mapper's accuracy for a fraction of its time (classroom test, 219 frames: 1.63 -> 1.03 px and 21k ->
-    37k points in 17 s; the incremental mapper reached 0.92 px in 210 s, and grows much faster with the frame count)."""
+    37k points in 17 s; the incremental mapper reached 0.92 px in 210 s, and grows much faster with the frame count).
+    It works on a copy: pycolmap's triangulate_points changes the reconstruction it is given, and on the 6,337-frame
+    Gyan Mandir walk (30 Nov) an adjustment that diverged (mean error 1e149 px) replaced a good global solve (0.88 px)
+    although it was rejected. Cameras the global solve placed absurdly far away are left out first, the adjustment
+    uses a robust loss, and points that still reproject badly are dropped."""
     out = ws.sfm / "global-refined"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
     try:
-        refined = pycolmap.triangulate_points(rec, db, images, out, clear_points=True)
+        work = pycolmap.Reconstruction(rec)
+        manager = pycolmap.ObservationManager(work)
+        for image_id in outlier_cameras(work, factor):
+            manager.deregister_frame(work.images[image_id].frame_id)
+        refined = pycolmap.triangulate_points(work, db, images, out, clear_points=True)
+        pycolmap.ObservationManager(refined).filter_all_points3D(4.0, 1.5)  # px, degrees
         options = pycolmap.BundleAdjustmentOptions()
         options.refine_focal_length = True
         options.refine_extra_params = True
+        options.ceres.loss_function_type = pycolmap.LossFunctionType.CAUCHY
         pycolmap.bundle_adjustment(refined, options)
+        pycolmap.ObservationManager(refined).filter_all_points3D(4.0, 1.5)
         return refined
     except Exception as error:
         ws.log(f"refining the global solve failed ({type(error).__name__}: {error}); keeping it as it is")
@@ -220,11 +231,15 @@ def _map(ws, sc, db, images, names, max_error):
             ws.log(f"global mapper failed: {error}")
     if "global" in candidates:
         ws.status(message="Refining the global solve (re-triangulation + bundle adjustment)")
-        before = candidates["global"].compute_mean_reprojection_error()
-        refined = _refine(ws, candidates["global"], db, images)
-        if refined is not None and refined.num_reg_images() > 0 and refined.compute_mean_reprojection_error() <= before:
+        before = _summary(candidates["global"], len(names), sc.outlier_factor)
+        refined = _refine(ws, candidates["global"], db, images, sc.outlier_factor)
+        after = _summary(refined, len(names), sc.outlier_factor) if refined is not None and refined.num_reg_images() else None
+        if after and after["mean_reprojection_error"] <= before["mean_reprojection_error"] \
+                and after["registered"] >= 0.99 * before["registered"]:
             candidates["global"] = refined
-            ws.log(f"refined global solve: {_summary(refined, len(names), sc.outlier_factor)}")
+            ws.log(f"refined global solve: {after}")
+        else:
+            ws.log(f"kept the global solve as it was; the refinement gave {after}")
     glob = _summary(candidates["global"], len(names), sc.outlier_factor) if candidates else None
     small = len(names) <= sc.incremental_max_frames
     if sc.mapper == "incremental" or (sc.mapper == "auto" and (glob is None or (small and (

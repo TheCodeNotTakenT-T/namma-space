@@ -547,9 +547,15 @@ class Trainer:
         self.background = {k: v[~near].to(self.device) for k, v in whole.items()}
         self.train_ids, self.test_ids = train_ids, [i for i in self.all_test_ids if i in member]
         self.warm, self.offset = True, offset
-        signature = hashlib.sha256(json.dumps([centers.tolist(), part.frames]).encode()).hexdigest()[:16]
+        # Positions learn at a rate set by this part's own extent, as if it were a scene of its own (large-scene
+        # splatting trains blocks this way). The whole walk's extent set it 30 Nov: on the 6,016-frame Gyan Mandir walk
+        # (scene scale 6.84) every part's held-out PSNR fell while the rate was high and rose only as it decayed.
+        local = min(1.0, max(0.1, scene_scale([self.frames[i] for i in part.frames]) / self.scale))
+        signature = hashlib.sha256(json.dumps([centers.tolist(), part.frames, round(local, 4)]).encode()).hexdigest()[:16]
         self.settings = f"{self.base_settings}:part{part.index}:{signature}"
-        self._begin({k: v[near] for k, v in whole.items()}, part.cap, folder / "ckpt", steps)
+        self._begin({k: v[near] for k, v in whole.items()}, part.cap, folder / "ckpt", steps, means_lr=local)
+        self.ws.log(f"part {part.index + 1}: {len(train_ids)} training frames, positions at {local:.2f}x the "
+                    f"whole-space learning rate (its own extent)")
         return True
 
     def merge(self, pieces):

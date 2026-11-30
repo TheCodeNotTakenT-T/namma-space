@@ -114,6 +114,19 @@ def _safe_commit(ws, stage, **kwargs):
         ws.log(f"WARNING could not queue {stage} for Drive backup: {type(error).__name__}: {error}")
 
 
+def _broken_solve(ws, name):
+    """A camera solve saved before 30 Nov whose rejected refinement replaced it anyway (namma.sfm._refine) has an
+    absurd mean reprojection error (Gyan Mandir: 1.2e149 px). It is solved again, like a changed setting; its
+    database is continued, so only the mapping runs again."""
+    if name != "sfm":
+        return False
+    error = ((ws.receipt("sfm") or {}).get("metrics") or {}).get("mean_reprojection_error")
+    if error is None or error < 10:  # NaN fails this test too
+        return False
+    ws.log(f"sfm: the saved camera solve is broken (mean reprojection error {error:.3g} px); solving it again")
+    return True
+
+
 def _resources(ws):
     """Memory (the container's own limit when it has one), disk and load in one line."""
     parts = []
@@ -161,7 +174,7 @@ def run(job_dir, until=None):
             settings = cfg.stage_hash(*SECTIONS[name])
             if name == "site":  # a newer web viewer remakes the website
                 settings += "-" + site.viewer_build()
-            if ws.is_done(name, settings):
+            if ws.is_done(name, settings) and not _broken_solve(ws, name):
                 ws.log(f"{name}: already done, skipping")
                 continue
             # Priors can be rebuilt from a restored scale file without changing the reconstruction, so

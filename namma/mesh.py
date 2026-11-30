@@ -23,14 +23,28 @@ def scaled(frame, long_side):
     return T.Frame(frame.name, K, frame.c2w, max(1, round(frame.width * s)), max(1, round(frame.height * s)))
 
 
+def camera_extent(frames):
+    """How far the cameras spread on the floor (2-98%, up is -Y), in the scene's units (metres when metric)."""
+    xz = torch.stack([f.c2w[:3, 3] for f in frames])[:, [0, 2]].float()
+    return float((torch.quantile(xz, 0.98, dim=0) - torch.quantile(xz, 0.02, dim=0)).max())
+
+
 def run(ws, cfg, device="cuda"):
     mc = cfg.mesh
     splats, sh_degree = load_splats(ws, device)
     frames, _, _ = T.load_dataset(ws, with_priors=False)
     metric = bool((ws.receipt("priors") or {}).get("metrics", {}).get("metric_scale"))
-    # Without metric priors the scene unit is arbitrary: size the voxel from the camera spread instead.
-    voxel = mc.voxel if metric else T.scene_scale(frames) / 300
-    max_depth = mc.max_depth if metric else T.scene_scale(frames) * 4
+    extent = camera_extent(frames)
+    # A large space fuses on a coarser grid and only nearby depth (the collision mesh needs walls and floor near
+    # the walk); the noise a soft model renders far away would otherwise fill the grid. A room is unchanged.
+    large = metric and extent > mc.large_extent
+    if not metric:  # the scene unit is arbitrary: size the voxel from the camera spread instead
+        voxel, max_depth = T.scene_scale(frames) / 300, T.scene_scale(frames) * 4
+    elif large:
+        voxel, max_depth = min(mc.large_max_voxel, max(mc.voxel, extent / 400)), min(mc.max_depth, mc.large_max_depth)
+        ws.log(f"mesh: cameras span {extent:.1f} m, so a {voxel * 100:.1f} cm grid and depth up to {max_depth:g} m")
+    else:
+        voxel, max_depth = mc.voxel, mc.max_depth
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel, sdf_trunc=voxel * mc.trunc_voxels, color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
     parts = len((ws.receipt("train") or {}).get("metrics", {}).get("parts") or []) or 1  # a large space: views per part
@@ -63,9 +77,13 @@ def run(ws, cfg, device="cuda"):
             volume.integrate(rgbd, intrinsic, np.linalg.inv(frame.c2w.numpy().astype(np.float64)))
     ws.status(message="Extracting and cleaning the mesh", progress=None)
     mesh = volume.extract_triangle_mesh()
+    del volume  # the fused grid is the largest thing in memory; the clean-up below copies the mesh several times
     raw_triangles = len(mesh.triangles)
     if raw_triangles == 0:
         raise RuntimeError("TSDF fusion produced an empty mesh (check rendered depth / Open3D version)")
+    if large and raw_triangles > 20 * mc.target_triangles:  # cheap and light: merge vertices on a grid twice as coarse
+        mesh = mesh.simplify_vertex_clustering(voxel_size=2 * voxel)
+        ws.log(f"mesh: {raw_triangles:,} raw triangles clustered to {len(mesh.triangles):,} before cleaning")
     mesh.remove_degenerate_triangles()
     mesh.remove_duplicated_triangles()
     mesh.remove_duplicated_vertices()
@@ -84,7 +102,8 @@ def run(ws, cfg, device="cuda"):
     glb = ws.mesh / "room.glb"
     trimesh.Trimesh(vertices, faces, vertex_colors=colors, process=False).export(glb, file_type="glb")
     floor = estimate_floor(vertices, faces)
-    return {"voxel": voxel, "metric": metric, "views": len(picks), "raw_triangles": raw_triangles,
+    return {"voxel": voxel, "metric": metric, "camera_extent": round(extent, 2), "large": large, "max_depth": max_depth,
+            "views": len(picks), "raw_triangles": raw_triangles,
             "triangles": len(faces), "vertices": len(vertices), "components_kept": int(keep.sum()),
             "components_dropped": int((~keep).sum()), "floor": floor,
             "bounds_min": vertices.min(0).tolist(), "bounds_max": vertices.max(0).tolist()}, [glb]

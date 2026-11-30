@@ -76,7 +76,8 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("train", "init_fraction"): 0.5, ("train", "coarse_to_fine"): False, ("train", "visible_adam"): False,
                   ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
-                  ("sfm", "sift_matcher"): "auto"}
+                  ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
+                  ("mesh", "large_max_depth"): 6.0}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -154,6 +155,10 @@ class MeshConfig:
     min_alpha: float = 0.5
     target_triangles: int = 200_000   # viewer limit is 250,000
     min_component_fraction: float = 0.002
+    large_extent: float = 10.0   # metres: when the cameras span more (2-98% on the floor), the fused grid is coarser
+    large_max_voxel: float = 0.06  # (span / 400, at most this), depth is fused only up to large_max_depth, and a big
+    large_max_depth: float = 6.0   # raw mesh is clustered before cleaning. A 16 m hall at 2 cm and 12 m (Gyan Mandir,
+                                   # 30 Nov, 2.4M splats of a soft model) was killed during this step, probably for memory
 
 
 @dataclass

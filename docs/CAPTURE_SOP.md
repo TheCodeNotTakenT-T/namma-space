@@ -18,8 +18,9 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
   1/120 s or faster, ISO as low as the light allows, fixed white balance.
 - Lock focus and, if possible, exposure and white balance (on most phones: press and hold on the screen). No
   zoom or lens switching while recording; portrait or cinematic effects off.
-- Bright, steady light. Avoid shooting into backlit windows; keep doors, curtains and people still. Mirrors
-  and large glass panes confuse the reconstruction; film past them, not at them.
+- Bright, steady light: daytime with every light on. Avoid shooting into backlit windows; keep doors, curtains
+  and people still, and switch **ceiling fans off** (moving blades leave ghostly smears). Mirrors and large glass
+  panes confuse the reconstruction; film past them, not at them.
 
 ## Route through a room
 
@@ -49,15 +50,34 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
 - One long video (up to about 30 minutes for a whole floor) works as well as several shorter ones; shorter
   videos are quicker to upload and a bad one is cheaper to redo.
 - Use the same phone and settings for every video of one space.
-- Name the files in walking order, **`01_hallway.mp4`, `02_room_a.mp4`, ...**, and put them in one Google
-  Drive folder. The studio joins them in file-name order.
+- One video per room, corridor or staircase, named in walking order the way Techfest asks:
+  **`R01_GF_Hall.mp4`, `R02_GF_Kitchen.mp4`, `R03_Stairs.mp4`, `R04_FF_Bedroom.mp4`, ...** (`GF` ground floor,
+  `FF` first, `SF` second), each with a row in `capture_log.csv`. Put them in one Google Drive folder; the studio
+  joins them in file-name order.
 
 ## Before leaving
 
+- Run the capture check on a laptop (next section) and re-film any clip it marks RE-FILM while you are still there.
 - Pause the video at a few corners: edges must not be smeared or doubled.
 - Optionally measure one clearly visible distance (a door height, a bench length). The website stage estimates
   the scale from the depth model and from how high the phone was held; a measurement lets you check it.
 - Copy the original files straight to Google Drive; messaging apps recompress video.
+
+## Check the clips before building
+
+```bash
+python -m namma capture-check path/to/clips          # a folder or files, in walking order; --json report.json
+```
+
+On a laptop CPU it takes about a third of the footage's length for 1080p. For every clip it reports, with times:
+stretches that are **blurry** (sharpness below 60% of the surrounding ten seconds), **turning too fast** (above
+about 30 degrees per second, where phone video smears), **too little detail in view** (a plain wall or floor filling
+the frame), **brightness jumps** while the view barely moves (exposure not locked), HDR video, portrait
+orientation, low resolution, and dark or blown-out footage. Each clip after the first must **join** the one before:
+SIFT features from its first seconds are matched with the previous clip's last seconds, and fewer than 40 verified
+matches means the camera solve will probably not connect them. A clip marked RE-FILM is worth filming again before
+spending hours on a build; CHECK means the flagged stretches will come out thinner or softer. The thresholds are rules
+of thumb from our own captures, not guarantees.
 
 ## What the pipeline checks
 

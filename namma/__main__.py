@@ -5,6 +5,7 @@
     python -m namma run --job DIR [--until STAGE]           # run or resume every stage
     python -m namma status --job DIR                        # print the job's status.json
     python -m namma compare --jobs A B --names a b --out DIR # held-out renders of trained rooms side by side
+    python -m namma capture-check CLIPS [--json FILE]       # judge footage before building (laptop CPU)
 Drive backup/restore runs with the notebook's Python: python -m namma.backup --help
 """
 import argparse
@@ -38,7 +39,11 @@ def main(argv=None):
     if argv[:1] == ["compare"]:  # its own options (namma.compare)
         from namma import compare
         return compare.main(argv[1:])
+    if argv[:1] == ["capture-check"]:  # its own options (namma.capture_check)
+        from namma import capture_check
+        return capture_check.main(argv[1:])
     commands.add_parser("compare", help="Render trained rooms that share a camera solve side by side")
+    commands.add_parser("capture-check", help="Judge footage before building: blur, turning speed, exposure, joins")
     args = parser.parse_args(argv)
     if args.command == "check":
         from namma import gpu_check

@@ -54,7 +54,8 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
 
 1. **Record** following [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md). Several videos join into one space when
    each starts where the previous one ended. Name them in walking order (`01_hallway.mp4`, `02_room_a.mp4`)
-   and put them in one Google Drive folder.
+   and put them in one Google Drive folder. Before uploading, `python -m namma capture-check <folder>` on a laptop
+   flags blurry, too-fast, badly exposed or unjoined clips while you can still film them again.
 2. **Open the studio:** on Molab, create a notebook from [`notebooks/namma_space.py`](notebooks/namma_space.py),
    choose a **GPU** runtime and connect Google Drive (Files panel, *Remote storage*, *Google Drive*, then run the
    cell it adds). The studio fetches its code from this repository's `round2` branch (a `namma-space.bundle`
@@ -116,7 +117,7 @@ and the editor link with the job's backups on Drive, so a rebuild goes to the sa
 | `notebooks/namma_space.py` | **Namma Space Studio**: the marimo notebook you open on Molab (engine, footage, build, your space) |
 | `notebooks/quality_experiment.py` | Retrains a finished space under several settings and compares them side by side |
 | `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-2, Node.js, the built viewer, self-checks |
-| `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `publish` (puts the site online), `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check` |
+| `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `publish` (puts the site online), `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check`, `capture_check` (judges footage on a laptop before a build) |
 | `env/` | Locked Python requirements and the one gsplat patch |
 | `viewer/` | Browser viewer, importer, automatic walking setup and site packager ([viewer/README.md](viewer/README.md)) |
 | `tests/` | Local end-to-end pipeline test (stand-in renderer, two joined clips) and the sample clip |
@@ -133,6 +134,7 @@ collision mesh; 24 MB web model.
 python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # Linux, Python 3.12
 (cd viewer && PATH="../.venv/bin:$PATH" npm ci && PATH="../.venv/bin:$PATH" npm run build)
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test
+python tests/test_capture_check.py      # the capture check on synthetic clips
 cd viewer && npm test && python3 test/scene-pipeline.test.py
 ```
 

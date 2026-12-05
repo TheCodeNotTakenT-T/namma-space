@@ -19,7 +19,7 @@ https://github.com/TheCodeNotTakenT-T/namma-space.
 4. **03 Build:** a Cloudflare API token pasted here is checked at once (read-only calls) and, with *Remember*,
    kept in `NammaSpaceBackups/_settings/` on Drive for later sessions. **Build** starts `python -m namma.driver`
    detached, with the notebook's Python (it holds the Drive login).
-   It waits for the engine if it is still installing, copies the videos, creates the job
+   It copies the videos (while the engine may still be installing), waits for the engine, creates the job
    (`/opt/namma-jobs/<first video>-<hash of all videos>`), restores anything already verified on Drive, starts
    the uploaders, runs the smoke test (first 20 s of the first video, tiny settings) and then the full job
    (`python -m namma run`, GPU venv), then, with a token, `namma.publish`: the space's own Cloudflare Pages
@@ -28,8 +28,15 @@ https://github.com/TheCodeNotTakenT-T/namma-space.
 5. **04 Your space:** the live link, the editor link (tag places there and press **Save**; visitors see them
    within a minute), **Put it online** when no token was given at build time, and the website as a zip.
 
-If Molab stops: open the notebook again, connect Drive and press **Build** with the same videos. The job id
-comes from the videos' content, so finished stages and the newest training checkpoint are restored from Drive.
+If Molab stops: open the notebook again and connect Drive. The driver keeps the build in
+`NammaSpaceBackups/_settings/last-build.json` (videos, name, settings, job id and job.json, and how it ended); a
+build left "running" there is picked up by itself (`namma.driver --resume --automatic`, at most 3 times per build
+and within 48 hours). When the job's keyframes are verified on Drive it restores the job and skips copying the
+videos and the smoke test; otherwise it starts from the videos. Finished stages and the newest training checkpoint
+come back from Drive either way, because the job id comes from the videos' content. Buttons under the route:
+**Stop the build** (ends the driver and its stage process, and marks the build stopped so nothing picks it up),
+**Carry on** (`--resume` after a stop or an error), and **Keep this result** when training scored under
+`train.min_psnr` (creates `train/keep-low-score`, then carries on: only the later stages run).
 
 ## What setup does
 

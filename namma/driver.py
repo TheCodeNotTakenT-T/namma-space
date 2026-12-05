@@ -1,19 +1,23 @@
 """Start or resume building a space from the studio notebook: one detached process per click.
 
 Runs with the notebook's Python (it holds molab's Google Drive login) and drives the GPU venv:
-  1. wait for the GPU environment if its setup is still installing,
-  2. copy the videos from Drive (sessions start empty),
-  3. create the job (named after the videos' content, so every session finds the same backups),
-  4. restore whatever is already verified on Drive, then start one uploader per job,
-  5. run the ~10 minute smoke test (first 20 s of the first video, tiny settings) unless it already passed,
-  6. run or resume the full job: frames, cameras, depth, splats, collision, result, website,
-  7. put the website online (namma.publish) when the studio passed a Cloudflare token (CLOUDFLARE_API_TOKEN).
+  1. copy the videos from Drive (sessions start empty), while the GPU environment may still be installing,
+  2. create the job (named after the videos' content, so every session finds the same backups),
+  3. restore whatever is already verified on Drive, then start one uploader per job,
+  4. run the ~10 minute smoke test (first 20 s of the first video, tiny settings) unless it already passed,
+  5. run or resume the full job: frames, cameras, depth, splats, collision, result, website,
+  6. put the website online (namma.publish) when the studio passed a Cloudflare token (CLOUDFLARE_API_TOKEN).
+The build is remembered on Drive (namma.resume). `--resume` carries on with it, in this session or a new one: when
+the job's keyframes are already on Drive it restores the job without copying the videos again and skips the smoke
+test. One driver runs per machine (a lock in the jobs folder).
 Progress goes to <jobs-root>/driver_status.json; each job keeps its own status.json and publish.json.
 
     python -m namma.driver --videos "Namma/01_hall.mp4" "Namma/02_lab.mp4" --title "Gyan Mandir" \
         --venv-python .venv/bin/python
+    python -m namma.driver --resume --venv-python .venv/bin/python
 """
 import argparse
+import fcntl
 import json
 import os
 import subprocess
@@ -22,8 +26,11 @@ import time
 import traceback
 from pathlib import Path
 
-from namma import backup, publish, session
-from namma.workspace import read_json, write_json
+from namma import backup, publish, resume, session
+from namma.config import Config
+from namma.workspace import Workspace, read_json, write_json
+
+REPO = str(Path(__file__).resolve().parents[1])
 
 
 def _status(root, **fields):
@@ -78,10 +85,77 @@ def _fetch(root, videos, fs_spec):
     return local
 
 
+def _remember(root, args, record):
+    """Keep the build's record on Drive up to date (namma.resume). A build never fails for it."""
+    problem = None
+    for attempt in range(3):
+        try:
+            resume.write(record, args.remote_root, args.fs)
+            return
+        except Exception as error:
+            problem = f"{type(error).__name__}: {error}"
+            time.sleep(3 * (attempt + 1))
+    _status(root, record_error=problem)
+
+
+def _restore(root, job, remote, fs_spec):
+    _status(root, step=f"restoring backups for {Path(job).name}")
+    try:
+        _status(root, **{f"restored_{Path(job).name}": backup.restore(job, remote, fs_spec)})
+    except Exception as error:  # a failed restore only means more recomputation
+        _status(root, **{f"restore_error_{Path(job).name}": f"{type(error).__name__}: {error}"})
+
+
+def _carry_on(root, args, record):
+    """A remembered build: when its keyframes are verified on Drive, restore the job and skip both the videos (an hour
+    of footage is many GB to copy and hash again) and the smoke test (it reads the first video; the job got past it
+    before, and the engine passed its GPU checks). Returns the job's info, or None to start from the videos."""
+    job_id, job_json = record.get("job_id"), record.get("job")
+    if not job_id or not job_json:
+        return None
+    job = root / job_id
+    if not (job / "job.json").exists():
+        write_json(job / "job.json", job_json)
+    _status(root, job=str(job), smoke_job=str(root / f"{job_id}-smoke"), job_id=job_id, title=job_json.get("title"))
+    remote = f"{args.remote_root}/{job_id}"
+    backup.ensure_folders([args.remote_root, remote], args.fs)
+    _restore(root, job, remote, args.fs)
+    if not Workspace(job).is_done("frames", Config.from_dict(job_json["config"]).stage_hash("frames")):
+        return None
+    _uploader(str(job), remote, args.fs, REPO)
+    return {"job_id": job_id, "job": str(job), "smoke_job": str(root / f"{job_id}-smoke"),
+            "title": job_json.get("title"), "carried_on": True}
+
+
+def _from_videos(root, args, record):
+    """Copy the videos, create the job and its smoke test, restore both from Drive and start their uploaders."""
+    videos = record["videos"] if record.get("local") else _fetch(root, record["videos"], args.fs)
+    _wait_for_setup(root, REPO)
+    _status(root, step="creating the job (hashing the videos)")
+    cmd = [args.venv_python, "-m", "namma", "prepare", "--videos", *videos, "--jobs-root", str(root)]
+    cmd += ["--title", record["title"]] if record.get("title") else []
+    cmd += ["--settings", record["settings"]] if record.get("settings") else []
+    prepared = subprocess.run(cmd, cwd=REPO, env=venv_env(), capture_output=True, text=True)
+    if prepared.returncode:
+        raise RuntimeError("prepare failed:\n" + prepared.stdout[-2000:] + prepared.stderr[-4000:])
+    info = json.loads(prepared.stdout.strip().splitlines()[-1])
+    _status(root, job=info["job"], smoke_job=info["smoke_job"], job_id=info["job_id"], title=info["title"])
+    record.update(job_id=info["job_id"], job=read_json(Path(info["job"]) / "job.json"))
+    _remember(root, args, record)
+    jobs = [(info["smoke_job"], f"{args.remote_root}/{info['job_id']}-smoke"), (info["job"], f"{args.remote_root}/{info['job_id']}")]
+    backup.ensure_folders([args.remote_root] + [remote for _, remote in jobs], args.fs)
+    for job, remote in jobs:
+        _restore(root, job, remote, args.fs)
+        _uploader(job, remote, args.fs, REPO)
+    return info
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m namma.driver")
-    parser.add_argument("--videos", nargs="+", required=True,
+    parser.add_argument("--videos", nargs="+",
                         help="video paths on Google Drive in walking order (files on this machine with --local)")
+    parser.add_argument("--resume", action="store_true", help="carry on with the build remembered on Drive")
+    parser.add_argument("--automatic", action="store_true", help="with --resume: the studio started it by itself")
     parser.add_argument("--title", help="the space's name, shown in the viewer")
     parser.add_argument("--jobs-root", default="/opt/namma-jobs")
     parser.add_argument("--remote-root", default="NammaSpaceBackups")
@@ -91,59 +165,69 @@ def main(argv=None):
     parser.add_argument("--fs", default="drive")
     parser.add_argument("--settings", help="JSON overrides for a new job")
     args = parser.parse_args(argv)
+    if not args.resume and not args.videos:
+        parser.error("give --videos, or --resume to carry on with the remembered build")
     token = os.environ.pop("CLOUDFLARE_API_TOKEN", "").strip()  # for publishing only; never passed to the GPU work
-    repo = str(Path(__file__).resolve().parents[1])
     root = Path(args.jobs_root)
     root.mkdir(parents=True, exist_ok=True)
-    write_json(root / "driver_status.json", {"state": "running", "step": "starting", "videos": args.videos,
-                                             "title": args.title, "started": time.time(), "updated": time.time()})
+    lock = open(root / "driver.lock", "a")  # held until this process ends, however it ends
     try:
-        _wait_for_setup(root, repo)
-        videos = args.videos if args.local else _fetch(root, args.videos, args.fs)
-        _status(root, step="creating the job (hashing the videos)")
-        cmd = [args.venv_python, "-m", "namma", "prepare", "--videos", *videos, "--jobs-root", str(root)]
-        cmd += ["--title", args.title] if args.title else []
-        cmd += ["--settings", args.settings] if args.settings else []
-        prepared = subprocess.run(cmd, cwd=repo, env=venv_env(), capture_output=True, text=True)
-        if prepared.returncode:
-            raise RuntimeError("prepare failed:\n" + prepared.stdout[-2000:] + prepared.stderr[-4000:])
-        info = json.loads(prepared.stdout.strip().splitlines()[-1])
-        _status(root, job=info["job"], smoke_job=info["smoke_job"], job_id=info["job_id"], title=info["title"])
-        jobs = [(info["smoke_job"], f"{args.remote_root}/{info['job_id']}-smoke"), (info["job"], f"{args.remote_root}/{info['job_id']}")]
-        backup.ensure_folders([args.remote_root] + [remote for _, remote in jobs], args.fs)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("A build is already running on this machine; its progress is in driver_status.json")
+        return 0
+    write_json(root / "driver_status.json", {"state": "running", "step": "starting", "pid": os.getpid(),
+                                             "resumed": args.resume, "started": time.time(), "updated": time.time()})
+    record = None
+    try:
+        if args.resume:
+            record = resume.read(args.remote_root, args.fs)
+            if not record or not record.get("videos"):
+                raise RuntimeError("There is no build to carry on with: choose the videos and press Build")
+            record["resumes"] = record.get("resumes", 0) + 1
+            record["auto_resumes"] = record.get("auto_resumes", 0) + (1 if args.automatic else 0)
+        else:
+            record = {"videos": args.videos, "title": args.title, "settings": args.settings, "local": args.local,
+                      "resumes": 0, "auto_resumes": 0, "first_started": time.time()}
+        record.update(state="running", error=None)
+        _status(root, videos=record["videos"], title=record.get("title"))
+        _remember(root, args, record)
+        info = _carry_on(root, args, record) if args.resume else None
+        if info:
+            _status(root, carried_on=True)
+            _wait_for_setup(root, REPO)
+        else:
+            info = _from_videos(root, args, record)
         try:  # keep this session's compiled gsplat so the next session's setup skips compiling
             _status(root, step="saving the compiled GPU builds to Drive", cache=backup.cache_sync(
                 "/opt/namma-cache", f"{args.remote_root}/_build-cache", "push", args.fs))
         except Exception as error:
             _status(root, cache_error=f"{type(error).__name__}: {error}")
-        for job, remote in jobs:
-            _status(root, step=f"restoring backups for {Path(job).name}")
-            try:
-                restored = backup.restore(job, remote, args.fs)
-                _status(root, **{f"restored_{Path(job).name}": restored})
-            except Exception as error:  # a failed restore only means more recomputation
-                _status(root, **{f"restore_error_{Path(job).name}": f"{type(error).__name__}: {error}"})
-            _uploader(job, remote, args.fs, repo)
         smoke_state = read_json(Path(info["smoke_job"]) / "status.json", {}).get("state")
-        if not args.skip_smoke and smoke_state != "finished":
+        if not args.skip_smoke and not info.get("carried_on") and smoke_state != "finished":
             _status(root, step="smoke test: the first 20 s of the first video through every stage, tiny settings")
-            if _run_stage_process(args.venv_python, info["smoke_job"], repo, "driver-run.log"):
+            if _run_stage_process(args.venv_python, info["smoke_job"], REPO, "driver-run.log"):
                 error = read_json(Path(info["smoke_job"]) / "status.json", {}).get("error")
                 raise RuntimeError(f"Smoke test failed, full run not started: {error}")
         _status(root, step="building the space")
-        if _run_stage_process(args.venv_python, info["job"], repo, "driver-run.log"):
+        if _run_stage_process(args.venv_python, info["job"], REPO, "driver-run.log"):
             error = read_json(Path(info["job"]) / "status.json", {}).get("error")
             raise RuntimeError(f"Reconstruction failed: {error}")
         if token:
             _status(root, step="putting the space online")
             try:
-                publish.run(info["job"], token, jobs[1][1], args.fs)
+                publish.run(info["job"], token, f"{args.remote_root}/{info['job_id']}", args.fs)
             except Exception as error:  # the space is built; the studio shows this and offers to try again
                 _status(root, publish_error=f"{type(error).__name__}: {error}")
         _status(root, state="finished", step="done; the last Drive uploads finish in the background")
+        record.update(state="finished")
+        _remember(root, args, record)
         return 0
     except Exception as error:
         _status(root, state="failed", error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc()[-4000:])
+        if record is not None:
+            record.update(state="failed", error=f"{type(error).__name__}: {error}"[:2000])
+            _remember(root, args, record)
         return 1
 
 

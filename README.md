@@ -67,9 +67,11 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
 5. **03 Build:** paste a Cloudflare API token once (free account; the studio lists the three permissions it
    needs and checks the token straight away; tick *Remember* to keep it on your Drive for later sessions), then
    press **Build the space**. A route shows each stage as it runs (frames, cameras, depth, splats, collision,
-   website) with live numbers and training previews, and names any video that did not join the others. You can
-   close the tab. If Molab stops, open the notebook again and press **Build** with the same videos: finished work
-   comes back from Drive.
+   website) with live numbers and training previews, and names any video that did not join the others. Keep the
+   tab open while it builds (Molab can stop idle sessions). If Molab stops anyway, open the notebook again and
+   connect Drive: the build carries on by itself, and finished work comes back from Drive without copying the
+   videos again. **Stop the build** cancels it; **Carry on** continues a stopped or failed build; when training
+   scores under the 16 dB check, **Keep this result** finishes the space anyway after you have looked at it.
 6. **04 Your space:** the space is online by itself: a **live link** to share, which opens straight into walking
    at the start of your first video, and a private **editor link**. Without a token, press **Put it online**
    later, or download the website (one zip) for any static host.
@@ -135,6 +137,7 @@ python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # L
 (cd viewer && PATH="../.venv/bin:$PATH" npm ci && PATH="../.venv/bin:$PATH" npm run build)
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test
 python tests/test_capture_check.py      # the capture check on synthetic clips
+python tests/test_driver_resume.py      # a build carried on after its session died (no GPU, stand-in Drive)
 cd viewer && npm test && python3 test/scene-pipeline.test.py
 ```
 

@@ -69,12 +69,12 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
         + (f'<pre style="color:#ff6b5e;white-space:pre-wrap;margin-top:14px">{_problem}</pre>' if _problem else "")
         + "</div>"))
     sys.path.insert(0, str(REPO))
-    from namma import backup, publish, session, site, studio
+    from namma import backup, publish, resume, session, site, studio
     from namma.workspace import Workspace
     code = _git("-C", REPO, "log", "-1", "--format=%h").stdout.strip() or "local copy"
     gpu = session.gpu()
     mo.Html(studio.STYLE)  # first, so every control drawn later picks up the studio's look
-    return Workspace, backup, code, gpu, publish, session, site, studio
+    return Workspace, backup, code, gpu, publish, resume, session, site, studio
 
 
 @app.cell(hide_code=True)
@@ -191,21 +191,39 @@ def _(BACKUPS, cf_remember, cf_token, mo, publish, session, studio):
 
 
 @app.cell(hide_code=True)
-def _(BACKUPS, JOBS, REPO, build, cf_token, json, mo, os, overrides, picks, ppisp, publish, session, set_launch, subprocess,
-      sys, title, videos):
+def _(BACKUPS, JOBS, REPO, os, session, subprocess, sys):
+    def start_driver(extra, token):
+        """namma.driver in a session of its own, so it outlives this notebook's kernel. Without Drive, backups go
+        next to the jobs."""
+        JOBS.mkdir(parents=True, exist_ok=True)
+        drive = session.drive_connected()
+        if drive:
+            session.ensure_gdrive_fork()
+        args = [sys.executable, "-m", "namma.driver", *extra, "--jobs-root", str(JOBS), "--remote-root", BACKUPS,
+                "--venv-python", str(REPO / ".venv" / "bin" / "python")]
+        args += [] if drive else ["--fs", f"local:{JOBS / '_backups'}"]
+        with open(JOBS / "driver.log", "ab") as log:
+            subprocess.Popen(args, cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO),
+                                                  **({"CLOUDFLARE_API_TOKEN": token} if token else {})},
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    return (start_driver,)
+
+
+@app.cell(hide_code=True)
+def _(BACKUPS, REPO, build, cf_token, json, mo, overrides, picks, ppisp, publish, session, set_launch, start_driver,
+      title, videos):
     mo.stop(not build.value)
-    _chosen = [v["path"] for v, keep in zip(videos, picks.value) if keep]
+    _chosen = [v["path"] for v, _ticked in zip(videos, picks.value) if _ticked]
     _local = bool(_chosen) and _chosen[0].startswith("/")
-    _drive = session.drive_connected()
     _problems = []
     if not _chosen:
         _problems.append("Find your videos (step 02) and keep at least one ticked.")
     if session.setup_state(REPO)["state"] not in ("ready", "running"):
         _problems.append("Install the engine (step 01) first.")
-    if not _local and not _drive:
+    if not _local and not session.drive_connected():
         _problems.append("Connect Google Drive: Files panel, Remote storage, Google Drive, then run the cell it adds.")
     if session.running("namma.driver"):
-        _problems.append("A build is already running; its progress is below.")
+        _problems.append("A build is already running (below). Press Stop the build first to build something else.")
     try:
         _settings = json.loads(overrides.value) if overrides.value.strip() else {}
     except ValueError as _error:
@@ -216,34 +234,66 @@ def _(BACKUPS, JOBS, REPO, build, cf_token, json, mo, os, overrides, picks, ppis
     if _problems:
         set_launch({"ok": False, "text": " ".join(_problems)})
     else:
-        if _drive:
-            session.ensure_gdrive_fork()
-        JOBS.mkdir(parents=True, exist_ok=True)
-        _args = [sys.executable, "-m", "namma.driver", "--videos", *_chosen, "--jobs-root", str(JOBS),
-                 "--remote-root", BACKUPS, "--venv-python", str(REPO / ".venv" / "bin" / "python")]
-        _args += ["--title", title.value.strip()] if title.value.strip() else []
-        _args += ["--local"] if _local else []
-        _args += [] if _drive else ["--fs", f"local:{JOBS / '_backups'}"]  # no Drive: back up next to the jobs
-        _args += ["--settings", json.dumps(_settings)] if _settings else []
         _token = publish.usable_token(cf_token.value, BACKUPS)
-        with open(JOBS / "driver.log", "ab") as _log:
-            subprocess.Popen(_args, cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO),
-                                                   **({"CLOUDFLARE_API_TOKEN": _token} if _token else {})},
-                             stdin=subprocess.DEVNULL, stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
+        _args = ["--videos", *_chosen] + (["--title", title.value.strip()] if title.value.strip() else [])
+        _args += ["--local"] if _local else []
+        _args += ["--settings", json.dumps(_settings)] if _settings else []
+        start_driver(_args, _token)
         set_launch({"ok": True, "text": f"Started with {len(_chosen)} video{'s' if len(_chosen) > 1 else ''}. "
                                         + ("It goes online by itself when it is built. " if _token else "")
-                                        + "It keeps going if you close this tab."})
+                                        + "Keep this tab open while it builds."})
     return
 
 
 @app.cell(hide_code=True)
-def _(JOBS, Path, get_launch, mo, refresh, studio):
+def _(BACKUPS, JOBS, cf_token, machine, publish, resume, set_launch, start_driver):
+    # A build that molab stopped part-way carries on by itself once Google Drive is connected (namma.resume).
+    if machine["drive"] and machine["setup"]["state"] in ("ready", "running"):
+        _record = resume.due(JOBS, BACKUPS)
+        if _record:
+            start_driver(["--resume", "--automatic"], publish.usable_token(cf_token.value, BACKUPS))
+            set_launch({"ok": True, "text": f"Carrying on with {_record.get('title') or 'the last build'}, which molab "
+                                            "stopped part-way: finished stages come back from Google Drive. To build "
+                                            "something else instead, press Stop the build."})
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    stop = mo.ui.run_button(label="Stop the build")
+    carry_on = mo.ui.run_button(label="Carry on")
+    keep = mo.ui.run_button(label="Keep this result")
+    return carry_on, keep, stop
+
+
+@app.cell(hide_code=True)
+def _(BACKUPS, JOBS, Path, carry_on, cf_token, keep, mo, publish, resume, session, set_launch, start_driver, stop,
+      studio):
+    # Only these clicks run this cell, not the refresh timer.
+    mo.stop(not (stop.value or carry_on.value or keep.value))
+    if stop.value:
+        resume.stop(JOBS, BACKUPS, "drive" if session.drive_connected() else f"local:{JOBS / '_backups'}")
+        set_launch({"ok": True, "text": "Stopped. Finished stages are kept: Carry on continues from them."})
+    elif session.running("namma.driver"):
+        set_launch({"ok": False, "text": "The build is already running (below)."})
+    else:
+        _view = studio.build_view(JOBS)
+        if keep.value and _view and _view["low_score"]:
+            (Path(_view["job"]) / "train" / "keep-low-score").touch()
+        start_driver(["--resume"], publish.usable_token(cf_token.value, BACKUPS))
+        set_launch({"ok": True, "text": "Keeping this result: the collision surface, the website and going online "
+                                        "run next." if keep.value else "Carrying on from where it stopped."})
+    return
+
+
+@app.cell(hide_code=True)
+def _(JOBS, Path, carry_on, get_launch, keep, mo, refresh, stop, studio):
     refresh
     view = studio.build_view(JOBS)
     _launch = get_launch()
     _body = studio.notice(studio.esc(_launch["text"]), bad=not _launch["ok"]) if _launch else ""
     if view:
-        _body += studio.route(view)
+        _body += studio.route(view, stop.text, carry_on.text, keep.text)
         if view["preview"] and view["state"] != "finished":
             _body += mo.image(src=Path(view["preview"]).read_bytes(), caption="Latest training check: photo, render, depth",
                               style={"marginTop": "14px", "borderRadius": "6px"}).text

@@ -242,9 +242,10 @@ def restore(job_dir, remote, fs_spec="drive"):
         manifest = json.loads(fs.cat_file(f"{base}/{name}/MANIFEST.json"))
         stage = manifest["stage"]
         if stage == "train-saved":  # finished parts of an unfinished training: back where the trainer looks for them
-            if not (ws.stages / "train.json").exists():
-                item = manifest["files"][0]
-                get_verified(fs, f"{base}/{name}/{item['name']}", ws.root / manifest["meta"]["dest"] / item["name"], item["sha256"])
+            item = manifest["files"][0]
+            local = ws.root / manifest["meta"]["dest"] / item["name"]
+            if not (ws.stages / "train.json").exists() and not _have(local, item):
+                get_verified(fs, f"{base}/{name}/{item['name']}", local, item["sha256"])
                 restored.append(f"{manifest['meta']['dest']}/{item['name']}")
             continue
         if stage == "published":  # the live address and edit key (namma.publish); the newest copy wins
@@ -276,9 +277,16 @@ def restore(job_dir, remote, fs_spec="drive"):
     if newest_ckpt and not (ws.stages / "train.json").exists():
         manifest, name = newest_ckpt
         item = manifest["files"][0]
-        get_verified(fs, f"{base}/{name}/{item['name']}", ws.train / "ckpt" / item["name"], item["sha256"])
-        restored.append(f"checkpoint step {manifest['meta']['step']}")
+        if not _have(ws.train / "ckpt" / item["name"], item):
+            get_verified(fs, f"{base}/{name}/{item['name']}", ws.train / "ckpt" / item["name"], item["sha256"])
+            restored.append(f"checkpoint step {manifest['meta']['step']}")
     return {"restored": restored}
+
+
+def _have(local, item):
+    """This machine still holds the file (carrying on in the same session): same name and size as the backed-up copy,
+    whose files are written once and never changed in place. Saves downloading GBs of checkpoints again."""
+    return local.exists() and local.stat().st_size == item["bytes"]
 
 
 def fetch_video(remote_video, target, fs_spec="drive", progress=None):

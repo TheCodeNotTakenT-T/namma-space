@@ -325,8 +325,9 @@ def build_head(button, ppisp, overrides, token, remember):
     lede = ('Copies the videos to the GPU, checks every stage on the first 20 seconds, then builds: frames, camera '
             'positions, depth, splats, collision surface and the website, and puts it online; the route shows the time '
             'left while training. A large space trains in parts of about 700 frames (a 30-minute walk: about six), each '
-            'with up to a million splats, then joined. You can close this tab. Everything finished is saved to Google Drive, so '
-            'if molab stops, open this notebook again and press <b>Build</b> with the same videos: it carries on from there.')
+            'with up to a million splats, then joined. Everything finished is saved to Google Drive. Keep this tab open '
+            'while it builds, as molab can stop idle sessions. If molab stops anyway, open this notebook again and '
+            'connect Google Drive: the build carries on by itself from what was saved.')
     online = (f'<div class="ns-plate" style="margin-bottom:16px"><span class="ns-label">Put it online by itself</span>'
               f'<p class="ns-lede" style="margin-bottom:10px">With a Cloudflare API token, the finished space goes live on its '
               f'own address with an editor link for tagging places. Cloudflare&#39;s free plan is enough. Without a token you '
@@ -398,7 +399,11 @@ def build_view(jobs_root):
     else:
         message, progress = status.get("message", ""), status.get("progress")
     previews = sorted((job / "train" / "previews").glob("*.jpg")) if job else []
+    # The score check stopped the build (namma.trainer): a person may keep the result.
+    low_score = (read_json(job / "train" / "low-score.json") if job and state == "failed" and status.get("stage") == "train"
+                 and not (job / "train" / "keep-low-score").exists() else None)
     return {"state": "finished" if finished else state, "title": driver.get("title"), "job": str(job) if job else None,
+            "low_score": low_score, "stopped_by_user": bool(driver.get("stopped_by_user")),
             "job_id": driver.get("job_id"), "stations": stations, "active": active, "message": message, "progress": progress,
             "elapsed": time.time() - driver.get("started", time.time()), "error": driver.get("error") or status.get("error"),
             "warnings": warnings, "joins": ((receipts.get("sfm") or {}).get("metrics") or {}).get("videos", []),
@@ -406,8 +411,9 @@ def build_view(jobs_root):
             "online": publish.status(job) if job else {}}
 
 
-def route(view):
-    """The build drawn as a route: a station per stage, the active one ringing."""
+def route(view, stop="", carry_on="", keep=""):
+    """The build drawn as a route: a station per stage, the active one ringing. Below it the one button that applies
+    (marimo controls as HTML): stop while it runs, keep after the score check stopped it, carry on after it stopped."""
     items = []
     for s in view["stations"]:
         cls = ""
@@ -419,9 +425,10 @@ def route(view):
                      f'<em>{esc(s["note"])}</em><small>{esc(s["time"])}</small></li>')
     progress = view["progress"]
     bar = f'<div class="ns-bar"><span style="width:{progress * 100:.1f}%"></span></div>' if isinstance(progress, (int, float)) else ""
+    stopped = ("Stopped. Finished stages are kept: <b>Carry on</b> continues from them." if view["stopped_by_user"] else
+               "The build process is gone (molab restarted?). <b>Carry on</b> continues from what was saved.")
     now = {"running": esc(view["message"] or "starting"), "finished": "Finished. Your space is ready below.",
-           "failed": "Stopped by an error (see below).",
-           "stopped": "The build process is gone (molab restarted?). Press <b>Build</b> again: it resumes from Drive."}.get(view["state"], "")
+           "failed": "Stopped by an error (see below).", "stopped": stopped}.get(view["state"], "")
     clock = f"running {duration(view['elapsed'])}" if view["state"] == "running" else ""
     body = (f'<div class="ns-plate"><ol class="ns-route">{"".join(items)}</ol>'
             f'<div class="ns-now"><p>{now}</p><span class="ns-clock">{clock}</span>{bar}</div>')
@@ -433,9 +440,21 @@ def route(view):
     body += "</div>"
     for warning in view["warnings"]:
         body += notice(esc(warning))
-    if view["state"] in ("failed", "stopped") and view["error"]:
-        body += notice("The build stopped. Press <b>Build</b> again to retry from where it stopped; if the same "
-                       "error returns, send the details to the team.", bad=True, detail=view["error"])
+    actions = '<div class="ns-row" style="margin-top:14px">{}</div>'
+    low = view["low_score"]
+    if low:
+        body += notice(f"Training scored <b>{low['psnr']:.1f} dB</b> on frames it did not learn from, under the "
+                       f"build's {low['min_psnr']:g} dB check, so it stopped before the collision surface. Look at the "
+                       "latest training check below. If the space is usable, keep it: the training is reused and only "
+                       "the collision surface, the website and going online run.", bad=True)
+        body += actions.format(keep)
+    elif view["state"] in ("failed", "stopped"):
+        if view["error"]:
+            body += notice("The build stopped. <b>Carry on</b> retries from where it stopped; if the same error "
+                           "returns, send the details to the team.", bad=True, detail=view["error"])
+        body += actions.format(carry_on)
+    elif view["state"] == "running":
+        body += actions.format(stop)
     return body
 
 

@@ -20,7 +20,13 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
   zoom or lens switching while recording; portrait or cinematic effects off.
 - Bright, steady light: daytime with every light on. Avoid shooting into backlit windows; keep doors, curtains
   and people still, and switch **ceiling fans off** (moving blades leave ghostly smears). Mirrors and large glass
-  panes confuse the reconstruction; film past them, not at them.
+  panes confuse the reconstruction; film past them, not at them. Patches of direct sunlight move during the
+  capture; draw the curtain on them or film that part first.
+- Light decides blur. In dim evening light a phone stretches its exposure and every turn smears: in our
+  house test 13-18% of each evening clip was blurred, and 4.5-11% of the same rooms filmed the next morning.
+- Once exposure is locked, do not tap the screen again while recording: on most phones a tap elsewhere
+  releases the lock. In our daylight house clips the kitchen's brightness jumped four times (the phone
+  re-exposed for a window); the hall and bedroom had no jumps.
 
 ## Route through a room
 
@@ -32,7 +38,8 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
 4. Return to the start (this closes the loop), then cross through the walkable middle and show furniture from
    several sides.
 5. Do one lower pass looking slightly down at the floor, furniture legs and door thresholds: the collision
-   surface for walking is built from these.
+   surface for walking is built from these. Hold the phone lower for it (chest or waist height): views from
+   more than one height give furniture its shape; a single height leaves it flat.
 6. Tilt up gradually for upper walls and ceiling, then return to a familiar view.
 
 ## Hallways

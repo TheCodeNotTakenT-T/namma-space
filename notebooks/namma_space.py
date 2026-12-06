@@ -54,17 +54,21 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
         _update = _git("clone", "-q", "--branch", BRANCH, _source, REPO)
     else:
         _update = None
-    # Git's own message matters only when an uploaded bundle could not be used (the public fallback lacks the studio).
+    # Git's own message matters only when an uploaded bundle could not be used.
     _problem = _update.stderr.strip() if _bundles and _update is not None and _update.returncode else ""
-    mo.stop(not (REPO / "namma" / "studio.py").exists(), mo.Html(
+    # The newest module this notebook imports (keep it current): the public repository lags behind the bundle,
+    # so a checkout without it must ask for the bundle rather than fail on an import (6 Dec: public round2 has
+    # studio.py but not resume.py).
+    mo.stop(not (REPO / "namma" / "resume.py").exists(), mo.Html(
         '<style>:root, :root.dark, :root.light { --background: #0b0c0e; } html, body { background: #0b0c0e; }</style>'
         '<div style="background:#111316;color:#f4f2ec;border:1px solid #30343b;border-radius:8px;padding:26px 28px;'
         'font:15px/1.55 Barlow,\'Segoe UI\',system-ui,sans-serif">'
         '<div style="font:700 30px/1 \'Barlow Condensed\',\'Arial Narrow\',sans-serif;text-transform:uppercase;'
         'letter-spacing:.03em">Namma Space <span style="color:#ffd400">Studio</span></div>'
-        '<p style="color:#a5a9b2;max-width:62ch;margin:14px 0 18px">The studio\'s code is not public yet, so it comes with '
-        'this notebook as one file, <b style="color:#f4f2ec">namma-space.bundle</b>. Upload it here once: it is kept next to '
-        'the notebook, so later sessions start straight away. Upload a newer bundle the same way.</p>'
+        '<p style="color:#a5a9b2;max-width:62ch;margin:14px 0 18px">This studio needs code newer than the public '
+        'repository, so it comes with this notebook as one file, <b style="color:#f4f2ec">namma-space.bundle</b>. Upload it '
+        'here once: it is kept next to the notebook, so later sessions start straight away. Upload a newer bundle the '
+        'same way.</p>'
         + code_upload.text
         + (f'<pre style="color:#ff6b5e;white-space:pre-wrap;margin-top:14px">{_problem}</pre>' if _problem else "")
         + "</div>"))

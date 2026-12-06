@@ -203,10 +203,21 @@ exposure differences and measures detail and geometry.
 
 [`notebooks/quality_experiment.py`](notebooks/quality_experiment.py) retrains a finished space under several
 settings on its saved frames, camera solve and depth priors, and renders held-out photos from every result
-side by side (`python -m namma.experiment`, `python -m namma compare`). Its **0. Quick GPU test** button
-(`python -m namma.experiment selftest`, about 15 minutes) first runs `tests/run_local_experiment.py` on the
-bundled clip on the cloud GPU. On a laptop that cannot compile gsplat, `--small` runs the same test with the
-stand-in renderer `tests/fake_gsplat.py`, so it checks PPISP and the experiment flow but not gsplat.
+side by side (`python -m namma.experiment`, `python -m namma compare`).
+- The saved data is downloaded once; later settings link to the first one's files.
+- The notebook stops each setting after training (`--until train`).
+- A setting that fails does not stop the others.
+- The notebook shows each setting's held-out PSNR at every checkpoint as it trains.
+
+The settings are defined in `namma/experiment.py`:
+- `lr1`: the position learning rate at gsplat's usual scale instead of the walk's (`train.means_lr_scale`);
+- `default`: 3DGS densification instead of MCMC;
+- `baseline`, `depth-hold`, `sparse` and `ppisp`.
+
+`tests/test_experiment_plan.py` checks this plan without a GPU, in about 20 s. The **0. Quick GPU test** button
+(`python -m namma.experiment selftest`, about 15 minutes) runs `tests/run_local_experiment.py` on the bundled
+clip on the cloud GPU. On a laptop that cannot compile gsplat, `--small` runs the same test with the stand-in
+renderer `tests/fake_gsplat.py`. That checks PPISP and the experiment flow, but not gsplat.
 
 ## Licences
 

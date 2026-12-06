@@ -74,6 +74,7 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("train", "max_splats"): 5_000_000, ("train", "pose_opt"): True, ("train", "pose_opt_lr"): 1e-5,
                   ("train", "pose_opt_reg"): 1e-6, ("train", "init"): "dense", ("train", "init_voxel"): 0.03,
                   ("train", "init_fraction"): 0.5, ("train", "coarse_to_fine"): False, ("train", "visible_adam"): False,
+                  ("train", "means_lr_scale"): None,
                   ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
@@ -132,6 +133,11 @@ class TrainConfig:
     coarse_to_fine: bool = False  # early steps at 1/4 and 1/2 resolution: ~16% faster, ~0.3 dB lower (classroom test)
     visible_adam: bool = False   # SelectiveAdam (update only the Gaussians a view saw): no faster in a room, ~0.35 dB
                                  # lower colour-matched PSNR in the classroom test
+    means_lr_scale: Optional[float] = None  # position learning rate = 1.6e-4 x this (MCMC's position noise follows it).
+                                 # None = the scene scale (1.1 x the farthest camera from the median camera, in units
+                                 # where the median camera distance is 1), gsplat's rule for a camera ring around an
+                                 # object. A walk through rooms gets 3-7x (house 3.08, Gyan Mandir 6.6-6.8), and both
+                                 # collapsed after step 2,500 (6 Dec); parts already use their own extent (30 Nov)
     test_every: int = 24         # every Nth frame is held out for evaluation
     checkpoint_every: int = 2500
     preview_every: int = 2500

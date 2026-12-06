@@ -1,12 +1,14 @@
 """Quality experiment: retrain a finished room under several settings and compare them.
 
 Every variant reuses the finished job's frames, camera solve and depth priors from Google Drive, so the
-only difference between the results is the setting being tested. Each variant is an ordinary pipeline
-job (priors repair -> train -> collision mesh -> export), so every result is also a viewer-ready room.
+only difference between the results is the setting being tested. They are downloaded once: the first
+variant restores them (and rebuilds the depth maps), later variants link to its files. Each variant is an
+ordinary pipeline job (priors repair -> train [-> collision mesh -> export]); with --until train it stops
+after training, which is all the comparison needs. One variant failing does not stop the others.
 
 Runs detached from the molab notebook, with the notebook's Python (it holds the Google Drive login):
 
-    python -m namma.experiment run --source-job JOB [--variants baseline ppisp] [--root /opt/namma-quality]
+    python -m namma.experiment run --source-job JOB [--variants lr1 default baseline] [--until train]
     python -m namma.experiment selftest [--root /opt/namma-quality]   # ~10 min GPU check before the long run
 
 Folders: <root>/jobs/<job>-<variant>/ (pipeline jobs), <root>/report/ (side-by-side renders and scores),
@@ -28,11 +30,35 @@ SOURCE_ROOT = "NammaSpaceBackups"
 REMOTE_ROOT = "NammaQuality"
 UPLOAD_WAIT = 3 * 3600
 
-# What each variant changes, on top of the finished job's own settings.
-VARIANTS = {
-    "baseline": {},                         # the trainer as it produced the Round 1 room
+# What each variant changes, on top of today's defaults (a job's settings are not part of its Drive backup).
+VARIANTS = {  # in the order the notebook runs them: the likeliest fix first
+    "lr1": {"train": {"means_lr_scale": 1.0}},  # positions (and MCMC's position noise) at gsplat's usual rate
+    "default": {"train": {"strategy": "default", "max_gaussians": 3_000_000}},  # 3DGS densification: no MCMC moves
+    "baseline": {},                         # today's trainer: the Round 1 room, and the house that collapsed (6 Dec)
+    "depth-hold": {"train": {"depth_lambda_end": 0.2}},  # the depth priors keep their full weight to the end
+    "sparse": {"train": {"init": "sparse"}},  # camera-solve points only (the house started 20% above cap_max)
     "ppisp": {"train": {"ppisp": True}},    # NVIDIA PPISP colour model instead of the per-frame affine fix
 }
+DESCRIPTIONS = {
+    "lr1": "Positions learn at gsplat's usual rate, not 3-7x it (the long-walk suspect)",
+    "default": "Original 3DGS growth and pruning instead of MCMC (no relocation, no position noise)",
+    "baseline": "Today's trainer, unchanged (should collapse again: the reference)",
+    "depth-hold": "Depth priors keep their full weight to the end instead of fading to a tenth",
+    "sparse": "Start from the camera-solve points only (no extra depth points)",
+    "ppisp": "PPISP colour model: exposure, vignetting, colour and response per frame",
+}
+# Every variant: no score gate (a poor variant must still report its scores).
+EXPERIMENT_SETTINGS = {"train": {"min_psnr": 0.0}}
+INPUTS = ("frames", "sfm", "priors")             # the stages every variant shares
+SHARED = ("frames", "sfm", "dataset", "priors")  # their folders; later stages replace files there, never edit them
+
+
+def _link(src, dst):
+    """A hard link costs no space; a copy where links are not possible."""
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
 
 
 class Run:
@@ -48,7 +74,8 @@ class Run:
         tmp.write_text(json.dumps(data, indent=1, default=str))
         tmp.replace(path)
 
-    def read(self, path):
+    @staticmethod
+    def read(path):
         try:
             return json.loads(Path(path).read_text())
         except (OSError, ValueError):
@@ -109,6 +136,20 @@ class Run:
                 raise RuntimeError("PPISP did not build in setup (see the newest setup-logs/*/build-ppisp.log); the ppisp variant cannot run")
             self.log(f"setup: ppisp {check.stdout.strip()} available")
 
+    def donor(self, job, variant):
+        """Another variant of this experiment, on this machine, whose frames, solve and priors are finished."""
+        from namma.config import Config
+        from namma.pipeline import SECTIONS
+        from namma.workspace import Workspace
+        for other in sorted(self.jobs.glob(f"{job}-*")):
+            ws = Workspace(other)
+            if other.name == f"{job}-{variant}" or not ws.job:
+                continue
+            cfg = Config.from_dict(ws.job["config"])
+            if all(ws.is_done(stage, cfg.stage_hash(*SECTIONS[stage])) for stage in INPUTS):
+                return ws
+        return None
+
     def prepare(self, job, variant):
         """A pipeline job holding the finished job's frames, solve and priors, with the variant's settings."""
         sys.path.insert(0, str(REPO))
@@ -120,15 +161,26 @@ class Run:
         ws = Workspace(self.jobs / name)
         remote = f"{REMOTE_ROOT}/{name}"
         if not self.done(f"base-{variant}"):
-            self.status(stage=f"{variant}: restore", message=f"Copying the camera solve and priors from {SOURCE_ROOT}/{job}")
-            self.log(f"restore {variant}: {backup.restore(ws.root, f'{SOURCE_ROOT}/{job}', self.fs)}")
-            missing = [s for s in ("frames", "sfm", "priors") if not ws.receipt(s)]
+            donor = self.donor(job, variant)
+            if donor:  # downloaded and rebuilt once: link to that variant's files
+                self.status(stage=f"{variant}: inputs", message=f"Reusing the frames, solve and depth maps of {donor.root.name}")
+                for folder in SHARED:
+                    shutil.rmtree(ws.root / folder, ignore_errors=True)
+                    if (donor.root / folder).exists():
+                        shutil.copytree(donor.root / folder, ws.root / folder, copy_function=_link)
+                for stage in INPUTS:
+                    self.write(ws.stages / f"{stage}.json", donor.receipt(stage))
+                self.log(f"inputs {variant}: linked from {donor.root.name}")
+            else:
+                self.status(stage=f"{variant}: restore", message=f"Copying the camera solve and priors from {SOURCE_ROOT}/{job}")
+                self.log(f"restore {variant}: {backup.restore(ws.root, f'{SOURCE_ROOT}/{job}', self.fs)}")
+            missing = [s for s in INPUTS if not ws.receipt(s)]
             if missing:
                 raise RuntimeError(f"{SOURCE_ROOT}/{job} has no verified {', '.join(missing)} backup to reuse")
             # A job's settings file is not part of its Drive backup, so variants start from today's defaults
             # (the settings that produced the Round 1 room) plus their own change.
             settings = Config().to_dict()
-            for source in (VARIANTS[variant], self.extra):
+            for source in (EXPERIMENT_SETTINGS, VARIANTS[variant], self.extra):
                 for section, values in source.items():
                     settings[section].update(values)
             cfg = Config.from_dict(settings)
@@ -140,7 +192,8 @@ class Run:
                                               "created": time.time(), "experiment_of": f"{SOURCE_ROOT}/{job}", "variant": variant,
                                               "config": cfg.to_dict()})
             # Same frames, solve and priors under this job's settings hashes: the pipeline skips frames/sfm
-            # and rebuilds only the depth maps from the restored metric scale (repair mode, a few minutes).
+            # and rebuilds only the depth maps from the restored metric scale (repair mode, a few minutes);
+            # with a donor's linked depth maps it skips priors too.
             for stage in ("frames", "sfm", "priors"):
                 self.write(ws.stages / f"{stage}.json", {**ws.receipt(stage), "settings": cfg.stage_hash(*SECTIONS[stage])})
             self.mark(f"base-{variant}", job=job)
@@ -151,19 +204,28 @@ class Run:
         self.log(f"restore {variant} checkpoints: {backup.restore(ws.root, remote, self.fs)}")
         return ws, remote
 
-    def train(self, ws, remote, variant):
-        if self.read(ws.root / "status.json").get("state") == "finished":
+    @staticmethod
+    def finished(ws, until):
+        """The pipeline ran every stage, or stopped as asked after `until` with that stage's receipt."""
+        state = Run.read(ws.root / "status.json").get("state")
+        return state == "finished" or bool(until and state == "paused" and ws.receipt(until))
+
+    def train(self, ws, remote, variant, until=None):
+        if self.finished(ws, until):
             self.log(f"{variant}: already finished")
             return
         (ws.root / "logs").mkdir(parents=True, exist_ok=True)
+        since = time.time()  # before the pipeline starts: its ending, however quick, counts for this uploader
         with open(ws.root / "logs" / "uploader.log", "ab") as out:
-            uploader = subprocess.Popen([sys.executable, "-m", "namma.backup", "upload", "--job", str(ws.root), "--remote", remote, "--fs", self.fs],
+            uploader = subprocess.Popen([sys.executable, "-m", "namma.backup", "upload", "--job", str(ws.root), "--remote", remote,
+                                         "--fs", self.fs, "--since", repr(since)],
                                         cwd=REPO, env=self.notebook_env(), stdin=subprocess.DEVNULL, stdout=out,
                                         stderr=subprocess.STDOUT, start_new_session=True)
-        self.status(stage=f"{variant}: pipeline", message="Rebuilding depth maps, then training", job_dir=str(ws.root))
+        self.status(stage=f"{variant}: pipeline", message="Depth maps, then training", job_dir=str(ws.root), variant=variant)
         ok = False
         try:
-            self.run([self.venv_py, "-m", "namma", "run", "--job", ws.root], f"pipeline-{variant}", self.venv_env())
+            self.run([self.venv_py, "-m", "namma", "run", "--job", ws.root] + (["--until", until] if until else []),
+                     f"pipeline-{variant}", self.venv_env())
             ok = True
         finally:
             self.status(stage=f"{variant}: upload", message="Waiting for the last Drive uploads")
@@ -171,8 +233,8 @@ class Run:
                 uploader.wait(timeout=UPLOAD_WAIT if ok else 900)
             except subprocess.TimeoutExpired:
                 self.log(f"{variant}: uploader still running after the wait; see backup_status.json")
-        state = self.read(ws.root / "status.json")
-        if state.get("state") != "finished":
+        if not self.finished(ws, until):
+            state = self.read(ws.root / "status.json")
             raise RuntimeError(f"{variant} pipeline ended as {state.get('state')}: {state.get('error')}")
 
     def report(self, job, workspaces):
@@ -191,24 +253,39 @@ class Run:
         self.log(f"report uploaded to {REMOTE_ROOT}/{job}-report")
         return self.read(out / "report.json")
 
-    def main(self, job, variants):
+    def main(self, job, variants, until=None):
         unknown = [v for v in variants if v not in VARIANTS]
         if unknown:
             raise SystemExit(f"Unknown variant(s) {unknown}; choose from {sorted(VARIANTS)}")
         self.root.mkdir(parents=True, exist_ok=True)
         commit = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        self.status(state="running", stage="starting", message="", error=None, job=job, variants=variants, started=time.time(), code=commit)
-        self.log(f"experiment on {job}: {variants} (code {commit[:7]})")
+        self.status(state="running", stage="starting", message="", error=None, job=job, variants=variants, started=time.time(),
+                    code=commit, until=until, failed={})
+        self.log(f"experiment on {job}: {variants} until {until or 'the end'} (code {commit[:7]})")
         try:
             self.setup(need_ppisp=any(VARIANTS[v].get("train", {}).get("ppisp") for v in variants))
-            workspaces = {}
+            workspaces, failed = {}, {}
             for variant in variants:
-                ws, remote = self.prepare(job, variant)
-                self.train(ws, remote, variant)
+                try:
+                    ws, remote = self.prepare(job, variant)
+                    self.train(ws, remote, variant, until)
+                except Exception as error:  # one broken setting must not cost the others their run
+                    failed[variant] = f"{type(error).__name__}: {error}"[-2000:]
+                    self.log(f"{variant} FAILED: " + traceback.format_exc()[-4000:])
+                    self.status(failed=failed)
+                    continue
                 workspaces[variant] = ws
                 self.status(**{f"finished_{variant}": self.read(ws.stages / "train.json").get("metrics", {})})
-            report = self.report(job, workspaces)
-            self.status(state="finished", stage="done", message=f"Finished: compare the results below, or in Drive {REMOTE_ROOT}/{job}-report",
+            if not workspaces:
+                raise RuntimeError("Every setting failed: " + "; ".join(f"{k}: {v}" for k, v in failed.items()))
+            try:
+                report = self.report(job, workspaces)
+            except Exception as error:  # the scores are in; the side-by-side pictures are a nicety
+                self.log("compare FAILED: " + traceback.format_exc()[-4000:])
+                self.status(report_error=f"{type(error).__name__}: {error}"[-2000:])
+                report = {}
+            done = f"Finished {len(workspaces)} of {len(variants)} settings" + (f" ({', '.join(failed)} failed)" if failed else "")
+            self.status(state="finished", stage="done", message=f"{done}: compare the results below, or in Drive {REMOTE_ROOT}/{job}-report",
                         report=report.get("jobs"))
             return 0
         except BaseException as error:
@@ -241,17 +318,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m namma.experiment")
     parser.add_argument("command", choices=["run", "selftest"])
     parser.add_argument("--source-job", help="finished job folder name in NammaSpaceBackups/ on Drive (run)")
-    parser.add_argument("--variants", nargs="+", default=list(VARIANTS))
+    parser.add_argument("--variants", nargs="+", default=["lr1", "default", "baseline"])
     parser.add_argument("--root", default="/opt/namma-quality")
     parser.add_argument("--fs", default="drive", help="tests: local:/folder stands in for Google Drive")
     parser.add_argument("--settings", help='tests: JSON merged into every variant, e.g. {"train": {"steps": 300}}')
+    parser.add_argument("--until", choices=["train", "mesh", "export"], help="stop each variant after this stage "
+                        "(train: the comparison needs nothing more)")
     args = parser.parse_args(argv)
     extra = json.loads(args.settings) if args.settings else None
     if args.command == "selftest":
         return Run(args.root, args.fs, extra).selftest()
     if not args.source_job:
         parser.error("run needs --source-job")
-    return Run(args.root, args.fs, extra).main(args.source_job, args.variants)
+    return Run(args.root, args.fs, extra).main(args.source_job, args.variants, args.until)
 
 
 if __name__ == "__main__":

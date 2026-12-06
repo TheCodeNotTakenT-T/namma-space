@@ -4,6 +4,7 @@ __generated_with = "0.26.0"
 app = marimo.App(width="medium")
 
 with app.setup:
+    import json
     import os
     import re
     import subprocess
@@ -19,8 +20,8 @@ with app.setup:
     BRANCH = "round2"
     SOURCE_ROOT = "NammaSpaceBackups"
     REMOTE_ROOT = "NammaQuality"
-    VARIANTS = {"baseline": "Today's trainer (per-frame colour fix), as for the Round 1 room",
-                "ppisp": "PPISP: exposure, vignetting, colour and camera response per frame"}
+    HOUSE_JOB = "01-01-hall-aec9693c6e"          # the evening house build of 6 Dec, whose training collapsed
+    STUDY = ["lr1", "default", "baseline"]       # selected by default, run in this order
 
 
 @app.function
@@ -49,10 +50,37 @@ def list_jobs():
     return jobs
 
 
+@app.function
+def live_evals(job_dir):
+    """Held-out scores written so far by a running training (train/metrics.jsonl)."""
+    found = []
+    try:
+        for line in (Path(job_dir) / "train" / "metrics.jsonl").read_text().splitlines():
+            if line.startswith('{"eval"'):
+                found.append(json.loads(line)["eval"])
+    except (OSError, ValueError, KeyError):
+        pass
+    return found
+
+
+@app.function
+def by_step(history):
+    """'2.5k 17.9 · 5k 18.4 · …' and a one-word verdict: does held-out PSNR hold, or fall after a peak?"""
+    points = [h for h in history if "step" in h and "psnr" in h]
+    if not points:
+        return ""
+    best = max(points, key=lambda h: h["psnr"])
+    last = points[-1]
+    verdict = (f"**fell** {best['psnr'] - last['psnr']:.1f} dB below its best ({best['psnr']:.1f} at {best['step'] / 1000:g}k)"
+               if best["psnr"] - last["psnr"] >= 1.5 else "holding" if last is best or best["psnr"] - last["psnr"] < 0.5
+               else "slightly below its best")
+    return " · ".join(f"{h['step'] / 1000:g}k {h['psnr']:.1f}" for h in points) + f" — {verdict}"
+
+
 @app.cell
 def _():
-    # The round2 code, cloned on first open and updated afterwards (the venv and builds are kept): from a git bundle
-    # uploaded next to this notebook (namma-space*.bundle, for code not yet on GitHub), otherwise from REPO_URL.
+    # The code, cloned on first open and updated afterwards (the venv and builds are kept): from a git bundle
+    # uploaded next to this notebook (namma-space*.bundle: the code is private), otherwise from REPO_URL.
     _env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     _bundles = [p for _folder in {mo.notebook_dir(), Path.cwd()} if _folder for p in Path(_folder).glob("namma-space*.bundle")]
     _source = str(max(_bundles, key=lambda p: p.stat().st_mtime)) if _bundles else REPO_URL
@@ -62,45 +90,53 @@ def _():
     else:
         subprocess.run(["git", "-C", str(REPO_DIR), "fetch", "-q", _source, BRANCH], check=True, env=_env)
         subprocess.run(["git", "-C", str(REPO_DIR), "checkout", "-q", "-B", BRANCH, "FETCH_HEAD"], check=True, env=_env)
-    sys.path.insert(0, str(REPO_DIR))
-    from namma import session
+    _code_file = REPO_DIR / "namma" / "experiment.py"
+    mo.stop('"lr1"' not in (_code_file.read_text() if _code_file.exists() else ""), mo.md(
+        "**This experiment needs the newer code from the bundle.** In the Files panel (left), upload "
+        "`namma-space.bundle` (laptop: `namma-space/output/molab-studio/`) next to this notebook, then run this "
+        "cell again with its ▶ button."))
+    # A run before the bundle arrived leaves the older modules in memory; drop them so the new code loads.
+    for _name in [m for m in sys.modules if m == "namma" or m.startswith("namma.")]:
+        del sys.modules[_name]
+    if str(REPO_DIR) not in sys.path:
+        sys.path.insert(0, str(REPO_DIR))
+    from namma import experiment, session
     from namma.workspace import read_json
     code = subprocess.run(["git", "-C", str(REPO_DIR), "log", "-1", "--format=%h %s"], capture_output=True, text=True).stdout.strip()
-    return code, read_json, session
+    return code, experiment, read_json, session
 
 
 @app.cell
-def _():
-    mo.md("""
-    # Does PPISP make the room better?
+def _(code):
+    mo.md(f"""
+    # Why does training fall apart on long walks?
 
-    Trains the room again under each setting below, on the **same frames, camera solve and depth priors**
-    as a finished Namma Space job, so the setting is the only difference. Then it renders held-out
-    photos (never used for training) from every result side by side, with scores.
+    The house (6 Dec evening) and Gyan Mandir both peaked at training step 2,500 and then got worse, while
+    single rooms trained fine. This trains the house again under a few settings, on the **same frames, camera
+    solve and depth maps** (from Google Drive), so the setting is the only difference, and shows each one's
+    held-out score (photos never used for training) as it goes. Code: `{code}`.
 
-    It uses its own folder (`/opt/namma-quality`) and its own Drive folder (`NammaQuality/`), and only
-    *reads* the finished job. Each result is also a complete room you can import into the viewer.
+    **Before you start:** GPU runtime, then connect Google Drive (Files panel > *Remote storage* > *Google Drive*,
+    and run the cell it adds).
 
-    **Before you start:** select a GPU runtime, then connect Google Drive: Files panel (left) >
-    *Remote storage* > *Google Drive*, and run the cell it adds.
+    1. **Find my jobs**, and keep `{HOUSE_JOB}` selected.
+    2. **Start**. It runs by itself: GPU setup (about 15 min), the house's frames, solve and depth maps (about
+       15-25 min, once), then each setting trains for about 20 min (the *default* one longer). About **2 hours**
+       in all; the first result appears after about 1 hour.
+    3. Watch the score line of each setting. A setting that fixes the problem keeps rising past 2.5k; one that
+       does not **falls** after it. Send a screenshot of this section when the first setting finishes, and
+       again at the end.
 
-    0. **Quick GPU test** (about 15 minutes, once per session): installs the GPU environment, then trains two
-       tiny rooms from a clip bundled with the code, stops one on purpose and resumes it, and builds a
-       comparison. Wait for **PASSED** before step 2; if it says FAILED, send the log it shows.
-    1. **Find my jobs** lists your finished rooms on Drive. Keep the DSLR classroom job selected.
-    2. **Start / resume** runs everything unattended: code, GPU environment (compiled builds come from the
-       Drive cache), then for each setting: restore, depth maps, 30,000 training steps, collision mesh,
-       export. Expect **about 1.5 to 2.5 hours** in total (longer the first time PPISP is compiled).
-    3. The status below refreshes itself. You can close the tab; the run continues while molab lives.
-       **If molab stops**, open this notebook again, connect Drive and click **Start / resume**: finished
-       settings are skipped and training resumes from its newest checkpoint on Drive.
+    You can close the tab; the run continues while molab lives. **If molab stops**, open this notebook again,
+    connect Drive and press **Start** again: finished settings are skipped, training resumes from its newest
+    checkpoint on Drive. The quick GPU test (0) is optional: skip it.
     """)
     return
 
 
 @app.cell
 def _():
-    quick = mo.ui.run_button(label="0. Quick GPU test (about 15 min)")
+    quick = mo.ui.run_button(label="0. Quick GPU test (optional, about 15 min)")
     quick
     return (quick,)
 
@@ -137,7 +173,7 @@ def _(quick_refresh, read_json, session):
     quick_refresh
     _st = read_json(ROOT / "selftest.json", {})
     if not _st:
-        _view = mo.md("Quick test: not run in this session yet.")
+        _view = mo.md("Quick test: not run in this session.")
     else:
         _state = _st.get("state")
         if _state == "running" and not session.running("namma.experiment"):
@@ -180,18 +216,19 @@ def _(find_jobs, session):
 
 
 @app.cell
-def _(jobs):
-    _default = next((j for j in jobs if "f9935280" in j), jobs[0] if jobs else None)
-    job = mo.ui.dropdown(options=jobs, value=_default, label="Job whose camera solve to reuse", full_width=True)
-    variants = mo.ui.multiselect(options={v: k for k, v in VARIANTS.items()}, value=list(VARIANTS.values()),
-                                 label="Settings to train and compare (in this order)", full_width=True)
+def _(experiment, jobs):
+    _default = HOUSE_JOB if HOUSE_JOB in jobs else (jobs[0] if jobs else None)
+    job = mo.ui.dropdown(options=jobs, value=_default, label="Job whose frames, solve and depth maps to reuse", full_width=True)
+    _labels = {f"{k}: {experiment.DESCRIPTIONS.get(k, '')}": k for k in experiment.VARIANTS}
+    variants = mo.ui.multiselect(options=_labels, value=[label for label, k in _labels.items() if k in STUDY],
+                                 label="Settings to train and compare (they run in this order)", full_width=True)
     start = mo.ui.run_button(label="2. Start / resume the experiment")
     mo.vstack([job, variants, start])
     return job, start, variants
 
 
 @app.cell
-def _(code, job, session, start, variants):
+def _(code, experiment, job, session, start, variants):
     mo.stop(not start.value)
     _problems = []
     if not session.drive_connected():
@@ -208,12 +245,12 @@ def _(code, job, session, start, variants):
     else:
         _fork = session.ensure_gdrive_fork()
         (ROOT / "logs").mkdir(parents=True, exist_ok=True)
-        _chosen = [v for v in VARIANTS if v in variants.value]
+        _chosen = [v for v in experiment.VARIANTS if v in variants.value]
         _env = {**os.environ, "PYTHONPATH": str(REPO_DIR)}
         with open(ROOT / "logs" / "launch.log", "ab") as _log:
             subprocess.Popen([sys.executable, "-m", "namma.experiment", "run", "--source-job", job.value, "--variants", *_chosen,
-                              "--root", str(ROOT)], cwd=REPO_DIR, env=_env, stdin=subprocess.DEVNULL, stdout=_log,
-                             stderr=subprocess.STDOUT, start_new_session=True)
+                              "--until", "train", "--root", str(ROOT)], cwd=REPO_DIR, env=_env, stdin=subprocess.DEVNULL,
+                             stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
         _out = mo.md(f"Started `{', '.join(_chosen)}` on `{job.value}` with code `{code}` ({_fork}). "
                      "Progress appears below; it keeps running if this tab closes.")
     _out
@@ -228,7 +265,7 @@ def _():
 
 
 @app.cell
-def _(read_json, refresh, session):
+def _(experiment, read_json, refresh, session):
     refresh
     _st = read_json(ROOT / "status.json", {})
     _parts = [mo.md("**Google Drive:** " + ("connected" if session.drive_connected() else
@@ -246,18 +283,23 @@ def _(read_json, refresh, session):
         _pipe = read_json(_job_dir / "status.json", {})
         if _pipe and "pipeline" in str(_st.get("stage")):
             _progress = _pipe.get("progress")
-            _lines.append(f"Pipeline `{_job_dir.name}`: **{_pipe.get('state')}** · stage `{_pipe.get('stage') or '-'}` · {_pipe.get('message', '')}"
+            _lines.append(f"Now `{_job_dir.name}`: stage `{_pipe.get('stage') or '-'}` · {_pipe.get('message', '')}"
                           + (f" · **{_progress:.0%}**" if isinstance(_progress, (int, float)) else ""))
-        _backup = read_json(_job_dir / "backup_status.json", {})
-        if _backup:
-            _lines.append(f"Drive backup: {_backup.get('state')}"
-                          + (f", {_backup.get('uploaded_bytes', 0) / 2**30:.2f} GiB uploaded" if _backup.get("uploaded_bytes") else "")
-                          + (f", error: {_backup['error']}" if _backup.get("error") else ""))
-        for _name in VARIANTS:
+            _live = by_step(live_evals(_job_dir))
+            if _live:
+                _lines.append(f"Held-out PSNR so far, by step: {_live}")
+        for _name in experiment.VARIANTS:
             _m = _st.get(f"finished_{_name}")
             if _m:
-                _lines.append(f"Finished **{_name}**: PSNR {_m.get('psnr') or 0:.2f} dB, colour-matched {_m.get('cc_psnr') or 0:.2f} dB, "
-                              f"SSIM {_m.get('ssim') or 0:.3f}, {_m.get('gaussians') or 0:,} Gaussians, {_m.get('minutes')} min")
+                _lines.append(f"**{_name}** finished: held-out {_m.get('psnr') or 0:.2f} dB (colour-matched {_m.get('cc_psnr') or 0:.2f}), "
+                              f"SSIM {_m.get('ssim') or 0:.3f}, LPIPS {_m.get('lpips') or 0:.3f}, {_m.get('gaussians') or 0:,} splats, "
+                              f"{_m.get('minutes')} min"
+                              + (f", kept step {_m['exported_step']:,}" if _m.get("exported_step") else "")
+                              + f"<br>by step: {by_step(_m.get('eval_history') or [])}")
+        for _name, _why in (_st.get("failed") or {}).items():
+            _lines.append(f"**{_name} failed:** `{_why[-400:]}`")
+        if _st.get("report_error"):
+            _lines.append(f"Side-by-side pictures failed (the scores above stand): `{_st['report_error'][-300:]}`")
         if _st.get("error"):
             _lines.append(f"**Error:**\n```\n{_st['error']}\n```")
         _parts.append(mo.md("\n\n".join(_lines)))
@@ -279,7 +321,7 @@ def _(read_json, refresh, session):
 
 @app.cell
 def _():
-    show_downloads = mo.ui.run_button(label="Show download buttons for the finished results")
+    show_downloads = mo.ui.run_button(label="Show download buttons for the comparison")
     show_downloads
     return (show_downloads,)
 
@@ -296,8 +338,7 @@ def _(read_json, show_downloads):
         for _job in sorted((ROOT / "jobs").iterdir()):
             _files = sorted(p for p in (_job / "export" / "DOWNLOAD_THIS").rglob("*") if p.is_file())
             if _files:
-                _items.append(mo.md(f"**Room `{_job.name}`** for the viewer (Namma Pipeline.cmd > Import a trained result; "
-                                    f"also on Drive in `{REMOTE_ROOT}/{_job.name}/`)"))
+                _items.append(mo.md(f"**Room `{_job.name}`** for the viewer (also on Drive in `{REMOTE_ROOT}/{_job.name}/`)"))
                 _items += [mo.download(data=p.read_bytes(), filename=p.name, label=f"{p.name} ({p.stat().st_size / 2**20:.0f} MiB)")
                            for p in _files]
     _out = mo.vstack(_items) if _items else mo.md("No finished experiment yet.")

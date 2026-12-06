@@ -141,7 +141,11 @@ def get_verified(fs, remote, local, sha256):
     tmp.replace(local)
 
 
-def upload_loop(job_dir, remote, fs_spec="drive", once=False):
+def upload_loop(job_dir, remote, fs_spec="drive", once=False, since=None):
+    """Upload the job's outbox until the pipeline has ended. `since`: when the caller started the pipeline run this
+    uploader belongs to (default: now). An ending reported before then is an older run's, unless `since` says
+    otherwise; without it, a run that ends before this process starts (all its stages already done) would never
+    let the uploader stop."""
     from namma.workspace import Workspace
     ws = Workspace(job_dir)
     status_path = ws.root / "backup_status.json"
@@ -157,7 +161,7 @@ def upload_loop(job_dir, remote, fs_spec="drive", once=False):
         write_json(status_path, {"state": "auth_error", "error": str(error), "time": time.time()})
         raise
     base = prefix + remote.strip("/")
-    uploaded_bytes, errors, started = 0, 0, time.time()
+    uploaded_bytes, errors, started = 0, 0, since or time.time()
     while True:
         pipeline_state = read_json(ws.root / "status.json", {})  # read BEFORE scanning the outbox
         pending = sorted(e for e in ws.outbox.iterdir() if e.is_dir() and (e / "MANIFEST.json").exists()
@@ -199,8 +203,9 @@ def upload_loop(job_dir, remote, fs_spec="drive", once=False):
             state = pipeline_state.get("state")
             write_json(status_path, {"state": "idle", "uploaded_bytes": uploaded_bytes, "errors": errors,
                                      "pipeline": state, "time": time.time()})
-            # Stop only when the outbox was empty AFTER the pipeline reported its end in this session.
-            if once or (not pending and state in ("finished", "failed") and pipeline_state.get("updated", 0) >= started):
+            # Stop only when the outbox was empty AFTER the pipeline reported its end in this session ("paused":
+            # it stopped after the stage it was asked to, as the quality experiment does after training).
+            if once or (not pending and state in ("finished", "failed", "paused") and pipeline_state.get("updated", 0) >= started):
                 return 0
             time.sleep(10)
 
@@ -362,6 +367,7 @@ def main(argv=None):
         p.add_argument("--fs", default="drive", help="'drive' or local:/folder for tests")
         if name == "upload":
             p.add_argument("--once", action="store_true")
+            p.add_argument("--since", type=float, help="when the pipeline run this uploader serves was started (epoch s)")
     fetch = sub.add_parser("fetch")
     fetch.add_argument("--video", required=True)
     fetch.add_argument("--to", required=True)
@@ -371,7 +377,7 @@ def main(argv=None):
         print(json.dumps(cache_sync(args.dir, args.remote, args.command.split("-")[1], args.fs)))
         return 0
     if args.command == "upload":
-        return upload_loop(args.job, args.remote, args.fs, args.once)
+        return upload_loop(args.job, args.remote, args.fs, args.once, args.since)
     result = restore(args.job, args.remote, args.fs) if args.command == "restore" else fetch_video(args.video, args.to, args.fs)
     print(json.dumps(result))
     return 0

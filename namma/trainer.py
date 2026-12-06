@@ -449,7 +449,11 @@ class Trainer:
                                             int(self.tc.init_fraction * self.tc.cap_max))
             xyz, rgb = np.concatenate([xyz, extra]), np.concatenate([rgb, extra_rgb])
             self.start_points["depth"] = len(extra)
-        params, self.lrs = init_splats(xyz, rgb, self.tc, self.scale, device, faint=self.start_points["depth"])
+        # Positions learn at 1.6e-4 x lr_scale per step (and MCMC's position noise follows that rate).
+        self.lr_scale = self.tc.means_lr_scale or self.scale
+        if self.lr_scale != self.scale:
+            ws.log(f"train: position learning rate at scale {self.lr_scale:.3g} instead of the scene scale {self.scale:.3g}")
+        params, self.lrs = init_splats(xyz, rgb, self.tc, self.lr_scale, device, faint=self.start_points["depth"])
         n = len(self.frames)
         # Per-frame pose corrections (3 translation + 6D rotation, zero = SfM pose); held-out frames borrow theirs.
         self.pose = torch.nn.Parameter(torch.zeros(n, 9, device=device)) if self.tc.pose_opt else None
@@ -1038,7 +1042,8 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
     metrics.update(gaussians=len(trainer.splats["means"]), steps=tc.steps, joint_steps=joint,
                    minutes=round((time.time() - started) / 60, 1),
                    start_points=trainer.start_points,
-                   priors=trainer.has_priors, scene_scale=trainer.scale, world_scale=trainer.norm, eval_history=history,
+                   priors=trainer.has_priors, scene_scale=trainer.scale, lr_scale=trainer.lr_scale, world_scale=trainer.norm,
+                   eval_history=history,
                    colour_model="ppisp" if trainer.isp is not None else "affine" if tc.appearance else "none", parts=part_metrics)
     write_json(ws.train / "eval.json", metrics)
     return metrics, [final, ws.train / "eval.json", ws.train / "metrics.jsonl"]

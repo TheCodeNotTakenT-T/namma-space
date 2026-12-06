@@ -59,10 +59,14 @@ class SfmConfig:
 @dataclass
 class PriorsConfig:
     enabled: bool = True
-    model: str = "Ruicheng/moge-2-vitl-normal"   # MIT code and weights
+    model: str = "Ruicheng/moge-3-vitl"  # MoGe-3 (Aug 2026, MIT code and weights): finer point-map detail than MoGe-2.
+                                         # Needs FlexGEMM (Triton); without it the stage falls back to fallback_model
+    fallback_model: str = "Ruicheng/moge-2-vitl-normal"   # MIT code and weights
+    refine_steps: int = 3        # MoGe-3's sparse 3D refinement steps (its default)
     resolution_level: int = 9
     min_points: int = 30         # sparse points needed to trust a frame's depth scale
-    image_long_side: int = 1920  # training images are undistorted from the original frames at this size (3840: untested)
+    image_long_side: int = 2880  # training images are undistorted from the original frames at this size. 1920 until
+                                 # 6 Dec: half of a 4K video's detail, and walking up to anything showed the blur
     prior_long_side: int = 960   # MoGe maps are stored at this size; training upsamples them. MoGe's own detail is
                                  # about this fine (it works on a ~2,500-token grid); 1920 took 4x the disk and RAM
                                  # (a 30-minute walk: ~67 GB of maps on disk instead of ~17 GB)
@@ -74,7 +78,10 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("train", "max_splats"): 5_000_000, ("train", "pose_opt"): True, ("train", "pose_opt_lr"): 1e-5,
                   ("train", "pose_opt_reg"): 1e-6, ("train", "init"): "dense", ("train", "init_voxel"): 0.03,
                   ("train", "init_fraction"): 0.5, ("train", "coarse_to_fine"): False, ("train", "visible_adam"): False,
-                  ("train", "means_lr_scale"): None,
+                  ("train", "means_lr_scale"): None, ("train", "steps_per_frame"): 45.0, ("train", "max_steps"): 80_000,
+                  ("train", "erank_lambda"): 0.01, ("train", "carve_radius"): 0.25, ("train", "carve_every"): 500,
+                  ("priors", "fallback_model"): "Ruicheng/moge-2-vitl-normal", ("priors", "refine_steps"): 3,
+                  ("mesh", "edge_filter"): 0.04, ("mesh", "fill_from_priors"): True, ("mesh", "gpu"): True,
                   ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
@@ -88,11 +95,17 @@ STRATEGY_DEFAULTS = {"default": {"init_opacity": 0.1, "init_scale": 1.0, "opacit
 
 @dataclass
 class TrainConfig:
-    steps: int = 30_000
+    steps: int = 30_000          # at least this many steps per pass
+    steps_per_frame: float = 45.0  # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
+    max_steps: int = 80_000        # 1,330 frames (church, 6 Dec) showed each frame ~22 times and left it soft
     strategy: str = "mcmc"       # "mcmc" (Round 1 room); "default" = original 3DGS densification (untested on GPU)
-    cap_max: int = 1_000_000     # mcmc only, per model: gsplat's default; one 3M model collapsed to fog (cause not found)
-    part_frames: int = 700       # mcmc only: a space with more frames than this trains in parts of about this many frames,
-                                 # each with its own cap_max, then merged (namma.trainer); 0 = always one model
+    cap_max: int = 5_000_000     # mcmc only, per model, and at most what the GPU holds (namma.trainer.gpu_cap: ~60k
+                                 # Gaussians per GiB). 1M until 6 Dec: the church's 1,060 m2 got 1.83M splats, 7x thinner
+                                 # than the classroom's, and blurred up close. (One 3M model collapsed to fog in November,
+                                 # cause not found; carve_radius and erank_lambda target the floaters behind it)
+    part_frames: int = 3000      # mcmc only: a space with more frames than this trains in parts of about this many frames,
+                                 # each with its own cap_max, then merged (namma.trainer); 0 = always one model. 700 until
+                                 # 6 Dec: the church (1,330 frames) was split in two and stitched; one model fits the GPU
     part_min_extent: float = 25.0  # metres: a space whose cameras span less (one room or hall, however long the walk) is
                                    # one model. The Round 1 classroom (713 frames) split in two scored 19.7 dB with a
                                    # smeared foreground (Molab, 29 Nov); as one model in Round 1 it scored 20.7 dB.
@@ -137,7 +150,16 @@ class TrainConfig:
                                  # None = the scene scale (1.1 x the farthest camera from the median camera, in units
                                  # where the median camera distance is 1), gsplat's rule for a camera ring around an
                                  # object. A walk through rooms gets 3-7x (house 3.08, Gyan Mandir 6.6-6.8), and both
-                                 # collapsed after step 2,500 (6 Dec); parts already use their own extent (30 Nov)
+                                 # collapsed after step 2,500 (6 Dec); parts already use their own extent (30 Nov). The
+                                 # church (5.49) did not collapse, so the scale alone is not the cause
+    erank_lambda: float = 0.01   # penalises needle-shaped Gaussians (effective rank below 2: one long axis), which look
+                                 # right from the training views and streak from anywhere else (Hyung et al., NeurIPS 2024,
+                                 # arXiv 2406.11672). 0 = off
+    carve_radius: float = 0.25   # metres: the camera walked through this space, so nothing solid is within it of any
+                                 # camera position. Gaussians there are floaters: every carve_every steps they are made
+                                 # transparent (MCMC moves them to real surfaces) and the export leaves them out. Metric
+                                 # scenes only; 0 = off. The church's first-frame preview was black with such haze
+    carve_every: int = 500
     test_every: int = 24         # every Nth frame is held out for evaluation
     checkpoint_every: int = 2500
     preview_every: int = 2500
@@ -154,17 +176,26 @@ class TrainConfig:
 @dataclass
 class MeshConfig:
     voxel: float = 0.02          # metres (scene is metric after the priors stage)
-    trunc_voxels: float = 4.0
+    trunc_voxels: float = 3.0    # 4 until 6 Dec: with the 6 cm large-space grid, 24 cm thick surfaces closed the gaps
+                                 # between the church's chair rows
     max_depth: float = 12.0
-    render_long_side: int = 960
-    max_views: int = 400         # per part of a large space
+    render_long_side: int = 1280
+    max_views: int = 600         # per part of a large space
     min_alpha: float = 0.5
+    edge_filter: float = 0.04    # a rendered depth pixel whose neighbours differ by more than this fraction of its depth
+                                 # sits on an edge, where the render blends front and back: left out (0 = keep all), so
+                                 # no surface is fused across the gap between two objects
+    fill_from_priors: bool = True  # where the render is too faint (alpha < min_alpha: plain walls the splats only half
+                                   # cover), fuse the frame's aligned MoGe depth instead, so walls are closed
+    gpu: bool = True             # fuse on the GPU (Open3D's VoxelBlockGrid) when Open3D has CUDA: a 2 cm grid of a large
+                                 # space fits there; otherwise the CPU volume with the large-space rule below
     target_triangles: int = 200_000   # viewer limit is 250,000
     min_component_fraction: float = 0.002
-    large_extent: float = 10.0   # metres: when the cameras span more (2-98% on the floor), the fused grid is coarser
-    large_max_voxel: float = 0.06  # (span / 400, at most this), depth is fused only up to large_max_depth, and a big
-    large_max_depth: float = 6.0   # raw mesh is clustered before cleaning. A 16 m hall at 2 cm and 12 m (Gyan Mandir,
-                                   # 30 Nov, 2.4M splats of a soft model) was killed during this step, probably for memory
+    large_extent: float = 10.0   # metres: when the cameras span more (2-98% on the floor), the CPU volume's grid is
+    large_max_voxel: float = 0.03  # coarser (span / 400, at most this), depth is fused only up to large_max_depth, and a
+    large_max_depth: float = 8.0   # big raw mesh is clustered before cleaning. A 16 m hall at 2 cm and 12 m (Gyan Mandir,
+                                   # 30 Nov, 2.4M splats of a soft model) was killed during this step, probably for memory.
+                                   # 6 cm and 6 m until 6 Dec
 
 
 @dataclass
@@ -214,6 +245,7 @@ def smoke_config():
     cfg.priors.image_long_side = 960
     cfg.priors.prior_long_side = 960
     cfg.train.steps = 1500
+    cfg.train.steps_per_frame = 0
     cfg.train.cap_max = 200_000
     cfg.train.max_gaussians = 200_000
     cfg.train.checkpoint_every = 500

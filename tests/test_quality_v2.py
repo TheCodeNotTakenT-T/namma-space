@@ -1,0 +1,127 @@
+"""Checks for the 6 Dec quality changes (no GPU, no data):
+
+    python tests/test_quality_v2.py
+
+1. Steps per pass grow with the training frames between train.steps and train.max_steps; the GPU budget leaves a CPU
+   run's cap alone.
+2. The needle penalty is ~0 for spheres and disks and large for needles, and it pushes a needle's scales apart less.
+3. near_cameras matches a brute-force distance check; a carved Gaussian is below MCMC's relocation threshold.
+4. Collision depth: edge pixels between two surfaces are dropped, a slanted floor is kept, faint pixels take the prior,
+   depth beyond the limit is dropped.
+5. Normals from a point map of a plane are that plane's normal; MoGe versions are read from the model name.
+6. Settings: an existing job (old defaults) keeps every stage hash; new jobs keep the frames and camera hashes (the
+   church's saved frames and camera solve are reused) and change priors, train and mesh (they run again).
+"""
+import importlib.util
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import torch
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from namma import config as C  # noqa: E402
+from namma import trainer as T  # noqa: E402
+from namma import mesh as M  # noqa: E402
+from namma import priors as P  # noqa: E402
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail else ""), flush=True)
+    if not ok:
+        failures.append(name)
+
+
+# 1. steps and budget
+tc = C.TrainConfig()
+check("church: 1,275 training frames -> 57,000 steps", T.effective_steps(tc, 1275) == 57_000, T.effective_steps(tc, 1275))
+check("short walk keeps the minimum 30,000", T.effective_steps(tc, 200) == 30_000)
+check("long walk capped at max_steps", T.effective_steps(tc, 5000) == tc.max_steps)
+tc0 = C.TrainConfig(steps=1500, steps_per_frame=0)
+check("steps_per_frame 0 = plain steps (smoke test)", T.effective_steps(tc0, 5000) == 1500)
+check("CPU device: cap unchanged", T.gpu_cap(5_000_000, "cpu") == 5_000_000)
+
+# 2. needle penalty
+def penalty(scales):
+    return float(T.erank_penalty(torch.log(torch.tensor(scales, dtype=torch.float32))))
+
+sphere, disk, needle = penalty([[1.0, 1.0, 1.0]]), penalty([[1.0, 1.0, 1e-4]]), penalty([[1.0, 1e-3, 1e-3]])
+check("sphere and disk cost nothing", sphere == 0.0 and disk < 1e-3, f"{sphere:.4f}, {disk:.4f}")
+check("needle costs ~11.5", 10.0 < needle < 12.0, f"{needle:.2f}")
+log_scales = torch.log(torch.tensor([[1.0, 0.05, 0.05]])).requires_grad_(True)
+T.erank_penalty(log_scales).backward()
+g = log_scales.grad[0]
+check("gradient widens a needle's short axes", bool(g[1] < 0 and g[2] < 0 and g[0] > 0), g.tolist())
+
+# 3. carving
+rng = np.random.default_rng(0)
+cams = torch.tensor(np.c_[np.linspace(0, 10, 50), np.full(50, -1.5), np.zeros(50)], dtype=torch.float32)
+means = torch.tensor(rng.uniform([-2, -3, -2], [12, 0, 2], size=(20000, 3)), dtype=torch.float32)
+brute = torch.cdist(means, cams).min(1).values < 0.25
+fast = T.near_cameras(means, cams, 0.25)
+check("near_cameras = brute force", bool((brute == fast).all()), f"{int(fast.sum())} near of {len(means)}")
+check("radius 0 carves nothing", not T.near_cameras(means, cams, 0.0).any())
+check("carved opacity is under MCMC's 0.005", torch.sigmoid(torch.tensor(T.CARVED_LOGIT)).item() < 0.005)
+
+# 4. collision depth
+mc = C.MeshConfig()
+h, w = 60, 80
+depth = np.full((h, w), 2.0, np.float32)
+depth[:, 40:] = 5.0                                   # a step: object at 2 m in front of a wall at 5 m
+alpha = np.ones((h, w), np.float32)
+edge = M.edge_mask(depth, mc.edge_filter)
+check("step edge flagged", bool(edge[10:50, 39:41].all()) and not edge[10:50, 10:30].any())
+yy = np.arange(h, dtype=np.float32)[:, None].repeat(w, 1)
+floor = 1.0 + 0.02 * yy                               # a floor seen at a slant: 2% deeper per row
+check("slanted floor kept", not M.edge_mask(floor, mc.edge_filter)[5:-5, 5:-5].any())
+alpha2 = alpha.copy()
+alpha2[:, :20] = 0.1                                  # a faint wall on the left
+prior = np.full((h // 2, w // 2), 3.0, np.float16)    # priors are stored smaller than the render
+far = depth.copy()
+far[50:, :] = 30.0
+fused, filled = M.fusion_depth(far, alpha2, prior.astype(np.float32), mc, max_depth=8.0)
+check("faint pixels take the prior", bool(np.allclose(fused[5:45, 2:18], 3.0)) and filled > 0, f"filled {filled}")
+check("beyond max depth dropped", bool((fused[52:, 25:35] == 0).all()))
+no_fill = C.MeshConfig(fill_from_priors=False)
+fused2, filled2 = M.fusion_depth(far, alpha2, prior.astype(np.float32), no_fill, max_depth=8.0)
+check("fill off: faint pixels stay empty", filled2 == 0 and (fused2[5:45, 2:18] == 0).all())
+
+# 5. normals and MoGe versions
+u, v = np.meshgrid(np.linspace(-1, 1, 40), np.linspace(-1, 1, 30))
+points = torch.tensor(np.stack([u, v, 2.0 + 0.5 * u], -1), dtype=torch.float32)  # the plane z = 2 + 0.5 x
+n = P.normals_from_points(points)[5:-5, 5:-5].reshape(-1, 3)
+want = torch.nn.functional.normalize(torch.tensor([-0.5, 0.0, 1.0]), dim=0)
+error = float((n @ want).abs().min())
+check("plane normals are the plane's normal", error > 0.9999, f"min |cos| {error:.6f}")
+check("border normals are zero (masked later)", float(P.normals_from_points(points)[0].norm(dim=-1).max()) == 0.0)
+check("MoGe versions", P.moge_version("Ruicheng/moge-3-vitl") == 3 and P.moge_version("Ruicheng/moge-2-vitl-normal") == 2)
+
+# 6. settings hashes against the previous commit's config.py
+with tempfile.TemporaryDirectory() as tmp:
+    old_src = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:namma/config.py"], capture_output=True, text=True, check=True).stdout
+    path = Path(tmp) / "old_config.py"
+    path.write_text(old_src, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("old_config", path)
+    old = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(old)
+sections = {"frames": ("frames",), "sfm": ("frames", "sfm"), "priors": ("frames", "sfm", "priors"),
+            "train": ("frames", "sfm", "priors", "train"), "mesh": ("frames", "sfm", "priors", "train", "mesh")}
+existing = old.Config().to_dict()  # what an existing job.json holds
+same = {s: C.Config.from_dict(existing).stage_hash(*secs) == old.Config.from_dict(existing).stage_hash(*secs)
+        for s, secs in sections.items()}
+check("existing jobs: every stage hash unchanged", all(same.values()), same)
+new = C.Config()
+moved = {s: new.stage_hash(*secs) != old.Config().stage_hash(*secs) for s, secs in sections.items()}
+check("new jobs: frames and cameras reused, priors/train/mesh run again",
+      moved == {"frames": False, "sfm": False, "priors": True, "train": True, "mesh": True}, moved)
+smoke = C.smoke_config()
+check("smoke test keeps its 1,500 steps", T.effective_steps(smoke.train, 10_000) == 1500)
+
+print(f"\n{'ALL PASSED' if not failures else 'FAILED: ' + ', '.join(failures)}")
+sys.exit(1 if failures else 0)

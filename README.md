@@ -119,7 +119,7 @@ and the editor link with the job's backups on Drive, so a rebuild goes to the sa
 | --- | --- |
 | `notebooks/namma_space.py` | **Namma Space Studio**: the marimo notebook you open on Molab (engine, footage, build, your space) |
 | `notebooks/quality_experiment.py` | Retrains a finished space under several settings and compares them side by side |
-| `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-2, Node.js, the built viewer, self-checks |
+| `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-3 (FlexGEMM), Node.js, the built viewer, self-checks |
 | `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `publish` (puts the site online), `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check`, `capture_check` (judges footage on a laptop before a build) |
 | `env/` | Locked Python requirements and the one gsplat patch |
 | `viewer/` | Browser viewer, importer, automatic walking setup and site packager ([viewer/README.md](viewer/README.md)) |
@@ -168,9 +168,13 @@ finished stages are not repeated. It tests the plumbing, not image quality.
   walk neighbours and DINOv2 look-alikes, then checked by COLMAP with fewer RANSAC trials. A camera step that stops
   part-way (a lost session) leaves its database, and the next run continues it: finished frames and pairs are
   skipped. Every 10 minutes the log records memory, disk and load.
-- **Training:** gsplat MCMC with metric depth and normal priors from MoGe-2, a learned pose correction per frame
-  (phone video poses are slightly off), a dense start from the depth priors so plain surfaces begin covered, and
-  per-frame colour correction. Coarse-to-fine resolution and SelectiveAdam are available but off: both cost
+- **Training:** gsplat MCMC with metric depth and normal priors from MoGe-3 (MoGe-2 when MoGe-3 cannot load), a
+  learned pose correction per frame (phone video poses are slightly off), a dense start from the depth priors so
+  plain surfaces begin covered, and per-frame colour correction. Since 7 Dec (quality v2, after the church came out
+  soft up close): training images at 2880 px, up to 5M Gaussians in one model (less on a smaller GPU), 45 steps per
+  training frame (30k-80k), a penalty on needle-shaped Gaussians (they streak when seen from a new angle), and the
+  space the camera walked through is kept clear of floaters (Gaussians within 25 cm of a camera position are made
+  transparent while training and left out of the export). Coarse-to-fine resolution and SelectiveAdam are available but off: both cost
   quality in our classroom test. Frames are read from disk as training uses them (a few ahead), so memory does
   not grow with the length of the walk. Held-out frames are scored with PSNR, SSIM and LPIPS, from poses aligned
   like their neighbours'.
@@ -180,8 +184,8 @@ finished stages are not repeated. It tests the plumbing, not image quality.
 Defaults (`namma/config.py`) are the ones that produced the Round 1 room. Options (the studio's **Advanced
 settings** take them as JSON):
 
-- **Large spaces train in parts.** One model stays healthy up to 1M Gaussians (`train.cap_max`; a 3M model
-  collapsed to fog), so a capture with more than `train.part_frames` (700) frames whose cameras span more than
+- **Large spaces train in parts.** A capture with more than `train.part_frames` (3,000; 700 until 7 Dec) frames
+  whose cameras span more than
   `train.part_min_extent` (25 m) is split: the whole space trains first (half the steps), then each part, a
   cluster of camera positions on the floor plane, is refined with its own budget from the whole-space Gaussians
   in and around its cell, with the rest of the space drawn as a fixed background and the colour correction held
@@ -196,7 +200,11 @@ settings** take them as JSON):
 - `train.ppisp = true`: NVIDIA PPISP models each frame's exposure, vignetting, colour and camera response
   during training instead of a simple per-frame colour fix (the studio has a checkbox for it).
 - `train.strategy = "default"`: original 3DGS densification, grows past 1M Gaussians.
-- `priors.image_long_side = 3840`: 4K training images from 4K video (not yet run on a GPU).
+- `priors.image_long_side = 3840`: 4K training images from 4K video (2880 by default; 3840 not yet run on a GPU).
+- `train.cap_max`, `train.steps_per_frame`, `train.max_steps`, `train.erank_lambda`, `train.carve_radius`: the
+  quality v2 settings above (0 turns the last three off).
+- **Collision:** rendered depth fused on a 2 cm grid on the GPU (Open3D), with the depth priors filling faint walls
+  and edge pixels left out so gaps between objects stay open (`mesh.fill_from_priors`, `mesh.edge_filter`).
 
 Every training run reports two scores on held-out photos: **PSNR** of the plain render, which is what the
 web viewer shows, and **colour-matched PSNR** after the best colour map onto the photo, which ignores

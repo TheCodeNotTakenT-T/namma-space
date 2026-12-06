@@ -55,7 +55,7 @@ if it fails):
 | gsplat-source | gsplat at a pinned commit in `/opt/namma-src/gsplat` + `env/patches/gsplat-relocation-sign.patch` (sm_120 fix, upstream PR #1060) |
 | ppisp-source | PPISP at a pinned commit in `/opt/namma-src/ppisp` (Apache-2.0; optional colour model, `train.ppisp`) |
 | extensions | builds gsplat (required) and PPISP (optional), each reused when toolchain and sources match and cached in `/opt/namma-cache` |
-| moge | MoGe-2 + utils3d and LightGlue at pinned commits, `--no-deps` (keeps NumPy 1.26.4; kornia is in the lock file) |
+| moge | MoGe (MoGe-3 and MoGe-2 models) + utils3d and LightGlue at pinned commits, `--no-deps` (keeps NumPy 1.26.4; kornia is in the lock file); FlexGEMM (MIT, Triton) for MoGe-3, optional: without it the priors use MoGe-2 |
 | viewer | `npm ci` and `npm run build` in `viewer/` with the venv's Node.js (also installs wrangler, used to publish); skipped when this viewer source was already built |
 | gpu-checks | `python -m namma check`: environment, torch_cuda, gsplat (render + backward, relocation kernel, depth→normal), ppisp (passes as not installed when absent), pipeline_imports (incl. pycolmap without CUDA), matching (ALIKED + LightGlue on a synthetic pair, which also caches their weights and the DINOv2 retrieval model; passes as unavailable when they cannot load, and the camera solve then uses SIFT), open3d_tsdf, website (Node.js, built viewer, walking-setup, packager and live-places tests) |
 
@@ -67,9 +67,9 @@ Everything is uploaded with a checksum check and VERIFIED.json, to `NammaSpaceBa
 |---|---|---|
 | frames | sharp, overlapping keyframes from every video, at least 2 per second (PyAV + OpenCV), upright, HDR converted to ordinary colours, named `v01_…`, `v02_…` | frames + metrics |
 | sfm | CPU SIFT features with a camera model per video (progress per 250 frames); matching with COLMAP's CPU matcher up to 1,500 frames, above that COLMAP's rule on the GPU for walk neighbours and DINOv2 look-alikes (namma.matching), checked by COLMAP with fewer RANSAC trials; ALIKED + LightGlue on the GPU when SIFT leaves frames unplaced; global mapper refined by re-triangulation and bundle adjustment, incremental mapper for shorter walks (longer ones only when the global solve fails); gravity levelling, undistortion; reports how much of each video joined. A stop part-way keeps the database on this machine and the next run continues it (not on Drive: a lost machine starts the step again) | sparse models, undistorted images |
-| priors | undistorts the original frames at `priors.image_long_side` (1920 px); MoGe-2 metric depth + normals (stored at 960 px) aligned to the SfM points; scene scaled to metres (estimated) | metric model + per-frame scales (maps are recomputed) |
-| train | gsplat MCMC (1M Gaussians, 30,000 steps), L1+SSIM, depth/normal priors, per-frame colour correction and pose refinement, dense start from the priors, frames read from disk as needed, checkpoints every 2,500 steps, PSNR/SSIM/LPIPS on held-out frames; more than 700 frames with cameras spanning more than 25 m: the whole space (15,000 steps), then parts of ~700 frames with up to 1M Gaussians each, merged, then all parts together (15,000 steps) (README, "Large spaces"); a room or hall is always one model | every checkpoint, the whole-space model, each finished part and the joint model, final model |
-| mesh | TSDF fusion of rendered depth (Open3D 0.19), cleanup, ≤200k triangles, GLB | room.glb |
+| priors | undistorts the original frames at `priors.image_long_side` (2880 px); MoGe-3 (else MoGe-2) metric depth + normals (stored at 960 px) aligned to the SfM points; scene scaled to metres (estimated) | metric model + per-frame scales (maps are recomputed) |
+| train | gsplat MCMC (up to 5M Gaussians in one model, 45 steps per frame within 30k-80k; needle penalty; floaters near the camera path cleared), L1+SSIM, depth/normal priors, per-frame colour correction and pose refinement, dense start from the priors, frames read from disk as needed, checkpoints every 2,500 steps, PSNR/SSIM/LPIPS on held-out frames; more than 700 frames with cameras spanning more than 25 m: the whole space (15,000 steps), then parts of ~700 frames with up to 1M Gaussians each, merged, then all parts together (15,000 steps) (README, "Large spaces"); a room or hall is always one model | every checkpoint, the whole-space model, each finished part and the joint model, final model |
+| mesh | TSDF fusion of rendered depth (Open3D 0.19; 2 cm grid on the GPU, CPU fallback), depth priors fill faint walls, edge pixels left out, cleanup, ≤200k triangles, GLB | room.glb |
 | export | `DOWNLOAD_THIS/result-<id>/` zip (parts ≤ 90 MiB) in the desktop importer's format | the files themselves |
 | site | the website: compressed splats, collision, automatic walking setup, empty places file, viewer, licences; a newer viewer remakes it | the site, and `site.zip` as a plain file |
 | (publish) | not a stage: after a build with a Cloudflare token, the site goes online (`namma/publish.py`) | `publish.json`: address and editor link |
@@ -77,7 +77,7 @@ Everything is uploaded with a checksum check and VERIFIED.json, to `NammaSpaceBa
 ## Licences (commercial use)
 
 gsplat (Apache-2.0), pycolmap/COLMAP CPU path (BSD-3; GPU SIFT is never used), LightGlue code and weights
-(Apache-2.0), ALIKED (BSD-3), kornia (Apache-2.0), DINOv2 weights via timm (Apache-2.0), MoGe-2 code and weights (MIT),
+(Apache-2.0), ALIKED (BSD-3), kornia (Apache-2.0), DINOv2 weights via timm (Apache-2.0), MoGe-2 and MoGe-3 code and weights (MIT), FlexGEMM (MIT),
 PyAV (BSD-3), OpenCV (Apache-2.0), Open3D (MIT), trimesh (MIT), PyTorch (BSD), Node.js via nodejs-wheel (MIT),
 wrangler (MIT or Apache-2.0; a publishing tool, not part of the site). wrangler's local emulator pulls in sharp,
 whose prebuilt libvips binaries are LGPL-3.0 (dynamically linked, unmodified, never shipped in a site).

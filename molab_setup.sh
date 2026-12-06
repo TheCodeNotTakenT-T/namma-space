@@ -26,8 +26,9 @@ PREBUILT_BASE="${NAMMA_PREBUILT_BASE:-https://github.com/TheCodeNotTakenT-T/namm
 PPISP_URL=https://github.com/nv-tlabs/ppisp.git
 PPISP_COMMIT=a247368047651db2e03e6f97a36e4f5bebbe5c5f    # nv-tlabs/ppisp (Apache-2.0), 23 Sep 2026: optional colour model
 PPISP_DIR=/opt/namma-src/ppisp
-MOGE_COMMIT=74fbce054ebed49800de42d0ad0e83495065719a     # microsoft/MoGe (MIT), MoGe-2 model used
+MOGE_COMMIT=74fbce054ebed49800de42d0ad0e83495065719a     # microsoft/MoGe (MIT): MoGe-3 model used (MoGe-2 fallback)
 UTILS3D_COMMIT=62f09d58509485564e24d5d9f6aac9ee9ebc0c37  # pinned by MoGe's pyproject
+FLEXGEMM_COMMIT=b2fadb29d41846c7981ade6801ffc689fae119cf  # JeffreyXiang/FlexGEMM (MIT, Triton): MoGe-3's sparse refiner
 LIGHTGLUE_COMMIT=5a650c444718caffc2669dc0094cde908f42dd73  # cvg/LightGlue (Apache-2.0; ALIKED BSD-3): learned SfM features
 VENV="${NAMMA_VENV:-$REPO_ROOT/.venv}"
 VENV_PY="$VENV/bin/python"
@@ -203,10 +204,15 @@ fetch_ppisp() {  # scratch copy of the pinned upstream source, like gsplat's
 
 install_moge() {  # pure Python; --no-deps keeps NumPy 1.26.4 (MoGe 3.0's pyproject asks for numpy>=2). Also LightGlue
                   # (its kornia dependency is in the lock file).
-    local stamp="$VENV/.namma-builds/moge" want="$MOGE_COMMIT $UTILS3D_COMMIT $LIGHTGLUE_COMMIT"
+    local stamp="$VENV/.namma-builds/moge" want="$MOGE_COMMIT $UTILS3D_COMMIT $LIGHTGLUE_COMMIT $FLEXGEMM_COMMIT"
     if [[ -f "$stamp" && "$(cat "$stamp")" == "$want" ]] && "$VENV_PY" -c "import moge.model.v2, utils3d_moge, lightglue" 2>/dev/null; then
         echo "MoGe and LightGlue already installed at the pinned commits."
         return
+    fi
+    # MoGe-3 (priors.model) needs FlexGEMM: pure Python on Triton (no CUDA build unless FLEX_GEMM_BUILD_CUDA is set). Optional:
+    # without it the priors stage falls back to MoGe-2 (priors.fallback_model), so a failure here only warns.
+    if ! "$VENV_PY" -m pip install --no-deps --no-cache-dir --force-reinstall             "flex_gemm @ git+https://github.com/JeffreyXiang/FlexGEMM.git@$FLEXGEMM_COMMIT" > "$LOG_DIR/install-flexgemm.log" 2>&1; then
+        tail -n 15 "$LOG_DIR/install-flexgemm.log"; echo "WARNING FlexGEMM install failed: depth priors will use MoGe-2."
     fi
     if ! "$VENV_PY" -m pip install --no-deps --no-cache-dir --force-reinstall             "moge @ git+https://github.com/microsoft/MoGe.git@$MOGE_COMMIT"             "utils3d_moge @ git+https://github.com/EasternJournalist/utils3d-moge.git@$UTILS3D_COMMIT"             "lightglue @ git+https://github.com/cvg/LightGlue.git@$LIGHTGLUE_COMMIT"             > "$LOG_DIR/install-moge.log" 2>&1; then
         tail -n 30 "$LOG_DIR/install-moge.log"; echo "MoGe/LightGlue install failed."; exit 1

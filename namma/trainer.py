@@ -230,7 +230,7 @@ def plan_parts(trainer, tc):
     k, label = len(centers), nearest(cams, centers)
     seen = observed_points(trainer.ws, frames, trainer.center, trainer.norm)
     looks_in = [nearest(floor_xz(pts), centers) if len(pts) else torch.zeros(0, dtype=torch.long) for pts in seen]
-    cap = min(tc.cap_max, tc.max_splats // k)
+    cap = min(trainer.cap, tc.max_splats // k)
     parts = [Part(j, sorted(i for i in range(len(frames)) if label[i] == j or (looks_in[i] == j).float().mean() >= 0.25), cap)
              for j in range(k)]
     return centers, [p for p in parts if p.frames]
@@ -427,6 +427,48 @@ def psnr_value(a, b):
     return float(-10 * torch.log10(F.mse_loss(a, b).clamp_min(1e-10)))
 
 
+# ---- quality v2 (6 Dec): budget, length, needles, floaters ----------------------------------------------------------
+GAUSSIANS_PER_GIB = 60_000  # ~5.7M on the 96 GB RTX PRO 6000, 1.4M on 24 GB; training at 2880 px used well under this
+CARVED_LOGIT = math.log(0.001 / 0.999)  # opacity 0.001: under the 0.005 below which MCMC relocates a Gaussian
+
+
+def effective_steps(tc, train_frames):
+    """Steps per pass: tc.steps, or tc.steps_per_frame per training frame when that is more, at most tc.max_steps."""
+    if not tc.steps_per_frame:
+        return tc.steps
+    by_frames = int(round(tc.steps_per_frame * train_frames / 1000.0)) * 1000
+    return max(tc.steps, min(tc.max_steps, by_frames))
+
+
+def gpu_cap(cap, device):
+    """The Gaussian budget: cap, but at most what this GPU holds (GAUSSIANS_PER_GIB)."""
+    if not str(device).startswith("cuda") or not torch.cuda.is_available():
+        return cap
+    gib = torch.cuda.get_device_properties(torch.device(device)).total_memory / 2**30
+    return max(100_000, min(cap, int(gib * GAUSSIANS_PER_GIB)))
+
+
+def erank_penalty(log_scales, eps=1e-5):
+    """Mean over Gaussians of max(-log(erank - 1 + eps), 0), erank = exp(entropy of the normalised variances) (Hyung et
+    al., NeurIPS 2024): 0 for disks and spheres (erank >= 2), about 11.5 for a needle (erank -> 1)."""
+    variances = torch.exp(2 * log_scales)
+    q = variances / variances.sum(-1, keepdim=True).clamp_min(1e-30)
+    erank = torch.exp(-(q * torch.log(q.clamp_min(1e-30))).sum(-1))
+    return torch.clamp(-torch.log(erank - 1 + eps), min=0).mean()
+
+
+def near_cameras(means, cams, radius):
+    """[N] bool: Gaussian centres within `radius` of any camera position (means [N, 3], cams [M, 3], same device)."""
+    near = torch.zeros(len(means), dtype=torch.bool, device=means.device)
+    if radius <= 0 or not len(means) or not len(cams):
+        return near
+    lo, hi = cams.min(0).values - radius, cams.max(0).values + radius
+    candidates = ((means >= lo) & (means <= hi)).all(1).nonzero().squeeze(1)
+    for chunk in candidates.split(max(1024, int(2e7 // len(cams)))):
+        near[chunk] = torch.cdist(means[chunk].float(), cams.float()).min(1).values < radius
+    return near
+
+
 class Trainer:
     def __init__(self, ws, cfg, device="cuda"):
         """Loads the data and prepares training the whole space for train.steps."""
@@ -442,11 +484,19 @@ class Trainer:
         self.scale = scene_scale(self.frames)
         self.has_priors = any(f.has_depth for f in self.frames)
         self.metric = self.has_priors and bool((ws.receipt("priors") or {}).get("metrics", {}).get("metric_scale"))
+        self.total_steps = effective_steps(self.tc, len(self.all_train_ids))
+        self.cap = gpu_cap(self.tc.cap_max, device)
+        ws.log(f"train: {self.total_steps:,} steps per pass for {len(self.all_train_ids):,} training frames, up to "
+               f"{self.cap:,} Gaussians" + (f" (this GPU's share of the {self.tc.cap_max:,} asked for)" if self.cap < self.tc.cap_max else ""))
+        # The camera walked through the space around its positions: nothing solid is there (training units).
+        self.cam_centers = torch.stack([f.c2w[:3, 3] for f in self.frames]).to(device)
+        self.carve_units = self.tc.carve_radius / self.norm if self.metric and self.tc.carve_radius > 0 else 0.0
+        self.carved, self.exported_gaussians = 0, None
         self.start_points = {"sfm": len(xyz), "depth": 0}
         if self.tc.init == "dense" and self.has_priors:
             # The scene is in metres after the priors stage; the normalisation divided everything by self.norm.
             extra, extra_rgb = depth_points(self.frames, self.all_train_ids, self.tc.init_voxel / self.norm, 10.0 / self.norm,
-                                            int(self.tc.init_fraction * self.tc.cap_max))
+                                            int(self.tc.init_fraction * self.cap))
             xyz, rgb = np.concatenate([xyz, extra]), np.concatenate([rgb, extra_rgb])
             self.start_points["depth"] = len(extra)
         # Positions learn at 1.6e-4 x lr_scale per step (and MCMC's position noise follows that rate).
@@ -468,12 +518,12 @@ class Trainer:
             self.isp = PPISP(num_cameras=1 + max(f.camera for f in self.frames), num_frames=n,
                              config=PPISPConfig(controller_activation_ratio=PPISP_CONTROLLER_START)).to(device)
             self.isp_opts = self.isp.create_optimizers()
-            self.isp_scheds = self.isp.create_schedulers(self.isp_opts, max_optimization_iters=self.tc.steps)
+            self.isp_scheds = self.isp.create_schedulers(self.isp_opts, max_optimization_iters=self.total_steps)
         # A part trains in front of a fixed background and starts from trained Gaussians and colours ("warm").
         self.background, self.warm, self.offset = None, False, 0
         self.train_ids, self.test_ids, self.settings = self.all_train_ids, self.all_test_ids, self.base_settings
         self._pool, self._ahead = ThreadPoolExecutor(2), deque()
-        self._begin(params, self.tc.cap_max, ws.train / "ckpt", self.tc.steps)
+        self._begin(params, self.cap, ws.train / "ckpt", self.total_steps)
 
     def _begin(self, params, cap, ckpt_dir, steps, means_lr=1.0):
         """Fresh optimisation state for one pass of `steps` over self.train_ids (positions at means_lr x the usual rate)."""
@@ -734,6 +784,10 @@ class Trainer:
             loss = loss + tc.value("opacity_reg") * torch.sigmoid(self.splats["opacities"]).mean()
         if tc.value("scale_reg") and not self.frozen:
             loss = loss + tc.value("scale_reg") * torch.exp(self.splats["scales"]).mean()
+        if tc.erank_lambda and not self.frozen:
+            erank = erank_penalty(self.splats["scales"])
+            loss = loss + tc.erank_lambda * erank
+            terms["erank"] = erank.item()
         if self.isp is not None:
             loss = loss + self.isp.get_regularization_loss()
         elif tc.appearance and step >= 1000 and not self.warm:
@@ -778,6 +832,10 @@ class Trainer:
                 self.ws.log(f"step {step}: {len(self.splats['means']):,} Gaussians, densification stopped (max_gaussians)")
         self.bad_steps = 0
         self.step += 1
+        if self.carve_units and not self.frozen and self.step % tc.carve_every == 0 and self.step < self.strategy.refine_stop_iter:
+            self.carved += self.carve()
+            if self.step % 5000 == 0:
+                self.ws.log(f"step {self.step}: {self.carved:,} floaters near the camera path made transparent so far")
         terms["loss"] = loss.item()
         terms["psnr"] = (-10 * torch.log10(F.mse_loss(rgb_c.detach(), gt).clamp_min(1e-10))).item()
         return terms
@@ -850,9 +908,29 @@ class Trainer:
             for k, v in splats.items():
                 self.splats[k].data = v.to(self.device)
 
+    @torch.no_grad()
+    def carve(self):
+        """Make this pass's Gaussians within carve_radius of any camera position transparent: the camera walked through
+        that space, so they are floaters, and MCMC relocates them to where the photos need them. Returns how many."""
+        near = near_cameras(self.splats["means"].detach(), self.cam_centers, self.carve_units)
+        near &= self.splats["opacities"].detach() > CARVED_LOGIT  # count each only once
+        n = int(near.sum())
+        if n:
+            self.splats["opacities"].data[near] = CARVED_LOGIT
+        return n
+
     def export_final(self):
-        """final.pt is in the dataset's (metric) world, whatever the training normalisation."""
+        """final.pt is in the dataset's (metric) world, whatever the training normalisation. Gaussians that are all but
+        transparent, or sit where the camera walked (carve_radius), are left out."""
         splats = self.snapshot()
+        keep = torch.sigmoid(splats["opacities"]) >= 0.005
+        if self.carve_units:
+            keep &= ~near_cameras(splats["means"].to(self.device), self.cam_centers, self.carve_units).cpu()
+        self.exported_gaussians = int(keep.sum())
+        if self.exported_gaussians < len(keep):
+            self.ws.log(f"export: {len(keep) - self.exported_gaussians:,} of {len(keep):,} Gaussians left out (transparent, "
+                        f"or within {self.tc.carve_radius:g} m of the camera path)")
+            splats = {k: v[keep] for k, v in splats.items()}
         splats["means"] = splats["means"] * self.norm + self.center
         splats["scales"] = splats["scales"] + math.log(self.norm)
         path = self.ws.train / "final.pt"
@@ -943,15 +1021,16 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
     trainer = Trainer(ws, cfg)
     centers, parts = plan_parts(trainer, tc)
     names = [f.name for f in trainer.frames]
-    joint = (tc.steps // 2 if tc.joint_steps is None else tc.joint_steps) if parts else 0
+    steps = trainer.total_steps
+    joint = (steps // 2 if tc.joint_steps is None else tc.joint_steps) if parts else 0
     if parts:
         if trainer.isp is not None:
             ws.log("Training in parts uses the per-frame colour correction; PPISP is left out")
             trainer.isp, trainer.isp_opts, trainer.isp_scheds = None, [], []
-        trainer._begin(trainer.snapshot(), tc.cap_max, ws.train / "ckpt", tc.steps // 2)
-        ws.log(f"{len(names)} frames: the whole space ({tc.steps // 2} steps), then {len(parts)} parts of up to "
+        trainer._begin(trainer.snapshot(), trainer.cap, ws.train / "ckpt", steps // 2)
+        ws.log(f"{len(names)} frames: the whole space ({steps // 2} steps), then {len(parts)} parts of up to "
                f"{parts[0].cap:,} Gaussians ({[len(p.frames) for p in parts]} frames), then all together ({joint} steps)")
-    passes = [trainer.steps] + [tc.steps] * len(parts) + ([joint] if joint else [])
+    passes = [trainer.steps] + [steps] * len(parts) + ([joint] if joint else [])
     whole_path = ws.train / "whole.pt"
     whole = _saved(whole_path, trainer) if parts else None
     if whole:
@@ -975,7 +1054,7 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
         base, pieces = trainer.snapshot(), []
         for n, part in enumerate(parts, 1):
             label, path = f"part {n} of {len(parts)}", ws.train / "parts" / f"part_{part.index:02d}.pt"
-            if not trainer.focus(part, centers, base, path.parent / f"p{part.index:02d}", tc.steps, sum(passes[:n])):
+            if not trainer.focus(part, centers, base, path.parent / f"p{part.index:02d}", steps, sum(passes[:n])):
                 ws.log(f"WARNING {label}: nothing to train there; its cell keeps the whole-space model")
                 pieces.append(in_cell(base, part.index, centers))
                 part_metrics.append({"frames": len(part.frames), "gaussians": len(pieces[-1]["means"]), "trained": False})
@@ -1039,7 +1118,8 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
         metrics["pose_correction"] = {"median_m": round(float(moved[:, :3].norm(dim=1).median()) * trainer.norm, 4),
                                       "max_m": round(float(moved[:, :3].norm(dim=1).max()) * trainer.norm, 4),
                                       "median_deg": round(float(angle.median()), 3), "max_deg": round(float(angle.max()), 3)}
-    metrics.update(gaussians=len(trainer.splats["means"]), steps=tc.steps, joint_steps=joint,
+    metrics.update(gaussians=len(trainer.splats["means"]), exported_gaussians=trainer.exported_gaussians, cap=trainer.cap,
+                   carved=trainer.carved, steps=steps, joint_steps=joint,
                    minutes=round((time.time() - started) / 60, 1),
                    start_points=trainer.start_points,
                    priors=trainer.has_priors, scene_scale=trainer.scale, lr_scale=trainer.lr_scale, world_scale=trainer.norm,

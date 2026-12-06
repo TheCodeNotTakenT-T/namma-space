@@ -1,8 +1,15 @@
 """Collision mesh: TSDF fusion of depth rendered from the trained splats (Open3D 0.19, MIT).
 
-The mesh is built in exactly the splat's coordinate frame (no transform), cleaned of small floating
-pieces, decimated to the viewer's triangle budget and written as GLB (trimesh, MIT).
+Each view's rendered depth is fused where the render is opaque; where it is too faint (plain walls the splats only half
+cover) the frame's aligned MoGe depth fills in, and pixels on depth edges (where a render blends front and back) are left
+out, so no surface is fused across the gap between two objects. The grid is 2 cm on the GPU (Open3D's VoxelBlockGrid),
+or on the CPU a coarser one for large spaces. The mesh is built in exactly the splat's coordinate frame (no transform),
+cleaned of small floating pieces, decimated to the viewer's triangle budget and written as GLB (trimesh, MIT).
 """
+import subprocess
+import sys
+
+import cv2
 import numpy as np
 import open3d as o3d
 import torch
@@ -29,24 +36,126 @@ def camera_extent(frames):
     return float((torch.quantile(xz, 0.98, dim=0) - torch.quantile(xz, 0.02, dim=0)).max())
 
 
+def edge_mask(depth, threshold):
+    """[H, W] bool: pixels whose 4-neighbours differ from each other by more than threshold x their depth (a render
+    blends front and back there). The image border counts as an edge."""
+    edge = np.ones(depth.shape, bool)
+    if threshold <= 0:
+        edge[:] = False
+        return edge
+    jump = np.maximum(np.abs(depth[1:-1, 2:] - depth[1:-1, :-2]), np.abs(depth[2:, 1:-1] - depth[:-2, 1:-1]))
+    edge[1:-1, 1:-1] = jump > threshold * np.maximum(depth[1:-1, 1:-1], 1e-6)
+    return edge
+
+
+def fusion_depth(depth, alpha, prior, mc, max_depth):
+    """The depth map to fuse: the render where it is opaque enough, the aligned prior where the render is too faint
+    (mc.fill_from_priors), edge pixels left out (mc.edge_filter). 0 = nothing to fuse. Returns (depth, filled pixels)."""
+    depth = np.where(np.isfinite(depth), depth, 0).astype(np.float32)
+    depth[alpha < mc.min_alpha] = 0
+    filled = 0
+    if prior is not None and mc.fill_from_priors:
+        if prior.shape != depth.shape:
+            prior = cv2.resize(prior, (depth.shape[1], depth.shape[0]), interpolation=cv2.INTER_NEAREST)
+        hole = (depth <= 0) & (prior > 0)
+        depth[hole] = prior[hole]
+        filled = int(hole.sum())
+    depth[depth > max_depth] = 0
+    depth[(depth > 0) & edge_mask(depth, mc.edge_filter)] = 0
+    return depth, filled
+
+
+class _CpuVolume:
+    def __init__(self, voxel, trunc):
+        self.volume = o3d.pipelines.integration.ScalableTSDFVolume(
+            voxel_length=voxel, sdf_trunc=voxel * trunc, color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
+
+    def integrate(self, rgb, depth, K, w2c, max_depth):
+        rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
+            o3d.geometry.Image(rgb), o3d.geometry.Image(depth), depth_scale=1.0, depth_trunc=max_depth,
+            convert_rgb_to_intensity=False)
+        intrinsic = o3d.camera.PinholeCameraIntrinsic(depth.shape[1], depth.shape[0], K[0, 0], K[1, 1], K[0, 2], K[1, 2])
+        self.volume.integrate(rgbd, intrinsic, w2c)
+
+    def extract(self):
+        return self.volume.extract_triangle_mesh()
+
+
+class _GpuVolume:
+    """Open3D's VoxelBlockGrid on CUDA: a 2 cm grid of a whole hall fits in GPU memory."""
+    def __init__(self, voxel, trunc):
+        import open3d.core as o3c
+        self.o3c, self.trunc, self.device = o3c, trunc, o3c.Device("CUDA:0")
+        # Initial capacity (Open3D's hash map grows as blocks are added): 16^3 voxels x (tsdf, weight, rgb) floats each,
+        # ~80 kB a block, so 50k blocks is ~4 GB. A 6 GB laptop GPU ran out at 20k (7 Dec); the CPU took over.
+        free = torch.cuda.mem_get_info()[0] if torch.cuda.is_available() else 4 * 2**30
+        blocks = int(max(5_000, min(50_000, 0.2 * free / (16 ** 3 * 20))))
+        self.grid = o3d.t.geometry.VoxelBlockGrid(
+            attr_names=("tsdf", "weight", "color"), attr_dtypes=(o3c.float32, o3c.float32, o3c.float32),
+            attr_channels=((1), (1), (3)), voxel_size=voxel, block_resolution=16, block_count=blocks, device=self.device)
+
+    def integrate(self, rgb, depth, K, w2c, max_depth):
+        o3c = self.o3c
+        d = o3d.t.geometry.Image(o3c.Tensor(depth)).to(self.device)
+        c = o3d.t.geometry.Image(o3c.Tensor(rgb.astype(np.float32) / 255.0)).to(self.device)
+        intrinsic, extrinsic = o3c.Tensor(K, dtype=o3c.float64), o3c.Tensor(w2c, dtype=o3c.float64)
+        blocks = self.grid.compute_unique_block_coordinates(d, intrinsic, extrinsic, 1.0, max_depth, self.trunc)
+        self.grid.integrate(blocks, d, c, intrinsic, intrinsic, extrinsic, 1.0, max_depth, self.trunc)
+
+    def extract(self):
+        return self.grid.extract_triangle_mesh(weight_threshold=2.0).to_legacy()
+
+
+_GPU_PROBE = """
+import numpy as np, open3d as o3d, open3d.core as o3c
+dev = o3c.Device("CUDA:0")
+grid = o3d.t.geometry.VoxelBlockGrid(attr_names=("tsdf", "weight", "color"), attr_dtypes=(o3c.float32,) * 3,
+                                     attr_channels=((1), (1), (3)), voxel_size=0.05, block_resolution=16, block_count=1000, device=dev)
+d = o3d.t.geometry.Image(o3c.Tensor(np.full((48, 64), 1.0, np.float32))).to(dev)
+c = o3d.t.geometry.Image(o3c.Tensor(np.full((48, 64, 3), 0.5, np.float32))).to(dev)
+K = o3c.Tensor(np.array([[40.0, 0, 32], [0, 40.0, 24], [0, 0, 1]]))
+E = o3c.Tensor(np.eye(4))
+for _ in range(3):
+    blocks = grid.compute_unique_block_coordinates(d, K, E, 1.0, 3.0, 3.0)
+    grid.integrate(blocks, d, c, K, K, E, 1.0, 3.0, 3.0)
+assert len(grid.extract_triangle_mesh(weight_threshold=2.0).to_legacy().triangles) > 0
+print("ok")
+"""
+_GPU_OK = None
+
+
+def _gpu_fusion_available(mc):
+    """True when Open3D can fuse on this GPU. Tried once in a child process: Open3D built without kernels for a new GPU
+    could fail in ways a try/except here would not catch."""
+    global _GPU_OK
+    if not mc.gpu:
+        return False
+    if _GPU_OK is None:
+        try:
+            done = subprocess.run([sys.executable, "-c", _GPU_PROBE], capture_output=True, text=True, timeout=300)
+            _GPU_OK = done.returncode == 0 and done.stdout.strip().endswith("ok")
+        except Exception:
+            _GPU_OK = False
+    return _GPU_OK
+
+
 def run(ws, cfg, device="cuda"):
     mc = cfg.mesh
     splats, sh_degree = load_splats(ws, device)
-    frames, _, _ = T.load_dataset(ws, with_priors=False)
+    frames, _, _ = T.load_dataset(ws, with_priors=mc.fill_from_priors)
     metric = bool((ws.receipt("priors") or {}).get("metrics", {}).get("metric_scale"))
     extent = camera_extent(frames)
-    # A large space fuses on a coarser grid and only nearby depth (the collision mesh needs walls and floor near
-    # the walk); the noise a soft model renders far away would otherwise fill the grid. A room is unchanged.
+    gpu = metric and _gpu_fusion_available(mc)
+    # A large space fuses only nearby depth (the collision mesh needs walls and floor near the walk; the noise a soft
+    # model renders far away would otherwise fill the grid). On the CPU its grid is also coarser, for memory.
     large = metric and extent > mc.large_extent
     if not metric:  # the scene unit is arbitrary: size the voxel from the camera spread instead
         voxel, max_depth = T.scene_scale(frames) / 300, T.scene_scale(frames) * 4
     elif large:
-        voxel, max_depth = min(mc.large_max_voxel, max(mc.voxel, extent / 400)), min(mc.max_depth, mc.large_max_depth)
-        ws.log(f"mesh: cameras span {extent:.1f} m, so a {voxel * 100:.1f} cm grid and depth up to {max_depth:g} m")
+        voxel = mc.voxel if gpu else min(mc.large_max_voxel, max(mc.voxel, extent / 400))
+        max_depth = min(mc.max_depth, mc.large_max_depth)
     else:
         voxel, max_depth = mc.voxel, mc.max_depth
-    volume = o3d.pipelines.integration.ScalableTSDFVolume(
-        voxel_length=voxel, sdf_trunc=voxel * mc.trunc_voxels, color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
     parts = len((ws.receipt("train") or {}).get("metrics", {}).get("parts") or []) or 1  # a large space: views per part
     picks = np.unique(np.linspace(0, len(frames) - 1, min(mc.max_views * parts, len(frames))).round().astype(int))
     # Depth range from what the model actually renders, not from assumptions about the scene.
@@ -61,23 +170,44 @@ def run(ws, cfg, device="cuda"):
     if coverage < 0.05 or depths.size == 0:
         raise RuntimeError(f"Rendered views are almost empty (coverage {coverage:.1%}); the trained model is unusable")
     max_depth = min(max_depth, float(np.percentile(depths, 99)) * 1.5)
-    with torch.no_grad():
-        for k, i in enumerate(picks):
-            ws.status(stage="mesh", message=f"Fusing rendered depth {k + 1}/{len(picks)}", progress=k / len(picks))
-            frame = scaled(frames[i], mc.render_long_side)
-            renders, alphas, _ = T.render(splats, frame, sh_degree, device)
-            rgb = np.ascontiguousarray((renders[0, ..., :3].clamp(0, 1) * 255).byte().cpu().numpy())
-            depth = renders[0, ..., 3].float().cpu().numpy()
-            depth[(alphas[0, ..., 0].cpu().numpy() < mc.min_alpha) | ~np.isfinite(depth) | (depth > max_depth)] = 0
-            rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
-                o3d.geometry.Image(rgb), o3d.geometry.Image(np.ascontiguousarray(depth, dtype=np.float32)),
-                depth_scale=1.0, depth_trunc=max_depth, convert_rgb_to_intensity=False)
-            K = frame.K.numpy().astype(np.float64)
-            intrinsic = o3d.camera.PinholeCameraIntrinsic(frame.width, frame.height, K[0, 0], K[1, 1], K[0, 2], K[1, 2])
-            volume.integrate(rgbd, intrinsic, np.linalg.inv(frame.c2w.numpy().astype(np.float64)))
-    ws.status(message="Extracting and cleaning the mesh", progress=None)
-    mesh = volume.extract_triangle_mesh()
-    del volume  # the fused grid is the largest thing in memory; the clean-up below copies the mesh several times
+    cpu_voxel = min(mc.large_max_voxel, max(mc.voxel, extent / 400)) if large else voxel
+
+    def fuse(volume):
+        """Every picked view into `volume`; then its mesh. Returns (mesh, pixels from the priors, pixels fused)."""
+        filled = fused = 0
+        with torch.no_grad():
+            for k, i in enumerate(picks):
+                ws.status(stage="mesh", message=f"Fusing rendered depth {k + 1}/{len(picks)}", progress=k / len(picks))
+                frame = scaled(frames[i], mc.render_long_side)
+                renders, alphas, _ = T.render(splats, frame, sh_degree, device)
+                rgb = np.ascontiguousarray((renders[0, ..., :3].clamp(0, 1) * 255).byte().cpu().numpy())
+                prior = frames[i].depth if mc.fill_from_priors and frames[i].has_depth else None
+                depth, n = fusion_depth(renders[0, ..., 3].float().cpu().numpy(), alphas[0, ..., 0].cpu().numpy(),
+                                        None if prior is None else prior.float().numpy(), mc, max_depth)
+                filled, fused = filled + n, fused + int((depth > 0).sum())
+                volume.integrate(rgb, np.ascontiguousarray(depth, dtype=np.float32), frame.K.numpy().astype(np.float64),
+                                 np.linalg.inv(frame.c2w.numpy().astype(np.float64)), max_depth)
+        ws.status(message="Extracting and cleaning the mesh", progress=None)
+        return volume.extract(), filled, fused
+
+    mesh = None
+    if gpu:
+        try:
+            torch.cuda.empty_cache()  # training's cached memory, for Open3D's own allocator
+            ws.log(f"mesh: cameras span {extent:.1f} m; {voxel * 100:.1f} cm grid on the GPU, depth up to {max_depth:.1f} m, "
+                   f"{len(picks)} views")
+            mesh, filled, fused = fuse(_GpuVolume(voxel, mc.trunc_voxels))
+        except Exception as error:  # e.g. Open3D without kernels for this GPU
+            ws.log(f"mesh: GPU fusion failed ({type(error).__name__}: {error}); fusing on the CPU instead")
+            gpu, mesh = False, None
+            torch.cuda.empty_cache()
+    if mesh is None:
+        voxel = cpu_voxel
+        ws.log(f"mesh: cameras span {extent:.1f} m; {voxel * 100:.1f} cm grid on the CPU, depth up to {max_depth:.1f} m, "
+               f"{len(picks)} views")
+        mesh, filled, fused = fuse(_CpuVolume(voxel, mc.trunc_voxels))
+    if filled:
+        ws.log(f"mesh: {filled / max(fused, 1):.1%} of the fused depth came from the depth priors (faint walls)")
     raw_triangles = len(mesh.triangles)
     if raw_triangles == 0:
         raise RuntimeError("TSDF fusion produced an empty mesh (check rendered depth / Open3D version)")
@@ -103,7 +233,7 @@ def run(ws, cfg, device="cuda"):
     trimesh.Trimesh(vertices, faces, vertex_colors=colors, process=False).export(glb, file_type="glb")
     floor = estimate_floor(vertices, faces)
     return {"voxel": voxel, "metric": metric, "camera_extent": round(extent, 2), "large": large, "max_depth": max_depth,
-            "views": len(picks), "raw_triangles": raw_triangles,
+            "gpu": gpu, "prior_filled": round(filled / max(fused, 1), 4), "views": len(picks), "raw_triangles": raw_triangles,
             "triangles": len(faces), "vertices": len(vertices), "components_kept": int(keep.sum()),
             "components_dropped": int((~keep).sum()), "floor": floor,
             "bounds_min": vertices.min(0).tolist(), "bounds_max": vertices.max(0).tolist()}, [glb]

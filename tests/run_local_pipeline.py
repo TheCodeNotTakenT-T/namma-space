@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 SETTINGS = {"sfm": {"train_long_side": 48, "min_registered": 0.4, "loop_detection": False, "max_image_size": 1280},
             "priors": {"enabled": False, "image_long_side": 48, "prior_long_side": 48},
-            "train": {"steps": 240, "cap_max": 4000, "part_frames": 30, "checkpoint_every": 80, "preview_every": 80, "normal_start": 40,
+            "train": {"steps": 240, "steps_per_frame": 0, "cap_max": 4000, "part_frames": 30, "checkpoint_every": 80, "preview_every": 80, "normal_start": 40,
                       "sh_degree_interval": 40, "test_every": 8, "min_psnr": 0.0},
             "mesh": {"render_long_side": 48, "max_views": 16, "voxel": 0.05, "target_triangles": 20000}}
 

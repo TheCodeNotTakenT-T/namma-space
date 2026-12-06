@@ -203,6 +203,10 @@ def _refine(ws, rec, db, images, factor):
         options.refine_focal_length = True
         options.refine_extra_params = True
         options.ceres.loss_function_type = pycolmap.LossFunctionType.CAUCHY
+        # Stop once an iteration improves the cost by less than 1e-6 (relative) instead of always running 100: on the
+        # classroom (4 cores, 6 Dec) 19.2 -> 10.0 s at 0.6188 -> 0.619 px, cameras within 0.04% of the extent. The
+        # church's refine (1,329 frames, 872k points) took 75 min with the default.
+        options.ceres.solver_options.function_tolerance = 1e-6
         pycolmap.bundle_adjustment(refined, options)
         pycolmap.ObservationManager(refined).filter_all_points3D(4.0, 1.5)
         return refined

@@ -1,4 +1,5 @@
-"""Per-frame metric depth and normals from MoGe-2 (Microsoft, MIT code and weights), aligned to COLMAP.
+"""Per-frame metric depth and normals from MoGe-3, or MoGe-2 when MoGe-3 cannot load (Microsoft, MIT code and
+weights), aligned to COLMAP.
 
 For every training frame the MoGe depth is compared with the depth of the frame's triangulated SfM points;
 a robust per-frame log-scale fit gives s_i (COLMAP units per metre). Their median makes the whole scene
@@ -50,14 +51,36 @@ def robust_log_scale(z_sfm, d_prior, weights, inlier=0.07):
     return estimate, int(inliers.sum()), float(inliers.mean())
 
 
-def _load_moge(name, log):
-    try:
-        import torch
-        from moge.model.v2 import MoGeModel
-        return MoGeModel.from_pretrained(name).to("cuda").eval(), torch
-    except Exception as error:
-        log(f"WARNING MoGe unavailable ({type(error).__name__}: {error}); training without depth/normal priors")
-        return None, None
+def moge_version(name):
+    return 3 if "moge-3" in name.lower() else 2
+
+
+def _load_moge(pc, log):
+    """priors.model, else priors.fallback_model (MoGe-3 needs FlexGEMM and Triton). Returns (model, torch, name), or
+    (None, None, None) when no MoGe loads."""
+    names = [n for n in dict.fromkeys((pc.model, pc.fallback_model)) if n]
+    for k, name in enumerate(names):
+        try:
+            import torch
+            if moge_version(name) == 3:
+                from moge.model.v3 import MoGeModel
+            else:
+                from moge.model.v2 import MoGeModel
+            return MoGeModel.from_pretrained(name).to("cuda").eval(), torch, name
+        except Exception as error:
+            later = f"; using {names[k + 1]} instead" if k + 1 < len(names) else "; training without depth/normal priors"
+            log(f"WARNING MoGe model {name} unavailable ({type(error).__name__}: {error}){later}")
+    return None, None, None
+
+
+def normals_from_points(points):
+    """[H, W, 3] unit normals from a camera-space point map (central differences; the border rows and columns are 0)."""
+    import torch
+    p = points.float()
+    dx, dy = torch.zeros_like(p), torch.zeros_like(p)
+    dx[:, 1:-1] = p[:, 2:] - p[:, :-2]
+    dy[1:-1] = p[2:] - p[:-2]
+    return torch.nn.functional.normalize(torch.cross(dx, dy, dim=-1), dim=-1)
 
 
 def run(ws, cfg, repair=False):
@@ -86,7 +109,7 @@ def run(ws, cfg, repair=False):
         if stored.get("log_k") is None:  # first session had no priors: nothing to recompute
             return {**stored.get("metrics", {}), "priors": False, "metric_scale": False, "repaired": True}
 
-    model, torch = _load_moge(cfg.priors.model, ws.log) if cfg.priors.enabled else (None, None)
+    model, torch, model_name = _load_moge(pc, ws.log) if cfg.priors.enabled else (None, None, None)
     if model is None:
         if stored is None:
             rec.write(_sparse_dir(ws))
@@ -98,7 +121,8 @@ def run(ws, cfg, repair=False):
     by_name = {img.name: img for img in rec.images.values()}
     scales, rows = {}, []
     for k, name in enumerate(names):
-        ws.status(stage="priors", message=f"MoGe-2 depth/normals {k + 1}/{len(names)}", progress=k / len(names))
+        ws.status(stage="priors", message=f"MoGe-{moge_version(model_name)} depth/normals {k + 1}/{len(names)}",
+                  progress=k / len(names))
         image = by_name[name]
         camera = rec.cameras[image.camera_id]
         rgb = cv2.cvtColor(cv2.imread(str(out_images / name)), cv2.COLOR_BGR2RGB)
@@ -108,19 +132,27 @@ def run(ws, cfg, repair=False):
         H, W = rgb.shape[:2]
         fx, fy, cx, cy = camera.params[:4] if camera.model_name == "PINHOLE" else (camera.params[0],) * 2 + tuple(camera.params[1:3])
         fx, fy, cx, cy = fx * W / camera.width, fy * H / camera.height, cx * W / camera.width, cy * H / camera.height
+        extra = {"refine_steps": pc.refine_steps} if moge_version(model_name) == 3 else {}
         with torch.no_grad():
             out = model.infer(torch.from_numpy(rgb).cuda().permute(2, 0, 1).float() / 255,
-                              fov_x=math.degrees(2 * math.atan(W / (2 * fx))), resolution_level=cfg.priors.resolution_level)
+                              fov_x=math.degrees(2 * math.atan(W / (2 * fx))), resolution_level=cfg.priors.resolution_level,
+                              **extra)
         depth = out["depth"].float().cpu().numpy()
         mask = out["mask"].cpu().numpy().astype(bool) & np.isfinite(depth) & (depth > 0)
-        normal = out["normal"].float().cpu().numpy() if "normal" in out else None
+        if "normal" in out:
+            normal = out["normal"].float().cpu().numpy()
+        elif "points" in out:  # a model without a normal head: normals from its point map
+            normal = normals_from_points(out["points"]).cpu().numpy()
+        else:
+            normal = None
         if normal is not None:
             # Orient normals towards the camera (OpenCV camera frame: x right, y down, z forward).
             u, v = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
             rays = np.stack([(u - cx) / fx, (v - cy) / fy, np.ones_like(u)], -1)
             normal = np.where((np.sum(normal * rays, -1) > 0)[..., None], -normal, normal)
-            normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-6)
-            mask &= np.isfinite(normal).all(-1)
+            length = np.linalg.norm(normal, axis=-1, keepdims=True)
+            normal /= np.maximum(length, 1e-6)
+            mask &= np.isfinite(normal).all(-1) & (length[..., 0] > 1e-6)
 
         uv, z, w = _observed_depths(rec, image, point_ids)
         uv = uv * [W / camera.width, H / camera.height]
@@ -156,7 +188,7 @@ def run(ws, cfg, repair=False):
     _apply_corrections(ws, names, scales, log_k)
     rec.transform(pycolmap.Sim3d(math.exp(-log_k), pycolmap.Rotation3d(), np.zeros(3)))
     rec.write(_sparse_dir(ws))
-    metrics = {"priors": True, "metric_scale": True, "metres_per_original_unit": math.exp(-log_k),
+    metrics = {"priors": True, "metric_scale": True, "model": model_name, "metres_per_original_unit": math.exp(-log_k),
                "scale_spread_mad_log": mad, "frames": len(names), "frames_with_reliable_scale": len(scales),
                "per_frame": rows}
     write_json(scales_path, {"log_k": log_k, "scales": scales, "metrics": metrics})

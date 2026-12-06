@@ -73,6 +73,11 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
         + (f'<pre style="color:#ff6b5e;white-space:pre-wrap;margin-top:14px">{_problem}</pre>' if _problem else "")
         + "</div>"))
     sys.path.insert(0, str(REPO))
+    # Python keeps imported modules for the life of the kernel. After a failed or older import (6 Dec: the public
+    # checkout's studio, kept after the bundle replaced it, broke route()), re-running this cell must load the
+    # checkout as it is now, so drop every copy held in memory first.
+    for _name in [m for m in sys.modules if m == "namma" or m.startswith("namma.")]:
+        del sys.modules[_name]
     from namma import backup, publish, resume, session, site, studio
     from namma.workspace import Workspace
     code = _git("-C", REPO, "log", "-1", "--format=%h").stdout.strip() or "local copy"

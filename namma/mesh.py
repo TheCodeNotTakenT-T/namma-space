@@ -139,6 +139,14 @@ def _gpu_fusion_available(mc):
     return _GPU_OK
 
 
+def band_voxels(mc, voxel, metric):
+    """The TSDF surface band in voxels: mc.trunc_voxels when set, else mc.trunc_metres (never under 3 voxels) on a
+    metric scene and 4 voxels on one without metric scale."""
+    if mc.trunc_voxels:
+        return float(mc.trunc_voxels)
+    return max(3.0, mc.trunc_metres / voxel) if metric else 4.0
+
+
 def run(ws, cfg, device="cuda"):
     mc = cfg.mesh
     splats, sh_degree = load_splats(ws, device)
@@ -194,18 +202,20 @@ def run(ws, cfg, device="cuda"):
     if gpu:
         try:
             torch.cuda.empty_cache()  # training's cached memory, for Open3D's own allocator
-            ws.log(f"mesh: cameras span {extent:.1f} m; {voxel * 100:.1f} cm grid on the GPU, depth up to {max_depth:.1f} m, "
-                   f"{len(picks)} views")
-            mesh, filled, fused = fuse(_GpuVolume(voxel, mc.trunc_voxels))
+            band = band_voxels(mc, voxel, metric)
+            ws.log(f"mesh: cameras span {extent:.1f} m; {voxel * 100:.1f} cm grid on the GPU, {voxel * band * 100:.0f} cm "
+                   f"surface band, depth up to {max_depth:.1f} m, {len(picks)} views")
+            mesh, filled, fused = fuse(_GpuVolume(voxel, band))
         except Exception as error:  # e.g. Open3D without kernels for this GPU
             ws.log(f"mesh: GPU fusion failed ({type(error).__name__}: {error}); fusing on the CPU instead")
             gpu, mesh = False, None
             torch.cuda.empty_cache()
     if mesh is None:
         voxel = cpu_voxel
-        ws.log(f"mesh: cameras span {extent:.1f} m; {voxel * 100:.1f} cm grid on the CPU, depth up to {max_depth:.1f} m, "
-               f"{len(picks)} views")
-        mesh, filled, fused = fuse(_CpuVolume(voxel, mc.trunc_voxels))
+        band = band_voxels(mc, voxel, metric)
+        ws.log(f"mesh: cameras span {extent:.1f} m; {voxel * 100:.1f} cm grid on the CPU, {voxel * band * 100:.0f} cm "
+               f"surface band, depth up to {max_depth:.1f} m, {len(picks)} views")
+        mesh, filled, fused = fuse(_CpuVolume(voxel, band))
     if filled:
         ws.log(f"mesh: {filled / max(fused, 1):.1%} of the fused depth came from the depth priors (faint walls)")
     raw_triangles = len(mesh.triangles)
@@ -232,7 +242,7 @@ def run(ws, cfg, device="cuda"):
     glb = ws.mesh / "room.glb"
     trimesh.Trimesh(vertices, faces, vertex_colors=colors, process=False).export(glb, file_type="glb")
     floor = estimate_floor(vertices, faces)
-    return {"voxel": voxel, "metric": metric, "camera_extent": round(extent, 2), "large": large, "max_depth": max_depth,
+    return {"voxel": voxel, "band": round(voxel * band, 4), "metric": metric, "camera_extent": round(extent, 2), "large": large, "max_depth": max_depth,
             "gpu": gpu, "prior_filled": round(filled / max(fused, 1), 4), "views": len(picks), "raw_triangles": raw_triangles,
             "triangles": len(faces), "vertices": len(vertices), "components_kept": int(keep.sum()),
             "components_dropped": int((~keep).sum()), "floor": floor,

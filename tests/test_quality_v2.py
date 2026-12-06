@@ -91,6 +91,10 @@ check("beyond max depth dropped", bool((fused[52:, 25:35] == 0).all()))
 no_fill = C.MeshConfig(fill_from_priors=False)
 fused2, filled2 = M.fusion_depth(far, alpha2, prior.astype(np.float32), no_fill, max_depth=8.0)
 check("fill off: faint pixels stay empty", filled2 == 0 and (fused2[5:45, 2:18] == 0).all())
+bands = {v: round(v * M.band_voxels(mc, v, True), 4) for v in (0.02, 0.03, 0.06)}
+check("surface band: 8 cm, never under 3 voxels", bands == {0.02: 0.08, 0.03: 0.09, 0.06: 0.18}, bands)
+check("surface band: an explicit trunc_voxels wins", M.band_voxels(C.MeshConfig(trunc_voxels=4), 0.06, True) == 4.0)
+check("surface band: 4 voxels without metric scale", M.band_voxels(mc, 0.013, False) == 4.0)
 
 # 5. normals and MoGe versions
 u, v = np.meshgrid(np.linspace(-1, 1, 40), np.linspace(-1, 1, 30))
@@ -102,24 +106,30 @@ check("plane normals are the plane's normal", error > 0.9999, f"min |cos| {error
 check("border normals are zero (masked later)", float(P.normals_from_points(points)[0].norm(dim=-1).max()) == 0.0)
 check("MoGe versions", P.moge_version("Ruicheng/moge-3-vitl") == 3 and P.moge_version("Ruicheng/moge-2-vitl-normal") == 2)
 
-# 6. settings hashes against the previous commit's config.py
-with tempfile.TemporaryDirectory() as tmp:
-    old_src = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:namma/config.py"], capture_output=True, text=True, check=True).stdout
-    path = Path(tmp) / "old_config.py"
-    path.write_text(old_src, encoding="utf-8")
-    spec = importlib.util.spec_from_file_location("old_config", path)
-    old = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(old)
+# 6. settings hashes against earlier commits' config.py: 982ab27 (before quality v2) and 5a2d266 (quality v2)
+def old_config(commit):
+    with tempfile.TemporaryDirectory() as tmp:
+        src = subprocess.run(["git", "-C", str(REPO), "show", f"{commit}:namma/config.py"], capture_output=True, text=True, check=True).stdout
+        path = Path(tmp) / f"config_{commit}.py"
+        path.write_text(src, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(f"config_{commit}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
 sections = {"frames": ("frames",), "sfm": ("frames", "sfm"), "priors": ("frames", "sfm", "priors"),
             "train": ("frames", "sfm", "priors", "train"), "mesh": ("frames", "sfm", "priors", "train", "mesh")}
-existing = old.Config().to_dict()  # what an existing job.json holds
-same = {s: C.Config.from_dict(existing).stage_hash(*secs) == old.Config.from_dict(existing).stage_hash(*secs)
-        for s, secs in sections.items()}
-check("existing jobs: every stage hash unchanged", all(same.values()), same)
-new = C.Config()
-moved = {s: new.stage_hash(*secs) != old.Config().stage_hash(*secs) for s, secs in sections.items()}
-check("new jobs: frames and cameras reused, priors/train/mesh run again",
-      moved == {"frames": False, "sfm": False, "priors": True, "train": True, "mesh": True}, moved)
+rerun = {"982ab27": {"frames": False, "sfm": False, "priors": True, "train": True, "mesh": True},
+         "5a2d266": {"frames": False, "sfm": False, "priors": False, "train": False, "mesh": True}}
+for commit, want in rerun.items():
+    old = old_config(commit)
+    existing = old.Config().to_dict()  # what a job.json made by that commit holds
+    same = {s: C.Config.from_dict(existing).stage_hash(*secs) == old.Config.from_dict(existing).stage_hash(*secs)
+            for s, secs in sections.items()}
+    check(f"jobs made by {commit}: every stage hash unchanged", all(same.values()), same)
+    moved = {s: C.Config().stage_hash(*secs) != old.Config().stage_hash(*secs) for s, secs in sections.items()}
+    check(f"new jobs against {commit}: only the expected stages run again", moved == want, moved)
 smoke = C.smoke_config()
 check("smoke test keeps its 1,500 steps", T.effective_steps(smoke.train, 10_000) == 1500)
 

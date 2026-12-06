@@ -225,6 +225,29 @@ def main():
         assert stopped["state"] == "stopped" and "molab restarted" in studio.route(stopped, "STOP", "CARRY", "KEEP")
         print("studio: picks up a recent unfinished build once; stop, carry on and keep appear when they apply")
 
+        # 3d. Results brought back from Drive that were made with other settings never show as done or finished.
+        from namma.config import Config
+        from namma.pipeline import SECTIONS
+        redo = tmp / "jobs-redo"
+        job = redo / "space-0123456789"
+        cfg = Config()
+        write_json(job / "job.json", {"job_id": job.name, "config": cfg.to_dict()})
+        write_json(redo / "driver_status.json", {"state": "running", "job": str(job)})
+        for stage in ("frames", "sfm", "priors", "train", "mesh", "export", "site"):
+            settings = cfg.stage_hash(*SECTIONS[stage]) if stage in ("frames", "sfm") else "0123456789abcdef"
+            write_json(job / "stages" / f"{stage}.json", {"settings": settings + ("-viewer01" if stage == "site" else ""),
+                                                          "metrics": {"psnr": 18.5}})
+        view = studio.build_view(redo)
+        done = {s["key"]: s["done"] for s in view["stations"]}
+        assert done["frames"] and done["sfm"] and not (done["priors"] or done["train"] or done["site"]), done
+        assert view["state"] != "finished" and "18.5" not in studio.route(view, "STOP", "CARRY", "KEEP"), view["state"]
+        site_hash = cfg.stage_hash(*SECTIONS["site"]) + "-viewer01"
+        for stage in ("priors", "train", "mesh", "export"):
+            write_json(job / "stages" / f"{stage}.json", {"settings": cfg.stage_hash(*SECTIONS[stage]), "metrics": {}})
+        write_json(job / "stages" / "site.json", {"settings": site_hash, "metrics": {}})
+        assert studio.build_view(redo)["state"] == "finished", "a website built with these settings is finished"
+        print("studio: results made with other settings wait to be redone instead of showing as finished")
+
         # 4. Heartbeat: a live build (here stuck in its camera stage) keeps its record fresh, so another session
         #    leaves it alone; a record another build took over is never overwritten; once quiet, it is picked up.
         beating = tmp / "jobs-beating"

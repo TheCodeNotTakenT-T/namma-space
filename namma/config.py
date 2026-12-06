@@ -85,7 +85,7 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
-                  ("mesh", "large_max_depth"): 6.0}
+                  ("mesh", "large_max_depth"): 6.0, ("mesh", "trunc_metres"): 0.08}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -176,8 +176,13 @@ class TrainConfig:
 @dataclass
 class MeshConfig:
     voxel: float = 0.02          # metres (scene is metric after the priors stage)
-    trunc_voxels: float = 3.0    # 4 until 6 Dec: with the 6 cm large-space grid, 24 cm thick surfaces closed the gaps
-                                 # between the church's chair rows
+    trunc_voxels: float = 0.0    # TSDF surface band in voxels; 0 = from trunc_metres (4 voxels on a scene without metric
+                                 # scale). Was 4 until 6 Dec: on the CPU's 6 cm large-space grid, 24 cm thick surfaces
+                                 # closed the gaps between the church's chair rows; then 3, too thin on the 2 cm grid
+    trunc_metres: float = 0.08   # the band must be wider than the rendered depth's noise, and never under 3 voxels. On a
+                                 # noisy test model (classroom, 2,000 steps, 7 Dec), 2 cm grid: a 6 cm band broke walls
+                                 # and floor apart (74 m2 of surface, no walkable floor), 8 cm kept 129 m2 and 39 m2 to
+                                 # walk. 6 cm grid: 2 voxels kept 68 m2 of surface, 3 voxels 167 m2 (38 m2 to walk)
     max_depth: float = 12.0
     render_long_side: int = 1280
     max_views: int = 600         # per part of a large space

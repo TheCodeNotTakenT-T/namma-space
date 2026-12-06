@@ -12,7 +12,9 @@ import urllib.parse
 from pathlib import Path
 
 from namma import publish, session
-from namma.workspace import read_json
+from namma.config import Config
+from namma.pipeline import SECTIONS
+from namma.workspace import STAGES, read_json
 
 # (station, label, the job stages it covers)
 STATIONS = (("footage", "Footage", ()), ("check", "Check", ()), ("frames", "Frames", ("frames",)),
@@ -375,6 +377,21 @@ def _station_note(key, metrics):
     return ""
 
 
+def _receipts(job):
+    """The job's stage receipts, leaving out any made with other settings. A build brings earlier results back from
+    Drive before its pipeline compares settings, and a stage about to run again must not show as done (7 Dec: the
+    church redo showed last night's result as "Finished", link and all, until its depth stage started again)."""
+    receipts = {s: read_json(job / "stages" / f"{s}.json") for s in STAGES}
+    try:
+        cfg = Config.from_dict(read_json(job / "job.json", {})["config"])
+    except Exception:  # no job.json yet: nothing to compare with
+        return receipts
+    for stage, receipt in receipts.items():  # the website's receipt adds the viewer build after a "-"
+        if receipt and str(receipt.get("settings", "")).split("-", 1)[0] != cfg.stage_hash(*SECTIONS[stage]):
+            receipts[stage] = None
+    return receipts
+
+
 def build_view(jobs_root):
     """Everything the Build and Result sections show, read from the jobs folder (cheap: a few small files)."""
     root = Path(jobs_root)
@@ -384,7 +401,7 @@ def build_view(jobs_root):
     job = Path(driver["job"]) if driver.get("job") else None
     smoke = Path(driver["smoke_job"]) if driver.get("smoke_job") else None
     status = read_json(job / "status.json", {}) if job else {}
-    receipts = {s: read_json(job / "stages" / f"{s}.json") for s in ("frames", "sfm", "priors", "train", "mesh", "export", "site")} if job else {}
+    receipts = _receipts(job) if job else {}
     smoke_state = read_json(smoke / "status.json", {}).get("state") if smoke else None
     alive = session.running("namma.driver")
     state = driver.get("state")

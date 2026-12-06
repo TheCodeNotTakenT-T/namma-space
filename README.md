@@ -204,7 +204,9 @@ settings** take them as JSON):
 - `train.cap_max`, `train.steps_per_frame`, `train.max_steps`, `train.erank_lambda`, `train.carve_radius`: the
   quality v2 settings above (0 turns the last three off).
 - **Collision:** rendered depth fused on a 2 cm grid on the GPU (Open3D), with the depth priors filling faint walls
-  and edge pixels left out so gaps between objects stay open (`mesh.fill_from_priors`, `mesh.edge_filter`).
+  and edge pixels left out so gaps between objects stay open (`mesh.fill_from_priors`, `mesh.edge_filter`). Surfaces
+  are fused in an 8 cm band (at least 3 voxels on the CPU's coarser grid; `mesh.trunc_metres`): a thinner band broke
+  walls and floor apart on noisy depth.
 
 Every training run reports two scores on held-out photos: **PSNR** of the plain render, which is what the
 web viewer shows, and **colour-matched PSNR** after the best colour map onto the photo, which ignores

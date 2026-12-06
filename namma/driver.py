@@ -20,8 +20,10 @@ import argparse
 import fcntl
 import json
 import os
+import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -31,6 +33,8 @@ from namma.config import Config
 from namma.workspace import Workspace, read_json, write_json
 
 REPO = str(Path(__file__).resolve().parents[1])
+OWNER = f"{socket.gethostname()}:{os.getpid()}:{int(time.time())}"  # this driver, in the build's record on Drive
+_RECORD_LOCK = threading.Lock()  # one record write at a time (Drive replaces a file by deleting and re-creating it)
 
 
 def _status(root, **fields):
@@ -88,14 +92,43 @@ def _fetch(root, videos, fs_spec):
 def _remember(root, args, record):
     """Keep the build's record on Drive up to date (namma.resume). A build never fails for it."""
     problem = None
-    for attempt in range(3):
-        try:
-            resume.write(record, args.remote_root, args.fs)
-            return
-        except Exception as error:
-            problem = f"{type(error).__name__}: {error}"
-            time.sleep(3 * (attempt + 1))
+    with _RECORD_LOCK:
+        for attempt in range(3):
+            try:
+                resume.write(dict(record), args.remote_root, args.fs)
+                return
+            except Exception as error:
+                problem = f"{type(error).__name__}: {error}"
+                time.sleep(3 * (attempt + 1))
     _status(root, record_error=problem)
+
+
+def _heartbeat(root, args, record):
+    """While this build runs, re-save its record every resume.HEARTBEAT seconds, so another session sees it alive and
+    leaves it alone (namma.resume.due). It stops for good once the record on Drive is no longer this build's running
+    record: the build ended here, someone pressed Stop, or another session's build took the record over. It writes
+    only heartbeat.json locally (driver_status.json is the main thread's alone)."""
+    def beat():
+        while True:
+            time.sleep(resume.HEARTBEAT)
+            try:
+                current = resume.read(args.remote_root, args.fs)
+            except Exception:  # Drive unreachable for now: try again on the next beat
+                continue
+            with _RECORD_LOCK:
+                mine = dict(record)
+                if (mine.get("state") != "running" or not current or current.get("owner") != OWNER
+                        or current.get("state") != "running"):
+                    write_json(root / "heartbeat.json", {"state": "stopped", "time": time.time(),
+                                                         "record_owner": (current or {}).get("owner")})
+                    return
+                try:
+                    resume.write(mine, args.remote_root, args.fs)
+                    write_json(root / "heartbeat.json", {"state": "beating", "time": time.time()})
+                except Exception as error:
+                    write_json(root / "heartbeat.json", {"state": "error", "time": time.time(),
+                                                         "error": f"{type(error).__name__}: {error}"})
+    threading.Thread(target=beat, name="heartbeat", daemon=True).start()
 
 
 def _restore(root, job, remote, fs_spec):
@@ -189,9 +222,10 @@ def main(argv=None):
         else:
             record = {"videos": args.videos, "title": args.title, "settings": args.settings, "local": args.local,
                       "resumes": 0, "auto_resumes": 0, "first_started": time.time()}
-        record.update(state="running", error=None)
+        record.update(state="running", error=None, owner=OWNER)
         _status(root, videos=record["videos"], title=record.get("title"))
         _remember(root, args, record)
+        _heartbeat(root, args, record)
         info = _carry_on(root, args, record) if args.resume else None
         if info:
             _status(root, carried_on=True)

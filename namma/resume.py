@@ -6,6 +6,8 @@ part-way (molab restarted, the sandbox was reclaimed, the process was killed) le
 starts `python -m namma.driver --resume --automatic` by itself as soon as Google Drive is connected: once per session,
 at most MAX_AUTO times per build, and only within MAX_AGE of the record's last change, so a build from days ago is
 not picked up unasked. stop() ends a build and marks it stopped, so nothing carries on with it unasked.
+A running driver re-saves the record every HEARTBEAT seconds (namma.driver), so a second session, such as the app
+view opened elsewhere, leaves a live build alone and takes over only when it has gone quiet for STALE seconds.
 Standard library only: it runs with the notebook's Python.
 """
 import json
@@ -20,6 +22,11 @@ from namma.workspace import read_json, write_json
 RECORD = "_settings/last-build.json"  # in the Drive backups folder, next to the remembered Cloudflare token
 MAX_AUTO = 3
 MAX_AGE = 48 * 3600
+# A running driver re-saves its record every HEARTBEAT seconds with its owner (machine:pid:start). A record with an
+# owner that was saved less than STALE seconds ago belongs to a build that is alive in some session, so no other
+# session carries on with it; once it goes quiet that long, the next session that looks does. (Tests shorten both.)
+HEARTBEAT = float(os.environ.get("NAMMA_HEARTBEAT_S", 120))
+STALE = float(os.environ.get("NAMMA_STALE_S", 600))
 
 
 def _path(remote_root, fs_spec):
@@ -48,15 +55,25 @@ def write(record, remote_root, fs_spec="drive"):
 
 
 _asked = set()  # (jobs folder, backups folder) pairs this session has looked up
+_again = {}     # the same pairs -> when to look again at a build that is alive in another session
+elsewhere = None  # that build's record, for the studio to say so
+
+
+def alive(record):
+    """Is the build behind this record running in some session right now? Only a driver that keeps a heartbeat (it
+    writes an owner) can tell; a record from an older driver is taken as stopped, as before."""
+    return bool(record.get("owner")) and time.time() - record.get("updated", 0) < STALE
 
 
 def due(jobs_root, remote_root, fs_spec="drive"):
     """The remembered build when this session should carry on with it by itself, else None.
 
     Cheap enough to ask on every refresh: Drive is read once per session, and only while no build runs here and
-    this session has not finished, failed or stopped one."""
+    this session has not finished, failed or stopped one. A build alive in another session is looked at again
+    every HEARTBEAT seconds (module `elsewhere` holds it meanwhile), and carried on here only once it goes quiet."""
+    global elsewhere
     key = (str(jobs_root), remote_root)
-    if key in _asked or session.running("namma.driver"):
+    if key in _asked or session.running("namma.driver") or time.time() < _again.get(key, 0):
         return None
     if read_json(Path(jobs_root) / "driver_status.json", {}).get("state") in ("finished", "failed", "stopped"):
         _asked.add(key)
@@ -65,9 +82,13 @@ def due(jobs_root, remote_root, fs_spec="drive"):
         record = read(remote_root, fs_spec)
     except Exception:  # Drive not connected yet, or a passing error: ask again on the next refresh
         return None
+    running = bool(record and record.get("videos") and record.get("state") == "running")
+    if running and alive(record):
+        elsewhere, _again[key] = record, time.time() + HEARTBEAT
+        return None
+    elsewhere = None
     _asked.add(key)
-    if (record and record.get("videos") and record.get("state") == "running"
-            and record.get("auto_resumes", 0) < MAX_AUTO and time.time() - record.get("updated", 0) < MAX_AGE):
+    if running and record.get("auto_resumes", 0) < MAX_AUTO and time.time() - record.get("updated", 0) < MAX_AGE:
         return record
     return None
 

@@ -251,8 +251,25 @@ def notice(text, bad=False, detail=None):
             + (f"<pre>{esc(detail)}</pre>" if detail else "") + "</div></div>")
 
 
+def drive_login(connect, link, code, finish, message=None):
+    """Signing in to Google Drive from the studio itself (namma.drive_login): molab's app view has no Files panel.
+    connect, code, finish: the controls' HTML; link: the sign-in address once Connect was pressed."""
+    if link:
+        body = (f'<ol class="ns-steps" style="margin:0"><li><div><a class="ns-make" href="{esc(link)}" target="_blank" '
+                f'rel="noopener"><b>Sign in with Google</b><small>opens a new tab: choose your account and allow access to '
+                f'Google Drive. Google calls it <i>PyData Google Auth</i>, the same sign-in molab uses for Drive.</small></a>'
+                f'</div></li><li><div>Google then shows a code: copy it, paste it here and press <i>Connect</i>.</div>'
+                f'<div class="ns-row" style="margin-top:10px"><div class="ns-grow">{code}</div>{finish}</div></li></ol>')
+    else:
+        body = (f'<div class="ns-row">{connect}</div><p class="ns-hint">Your videos come from Google Drive, and every '
+                f'finished step is saved there, so a stopped session carries on instead of starting again.</p>')
+    return (f'<div class="ns-plate"><span class="ns-label">Google Drive</span>{body}'
+            + (notice(esc(message), bad=True) if message else "") + '</div>')
+
+
 def engine(setup, drive, button=""):
-    """The GPU environment's install as one segment per setup step."""
+    """The GPU environment's install as one segment per setup step. The Google Drive sign-in (drive_login) is drawn
+    by a cell of its own just below: this part refreshes every few seconds, and a box being typed into must not."""
     steps, done, state = setup["steps"], set(setup["done"]), setup["state"]
     current = next((s for s in steps if s not in done), None)
     segments = "".join(f'<span class="{"done" if s in done else "now" if state == "running" and s == current else ""}"></span>' for s in steps)
@@ -268,10 +285,11 @@ def engine(setup, drive, button=""):
     if state == "failed":
         return (f'<p class="ns-lede">The engine did not install. Retry once; if it fails again, download the setup '
                 f'log below and send it to the team.</p><div class="ns-plate"><div class="ns-row">{button}</div>{bar}</div>')
-    lede = ("Drive is connected: installing starts by itself." if drive else
-            "Connect Google Drive first (Files panel, <b>Remote storage</b>, <b>Google Drive</b>, then run the cell it "
-            "adds): compiled builds saved there make this ten times faster, and every result is backed up to it.")
-    return f'<p class="ns-lede">{lede}</p><div class="ns-plate"><div class="ns-row">{button}</div></div>'
+    if drive:
+        return f'<p class="ns-lede">Drive is connected: installing starts by itself.</p><div class="ns-plate"><div class="ns-row">{button}</div></div>'
+    return ('<p class="ns-lede">Connect Google Drive first, just below: compiled builds saved there make installing ten '
+            'times faster. Installing then starts by itself.</p><div class="ns-plate"><div class="ns-row">'
+            f'{button}</div><p class="ns-hint">Or install now without Drive: slower, and nothing is backed up.</p></div>')
 
 
 def walk(videos, checks):

@@ -56,12 +56,13 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
    each starts where the previous one ended. Name them in walking order (`01_hallway.mp4`, `02_room_a.mp4`)
    and put them in one Google Drive folder. Before uploading, `python -m namma capture-check <folder>` on a laptop
    flags blurry, too-fast, badly exposed or unjoined clips while you can still film them again.
-2. **Open the studio:** on Molab, create a notebook from [`notebooks/namma_space.py`](notebooks/namma_space.py),
-   choose a **GPU** runtime and connect Google Drive (Files panel, *Remote storage*, *Google Drive*, then run the
-   cell it adds). The studio fetches its code from this repository's `round2` branch (a `namma-space.bundle`
-   uploaded next to the notebook takes precedence, for code not on GitHub yet).
-3. **01 Engine** installs itself once Drive is connected: about 10 minutes when compiled builds saved on Drive
-   by an earlier session can be reused, longer the first time.
+2. **Open the studio:** on Molab, create a notebook from [`notebooks/namma_space.py`](notebooks/namma_space.py)
+   and choose a **GPU** runtime.
+   - The studio fetches its code from this repository's `round2` branch. A `namma-space.bundle` uploaded next to the notebook takes precedence, for code not on GitHub yet.
+   - Afterwards it can be opened as an app (Molab's *Run as app*): the studio alone, no code.
+3. **01 Engine:** press **Connect Google Drive**, sign in in the tab it opens, and paste back the code Google shows.
+   - Molab's Files panel (*Remote storage*, *Google Drive*) works too.
+   - The engine then installs itself: about 10 minutes when compiled builds saved on Drive by an earlier session can be reused, longer the first time.
 4. **02 Footage:** type the Drive folder and press **Find videos**. The videos appear as stops on a walk, in
    the order they will be joined; name the space.
 5. **03 Build:** paste a Cloudflare API token once (free account; the studio lists the three permissions it
@@ -137,7 +138,9 @@ python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # L
 (cd viewer && PATH="../.venv/bin:$PATH" npm ci && PATH="../.venv/bin:$PATH" npm run build)
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test
 python tests/test_capture_check.py      # the capture check on synthetic clips
-python tests/test_driver_resume.py      # a build carried on after its session died (no GPU, stand-in Drive)
+python tests/test_driver_resume.py      # a build carried on after its session died, and the heartbeat (no GPU, stand-in Drive)
+python tests/test_drive_login.py        # the studio's own Google Drive sign-in (needs gdrive_fsspec; no Google)
+python tests/test_experiment_plan.py    # the quality experiment's plan (no GPU)
 cd viewer && npm test && python3 test/scene-pipeline.test.py
 ```
 

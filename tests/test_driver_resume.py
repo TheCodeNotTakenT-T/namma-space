@@ -8,10 +8,13 @@ No GPU and no molab: stand-in stages write each stage's outputs, and a plain fol
      machine dies during the camera stage and /opt is wiped;
   2. a new session runs `namma.driver --resume --automatic`: it restores the job from Drive without copying the
      videos or running the smoke test again, runs only the remaining stages, and the record on Drive says finished;
-  3. the studio side: resume.due() picks up only a recent unfinished build, once per session and at most MAX_AUTO
-     times; resume.stop() ends a running driver (never another process) and marks the build stopped; build_view
-     offers Keep this result after the score check and the right button in each state.
-Takes under a minute on a laptop CPU (Linux or WSL; needs fsspec, as the notebook's Python has).
+  3. the studio side: resume.due() picks up only a recent unfinished build that has gone quiet, once per session and
+     at most MAX_AUTO times; resume.stop() ends a running driver (never another process) and marks the build stopped;
+     build_view offers Keep this result after the score check and the right button in each state;
+  4. the heartbeat: a live driver keeps its record fresh, so another session leaves it alone; it never overwrites a
+     record another build took over; once quiet for STALE seconds, the next session carries on with it.
+Takes under a minute on a laptop CPU (Linux or WSL; needs fsspec, as the notebook's Python has). The heartbeat runs
+every second and goes stale after six here (the studio: two and ten minutes).
 """
 import json
 import os
@@ -23,6 +26,8 @@ import tempfile
 import time
 from pathlib import Path
 
+os.environ.setdefault("NAMMA_HEARTBEAT_S", "1")  # read by namma.resume at import, here and in every driver started
+os.environ.setdefault("NAMMA_STALE_S", "6")
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 LATER = ["sfm", "priors", "train", "mesh", "export", "site"]
@@ -155,23 +160,34 @@ def main():
         kill_uploaders(jobs)
         print("driver: a build that died during the cameras carried on from Drive without the videos or smoke test")
 
-        # 3a. Picking up by itself: only a recent unfinished build, once per session, MAX_AUTO times at most.
+        # 3a. Picking up by itself: only a recent unfinished build that has gone quiet (or comes from a driver without
+        #     a heartbeat), once per session, MAX_AUTO times at most.
         fresh = tmp / "jobs-new-session"
-        cases = [({"state": "running"}, True), ({"state": "finished"}, False), ({"state": "stopped"}, False),
-                 ({"state": "running", "auto_resumes": resume.MAX_AUTO}, False)]
-        for change, expected in cases:
+        saved = drive / remote / resume.RECORD
+
+        def put(change, quiet=None):
+            """The record as a session would find it, last saved `quiet` seconds ago."""
             resume.write({**record, **change}, remote, fs)
+            if quiet is not None:
+                saved.write_text(json.dumps({**json.loads(saved.read_text()), "updated": time.time() - quiet}))
             resume._asked.clear()
+            resume._again.clear()
+
+        gone = resume.STALE + 60
+        cases = [({"state": "running"}, gone, True), ({"state": "finished"}, gone, False), ({"state": "stopped"}, gone, False),
+                 ({"state": "running", "auto_resumes": resume.MAX_AUTO}, gone, False),
+                 ({"state": "running", "owner": None}, None, True)]  # an older driver's record: no heartbeat to judge
+        for change, quiet, expected in cases:
+            put(change, quiet)
             assert bool(resume.due(fresh, remote, fs)) == expected, change
             assert resume.due(fresh, remote, fs) is None, "asked twice in one session"
-        resume.write({**record, "state": "running"}, remote, fs)
-        stale = drive / remote / resume.RECORD
-        stale.write_text(json.dumps({**json.loads(stale.read_text()), "updated": time.time() - resume.MAX_AGE - 60}))
-        resume._asked.clear()
-        assert resume.due(fresh, remote, fs) is None, "a build from days ago was picked up"
+        put({"state": "running"}, quiet=1)  # saved a second ago: alive in another session
+        assert resume.due(fresh, remote, fs) is None and resume.elsewhere and resume.elsewhere["title"] == "House"
+        assert resume.due(fresh, remote, fs) is None, "looked again before a heartbeat could have come"
+        put({"state": "running"}, quiet=resume.MAX_AGE + 60)
+        assert resume.due(fresh, remote, fs) is None and resume.elsewhere is None, "a build from days ago was picked up"
         write_json(fresh / "driver_status.json", {"state": "finished"})  # this session built something already
-        resume.write({**record, "state": "running"}, remote, fs)
-        resume._asked.clear()
+        put({"state": "running"}, quiet=gone)
         assert resume.due(fresh, remote, fs) is None
 
         # 3b. Stop: ends a running driver's process group and marks the build stopped; never kills anything else.
@@ -208,6 +224,42 @@ def main():
         stopped = studio.build_view(low)  # no driver process here: the build is gone
         assert stopped["state"] == "stopped" and "molab restarted" in studio.route(stopped, "STOP", "CARRY", "KEEP")
         print("studio: picks up a recent unfinished build once; stop, carry on and keep appear when they apply")
+
+        # 4. Heartbeat: a live build (here stuck in its camera stage) keeps its record fresh, so another session
+        #    leaves it alone; a record another build took over is never overwritten; once quiet, it is picked up.
+        beating = tmp / "jobs-beating"
+        (tmp / "blocked").unlink(missing_ok=True)
+        env["FAKE_BLOCK_AT"] = "sfm"
+        live = subprocess.Popen([sys.executable, __file__, "--driver", "--videos", "Footage/01_hall.mp4", "--title",
+                                 "Hall alone", "--jobs-root", str(beating), "--remote-root", remote, "--venv-python",
+                                 str(venv), "--fs", fs], cwd=REPO, env=env, start_new_session=True)
+        try:
+            wait_for(lambda: (tmp / "blocked").exists(), 120, "the second build to reach its camera stage")
+            first_seen = resume.read(remote, fs)
+            assert first_seen["state"] == "running" and first_seen["title"] == "Hall alone" and first_seen["owner"], first_seen
+            wait_for(lambda: resume.read(remote, fs)["updated"] > first_seen["updated"] + 1, 20, "the record to be re-saved")
+            assert read_json(beating / "heartbeat.json", {}).get("state") == "beating"
+            other_session = tmp / "jobs-other-session"
+            resume._asked.clear()
+            resume._again.clear()
+            assert resume.due(other_session, remote, fs) is None and resume.elsewhere["title"] == "Hall alone", \
+                "another session carried on with a live build"
+            taken = {**resume.read(remote, fs), "owner": "another-machine:1:1", "title": "Taken over"}
+            resume.write(taken, remote, fs)  # another session's build took the record over
+            wait_for(lambda: read_json(beating / "heartbeat.json", {}).get("state") == "stopped", 20, "the heartbeat to stop")
+            time.sleep(2 * resume.HEARTBEAT)
+            assert resume.read(remote, fs)["owner"] == "another-machine:1:1", "the heartbeat overwrote another build's record"
+        finally:
+            os.killpg(live.pid, signal.SIGKILL)
+            live.wait()
+            kill_uploaders(beating)
+        quiet_since = resume.read(remote, fs)["updated"]
+        wait_for(lambda: time.time() - quiet_since > resume.STALE + 1, resume.STALE + 10, "the record to go quiet")
+        resume._asked.clear()
+        resume._again.clear()
+        picked = resume.due(tmp / "jobs-third-session", remote, fs)
+        assert picked and picked["title"] == "Taken over" and resume.elsewhere is None, picked
+        print("heartbeat: a live build is left alone, a taken-over record is respected, a quiet one is carried on")
     finally:
         kill_uploaders(jobs)
         shutil.rmtree(tmp, ignore_errors=True)

@@ -8,12 +8,15 @@ https://github.com/TheCodeNotTakenT-T/namma-space.
 
 ## Use
 
-1. Upload `notebooks/namma_space.py` to Molab (and, while the code is private, `namma-space.bundle` next to it:
-   `git bundle create namma-space.bundle round2`), choose a **GPU** runtime, and connect Google Drive (Files
-   panel, *Remote storage*, *Google Drive*, then run the cell it inserts).
-2. **01 Engine** installs by itself once Drive is connected (or press **Install now**): compiled builds saved
-   on Drive by an earlier session are pulled first, then `molab_setup.sh` runs. The status board at the top
-   shows GPU, Drive and engine.
+1. Upload `notebooks/namma_space.py` to Molab, and choose a **GPU** runtime.
+   - While the code is private, also upload `namma-space.bundle` next to it (`git bundle create namma-space.bundle round2`). The studio's first screen asks for it if it is missing, and Molab keeps it with the notebook.
+   - From then on the notebook can be opened as an app (Molab's *Run as app*, or `/app` after its address). That view shows only the studio: no code and no Files panel.
+   - A newer bundle can be uploaded at the bottom of the studio. While a build runs, the new code waits until the build has finished.
+2. **01 Engine:**
+   - **Connect Google Drive** opens Google's sign-in in a new tab. Paste the code Google shows into the studio and press **Connect** (`namma/drive_login.py`).
+   - This is the same sign-in that Molab's Files panel (*Remote storage*, *Google Drive*) runs, and that way works too.
+   - The engine then installs by itself (or press **Install now**): compiled builds saved on Drive by an earlier session are pulled first, then `molab_setup.sh` runs.
+   - The status board at the top shows GPU, Drive and engine.
 3. **02 Footage:** the Drive folder holding the videos, then **Find videos**. Videos are joined in file-name
    order; untick any to leave out. An absolute path (`/home/...`) means a folder on this machine instead.
 4. **03 Build:** a Cloudflare API token pasted here is checked at once (read-only calls) and, with *Remember*,
@@ -28,10 +31,11 @@ https://github.com/TheCodeNotTakenT-T/namma-space.
 5. **04 Your space:** the live link, the editor link (tag places there and press **Save**; visitors see them
    within a minute), **Put it online** when no token was given at build time, and the website as a zip.
 
-If Molab stops: open the notebook again and connect Drive. The driver keeps the build in
-`NammaSpaceBackups/_settings/last-build.json` (videos, name, settings, job id and job.json, and how it ended); a
-build left "running" there is picked up by itself (`namma.driver --resume --automatic`, at most 3 times per build
-and within 48 hours). When the job's keyframes are verified on Drive it restores the job and skips copying the
+If Molab stops, open the notebook again and connect Drive. The driver keeps the build in `NammaSpaceBackups/_settings/last-build.json`: the videos, name, settings, job id and job.json, and how the build ended.
+- A build left "running" there is picked up by itself (`namma.driver --resume --automatic`), at most 3 times per build and within 48 hours.
+- A running driver re-saves that record every 2 minutes, with its owner (machine:pid:start). A session that finds the record saved less than 10 minutes ago leaves the build alone and says it is being built elsewhere. It takes over only once the record has gone quiet.
+- The heartbeat stops when another session's build takes the record over.
+- Molab itself stops a notebook after 90 minutes idle and after 12 hours, so keep its tab open while it builds. When the job's keyframes are verified on Drive it restores the job and skips copying the
 videos and the smoke test; otherwise it starts from the videos. Finished stages and the newest training checkpoint
 come back from Drive either way, because the job id comes from the videos' content. Buttons under the route:
 **Stop the build** (ends the driver and its stage process, and marks the build stopped so nothing picks it up),

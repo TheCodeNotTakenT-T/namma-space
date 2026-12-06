@@ -87,7 +87,8 @@ def drive_fs(spec):
     from gdrive_fsspec import GoogleDriveFileSystem
     token = pydata_google_auth.cache.READ_WRITE._path
     if not os.path.exists(token):
-        raise RuntimeError("Google Drive is not connected: in molab open Files > Remote storage > Google Drive and run the cell it adds")
+        raise RuntimeError("Google Drive is not connected: press Connect Google Drive in the studio (01 Engine), or in "
+                           "molab open Files > Remote storage > Google Drive and run the cell it adds")
     fs = GoogleDriveFileSystem(token="cache", auth_kwargs={"use_local_webserver": False},
                                use_listings_cache=False, skip_instance_cache=True)
     return fs, ""

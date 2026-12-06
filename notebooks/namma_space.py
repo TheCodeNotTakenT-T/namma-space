@@ -38,6 +38,16 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
         return subprocess.run(["git", *map(str, args)], capture_output=True, text=True,
                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
+    def _building():
+        """A build runs on this machine (namma.driver): its stages import code as they start, so it must not change."""
+        for _cmd in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                if b"namma.driver" in _cmd.read_bytes():
+                    return True
+            except OSError:
+                continue
+        return False
+
     _here = Path(mo.notebook_dir() or Path.cwd())
     if code_upload.value:  # kept next to the notebook, so later sessions find it without asking
         (_here / "namma-space.bundle").write_bytes(code_upload.contents())
@@ -45,7 +55,10 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
     _source = str(max(_bundles, key=lambda p: p.stat().st_mtime)) if _bundles else SOURCE  # the newest upload
     if REPO.exists() and not any(REPO.iterdir()):  # an empty folder is not a developer's copy
         REPO.rmdir()
-    if (REPO / ".git").exists():
+    _held = (REPO / ".git").exists() and (REPO / "namma" / "drive_login.py").exists() and _building()
+    if _held:  # keep the checkout the running build uses; a newer bundle loads once it has finished
+        _update = None
+    elif (REPO / ".git").exists():
         _update = _git("-C", REPO, "fetch", "-q", _source, BRANCH)
         if not _update.returncode:
             _update = _git("-C", REPO, "checkout", "-q", "-B", BRANCH, "FETCH_HEAD")
@@ -58,8 +71,8 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
     _problem = _update.stderr.strip() if _bundles and _update is not None and _update.returncode else ""
     # The newest module this notebook imports (keep it current): the public repository lags behind the bundle,
     # so a checkout without it must ask for the bundle rather than fail on an import (6 Dec: public round2 has
-    # studio.py but not resume.py).
-    mo.stop(not (REPO / "namma" / "resume.py").exists(), mo.Html(
+    # studio.py but not resume.py; later that day drive_login.py was added).
+    mo.stop(not (REPO / "namma" / "drive_login.py").exists(), mo.Html(
         '<style>:root, :root.dark, :root.light { --background: #0b0c0e; } html, body { background: #0b0c0e; }</style>'
         '<div style="background:#111316;color:#f4f2ec;border:1px solid #30343b;border-radius:8px;padding:26px 28px;'
         'font:15px/1.55 Barlow,\'Segoe UI\',system-ui,sans-serif">'
@@ -78,12 +91,14 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
     # checkout as it is now, so drop every copy held in memory first.
     for _name in [m for m in sys.modules if m == "namma" or m.startswith("namma.")]:
         del sys.modules[_name]
-    from namma import backup, publish, resume, session, site, studio
+    from namma import backup, drive_login, publish, resume, session, site, studio
     from namma.workspace import Workspace
     code = _git("-C", REPO, "log", "-1", "--format=%h").stdout.strip() or "local copy"
+    code_note = ("The new bundle is saved. A build is running from the current code, so the new code loads when it "
+                 "has finished: reload this page then." if _held and code_upload.value else "")
     gpu = session.gpu()
     mo.Html(studio.STYLE)  # first, so every control drawn later picks up the studio's look
-    return Workspace, backup, code, gpu, publish, resume, session, site, studio
+    return Workspace, backup, code, code_note, drive_login, gpu, publish, resume, session, site, studio
 
 
 @app.cell(hide_code=True)
@@ -122,6 +137,48 @@ def _(Path, REPO, install, machine, mo, session, studio):
         _log = Path(_setup["archive"])
         _body += mo.download(data=_log.read_bytes(), filename=_log.name, label="Download the setup log").text
     mo.Html(studio.section(1, "Engine", "done" if _ready else "active", _body, note="ready" if _ready else ""))
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    drive_connect = mo.ui.run_button(label="Connect Google Drive")
+    drive_code = mo.ui.text(placeholder="Paste the code Google shows", full_width=True)
+    drive_finish = mo.ui.run_button(label="Connect")
+    get_drive_link, set_drive_link = mo.state(None)
+    get_drive_note, set_drive_note = mo.state(None)
+    return drive_code, drive_connect, drive_finish, get_drive_link, get_drive_note, set_drive_link, set_drive_note
+
+
+@app.cell(hide_code=True)
+def _(drive_code, drive_connect, drive_finish, get_drive_link, get_drive_note, mo, session, studio):
+    # Google Drive sign-in in the studio itself, as molab's app view has no Files panel (namma.drive_login). Not tied
+    # to the refresh timer, so the code box keeps its text and focus while the parts above refresh.
+    _out = None if session.drive_connected() else mo.Html(studio.continued(studio.drive_login(
+        drive_connect.text, get_drive_link(), drive_code.text, drive_finish.text, get_drive_note())))
+    _out
+    return
+
+
+@app.cell(hide_code=True)
+def _(drive_connect, drive_login, mo, session, set_drive_link, set_drive_note):
+    mo.stop(not drive_connect.value)
+    session.ensure_gdrive_fork()  # brings pydata-google-auth and google-auth-oauthlib with it
+    try:
+        set_drive_link(drive_login.start())
+        set_drive_note(None)
+    except Exception as _error:
+        set_drive_note(f"The Google sign-in could not start: {type(_error).__name__}: {_error}")
+    return
+
+
+@app.cell(hide_code=True)
+def _(drive_code, drive_finish, drive_login, mo, set_drive_link, set_drive_note):
+    mo.stop(not drive_finish.value)
+    _problem = drive_login.finish(drive_code.value)
+    set_drive_note(_problem)
+    if not _problem:
+        set_drive_link(None)
     return
 
 
@@ -230,7 +287,7 @@ def _(BACKUPS, REPO, build, cf_token, json, mo, overrides, picks, ppisp, publish
     if session.setup_state(REPO)["state"] not in ("ready", "running"):
         _problems.append("Install the engine (step 01) first.")
     if not _local and not session.drive_connected():
-        _problems.append("Connect Google Drive: Files panel, Remote storage, Google Drive, then run the cell it adds.")
+        _problems.append("Connect Google Drive (step 01).")
     if session.running("namma.driver"):
         _problems.append("A build is already running (below). Press Stop the build first to build something else.")
     try:
@@ -255,8 +312,9 @@ def _(BACKUPS, REPO, build, cf_token, json, mo, overrides, picks, ppisp, publish
 
 
 @app.cell(hide_code=True)
-def _(BACKUPS, JOBS, cf_token, machine, publish, resume, set_launch, start_driver):
-    # A build that molab stopped part-way carries on by itself once Google Drive is connected (namma.resume).
+def _(BACKUPS, JOBS, cf_token, get_launch, machine, publish, resume, set_launch, start_driver):
+    # A build that molab stopped part-way carries on by itself once Google Drive is connected (namma.resume); one
+    # that is alive in another session (its heartbeat is fresh) is left alone, and taken over only if it goes quiet.
     if machine["drive"] and machine["setup"]["state"] in ("ready", "running"):
         _record = resume.due(JOBS, BACKUPS)
         if _record:
@@ -264,6 +322,14 @@ def _(BACKUPS, JOBS, cf_token, machine, publish, resume, set_launch, start_drive
             set_launch({"ok": True, "text": f"Carrying on with {_record.get('title') or 'the last build'}, which molab "
                                             "stopped part-way: finished stages come back from Google Drive. To build "
                                             "something else instead, press Stop the build."})
+        elif resume.elsewhere:
+            _text = (f"{resume.elsewhere.get('title') or 'A space'} is being built in another molab session right now. "
+                     f"This one leaves it alone, and carries on with it by itself only if that session goes quiet for "
+                     f"{int(resume.STALE // 60)} minutes.")
+            if (get_launch() or {}).get("text") != _text:
+                set_launch({"ok": True, "text": _text, "elsewhere": True})
+        elif (get_launch() or {}).get("elsewhere"):
+            set_launch(None)
     return
 
 
@@ -383,6 +449,16 @@ def _(BACKUPS, JOBS, Path, code, machine, mo, refresh, view):
         mo.Html(f'<footer class="ns ns-foot">Backups: Google Drive, folder <b>{BACKUPS}</b>, one folder per space. '
                 f'Studio code {code} · github.com/TheCodeNotTakenT-T/namma-space · MIT</footer>'),
     ])
+    return
+
+
+@app.cell(hide_code=True)
+def _(code, code_note, code_upload, mo, studio):
+    # Newer code without the Files panel (molab's app view has none): the first screen's upload, kept apart from the
+    # refresh timer so a file being chosen is not redrawn away.
+    mo.Html(studio.continued(f'<p class="ns-hint">Studio code {code}. Newer code comes as one file, namma-space.bundle: '
+                             f'upload it here and it is kept with this notebook.</p>{code_upload.text}'
+                             + (studio.notice(studio.esc(code_note)) if code_note else "")))
     return
 
 

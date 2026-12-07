@@ -237,6 +237,13 @@ def run(ws, cfg, device="cuda"):
     faces = np.asarray(mesh.triangles, dtype=np.uint32)
     colors = (np.asarray(mesh.vertex_colors) * 255).astype(np.uint8) if mesh.has_vertex_colors() else None
     floor = estimate_floor(vertices, faces)
+    with torch.no_grad():
+        def covered(frame, c2w):
+            _, alpha, _ = T.render(splats, scaled(frame, 320), sh_degree, device, mode="RGB", c2w=c2w.to(device))
+            return float((alpha[0, ..., 0] > mc.min_alpha).float().mean())
+        surround = surround_coverage(covered, frames)
+    ws.log(f"mesh: the scene fills {surround['on_path']:.0%} of views along the filmed path and "
+           f"{surround['surround']:.0%} of views turned away from it")
     corridor = {}
     if mc.path_corridor > 0:
         centers = np.stack([f.c2w[:3, 3].numpy() for f in frames]).astype(np.float64)
@@ -257,7 +264,7 @@ def run(ws, cfg, device="cuda"):
     return {"voxel": voxel, "band": round(voxel * band, 4), "metric": metric, "camera_extent": round(extent, 2), "large": large, "max_depth": max_depth,
             "gpu": gpu, "prior_filled": round(filled / max(fused, 1), 4), "views": len(picks), "raw_triangles": raw_triangles,
             "triangles": len(faces), "vertices": len(vertices), "components_kept": int(keep.sum()),
-            "components_dropped": int((~keep).sum()), "floor": floor, "corridor": corridor,
+            "components_dropped": int((~keep).sum()), "floor": floor, "corridor": corridor, "coverage": surround,
             "bounds_min": vertices.min(0).tolist(), "bounds_max": vertices.max(0).tolist()}, [glb]
 
 
@@ -285,6 +292,26 @@ def fit_budget(mesh, target, voxel, log=print, decimate=None):
 
 
 HAND_HEIGHT = 1.45  # metres: a phone held while walking (as viewer/scripts/walking-setup.mjs)
+
+
+def turned(c2w, degrees):
+    """The same camera turned on the spot about the world's vertical (world up is -Y)."""
+    a = np.radians(degrees)
+    rot = torch.tensor([[np.cos(a), 0.0, np.sin(a)], [0.0, 1.0, 0.0], [-np.sin(a), 0.0, np.cos(a)]], dtype=c2w.dtype)
+    out = c2w.clone()
+    out[:3, :3] = rot @ c2w[:3, :3]
+    return out
+
+
+def surround_coverage(covered, frames, views=24, turns=(90, 180, 270)):
+    """How much of the space is there around the filmed path, not only along it. Held-out PSNR is measured on frames
+    from the same walk, so it cannot see the directions the video never pointed (7 Dec: the DL3DV furniture store
+    scored 27.4 dB and was black behind its start). covered(frame, c2w) is the fraction of a render with the scene in
+    it. Returns {"on_path": as filmed, "surround": the same cameras turned on the spot}, as fractions."""
+    picks = np.unique(np.linspace(0, len(frames) - 1, min(views, len(frames))).round().astype(int))
+    on = [covered(frames[i], frames[i].c2w) for i in picks]
+    around = [covered(frames[i], turned(frames[i].c2w, t)) for i in picks for t in turns]
+    return {"on_path": round(float(np.mean(on)), 3), "surround": round(float(np.mean(around)), 3), "views": len(picks)}
 
 
 def path_corridor(centers, floor, metric, half_width=0.35, window=9):

@@ -80,6 +80,11 @@ def run(ws, cfg):
     scene, cameras = work / "scene-library" / "space" / "scene.json", work / "scene-imports" / "space" / "source" / "cameras.json"
     ws.status(message="Finding the floor and the entrance")
     warnings = []
+    coverage = ((ws.receipt("mesh") or {}).get("metrics") or {}).get("coverage") or {}
+    if coverage.get("surround", 1) < 0.6:  # namma.mesh.surround_coverage
+        warnings.append(f"Turned away from where the video looked, only {coverage['surround']:.0%} of the view shows "
+                        f"the space (along the filmed path {coverage.get('on_path', 0):.0%}): film every direction, "
+                        "including the floor, for a space that holds up while walking around.")
     try:
         walking = json.loads(_run(ws, "node", VIEWER / "scripts" / "walking-setup.mjs", "--scene", scene, "--cameras", cameras,
                                   "--output", work / "walking-setup.json").strip().splitlines()[-1])

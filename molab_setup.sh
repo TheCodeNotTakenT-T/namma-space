@@ -19,13 +19,14 @@ PYTHON_VERSION=3.12
 MIN_DRIVER_CUDA=13.0                          # Torch 2.11.0+cu130 runtime
 GSPLAT_URL=https://github.com/nerfstudio-project/gsplat.git
 GSPLAT_COMMIT=512d366b67073d77ca099ede742683c165dfc23b   # main, 19 Sep 2026 (1.6.0 dev; CUDA 13 support)
-GSPLAT_DIR=/opt/namma-src/gsplat              # outside /marimo: a molab restart cannot half-restore it
-CACHE_DIR=/opt/namma-cache                    # compiled gsplat by build signature; the notebook syncs it with Drive
+SRC_DIR="${NAMMA_SRC_DIR:-/opt/namma-src}"    # build_space.sh points these into the checkout when /opt is not writable
+GSPLAT_DIR=$SRC_DIR/gsplat                    # outside /marimo: a molab restart cannot half-restore it
+CACHE_DIR="${NAMMA_CACHE_DIR:-/opt/namma-cache}"  # compiled gsplat by build signature; the notebook syncs it with Drive
 # Published compiled builds: <base>/gsplat-<signature>.tar + .tar.sha256 (GitHub release assets).
 PREBUILT_BASE="${NAMMA_PREBUILT_BASE:-https://github.com/TheCodeNotTakenT-T/namma-space/releases/download/gsplat-prebuilt}"
 PPISP_URL=https://github.com/nv-tlabs/ppisp.git
 PPISP_COMMIT=a247368047651db2e03e6f97a36e4f5bebbe5c5f    # nv-tlabs/ppisp (Apache-2.0), 23 Sep 2026: optional colour model
-PPISP_DIR=/opt/namma-src/ppisp
+PPISP_DIR=$SRC_DIR/ppisp
 MOGE_COMMIT=74fbce054ebed49800de42d0ad0e83495065719a     # microsoft/MoGe (MIT): MoGe-3 model used (MoGe-2 fallback)
 UTILS3D_COMMIT=62f09d58509485564e24d5d9f6aac9ee9ebc0c37  # pinned by MoGe's pyproject
 FLEXGEMM_COMMIT=b2fadb29d41846c7981ade6801ffc689fae119cf  # JeffreyXiang/FlexGEMM (MIT, Triton): MoGe-3's sparse refiner
@@ -89,8 +90,10 @@ preflight() {
     if ! command -v uv >/dev/null; then
         python3 -m pip install --quiet uv
     fi
-    { uv --version; gcc --version | sed -n 1p; ldd --version | sed -n 1p; git -C "$REPO_ROOT" rev-parse HEAD
-      git -C "$REPO_ROOT" status --short; echo "cpus=$(nproc)"; free -g; df -h "$REPO_ROOT" "$HOME"; } \
+    # A copy unpacked from a zip has no .git: it says so instead of stopping the setup.
+    { uv --version; gcc --version | sed -n 1p; ldd --version | sed -n 1p
+      git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "not a git checkout"
+      git -C "$REPO_ROOT" status --short 2>/dev/null || true; echo "cpus=$(nproc)"; free -g; df -h "$REPO_ROOT" "$HOME"; } \
         | tee "$LOG_DIR/host.txt"
 }
 

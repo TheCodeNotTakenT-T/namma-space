@@ -79,6 +79,29 @@ You need a Google account with Drive and a free [Molab](https://molab.marimo.io)
 7. **Tag places:** open the editor link, press **Tag places**, add places and zones, then **Save**. Visitors see
    them within a minute and can search, click places and follow walking directions. Nothing to upload again.
 
+## Build on your own GPU machine (one command, no notebook)
+
+On a Linux machine with an NVIDIA GPU (WSL2 works), from this folder:
+
+```bash
+bash build_space.sh /path/to/videos --title "Lecture Hall Complex"
+```
+
+- **Videos:** a folder (its videos are joined in name order: `01_...`, `02_...`), or the video files in walking order.
+- **First run:** installs the pinned GPU environment (`molab_setup.sh`): internet, about 20-40 minutes. Needs an NVIDIA driver that supports CUDA 13.0 (PyTorch cu130).
+  - Without root, the setup keeps its sources and compiled builds in this folder instead of `/opt`.
+  - Later runs reuse the environment; `--setup` installs it again.
+- **The build** (`python -m namma.local`): a 10-minute smoke test on the first 20 seconds, then frames, cameras, depth, splats, collision and the website. A status line is printed per stage and about once a minute during training, with the time left. Nothing to answer.
+- **Stops:** running the same command again carries on where it stopped. Finished stages are skipped, and training resumes from its last checkpoint.
+- **Result:** the website is in `spaces/<job>/site` (any static host) and `spaces/<job>/site.zip`. The end of the output gives the scores, the walkable floor area and how to open the site on this machine.
+- **Going online:** with `CLOUDFLARE_API_TOKEN` set (see [How it goes online](#how-it-goes-online)), the space also goes online, and the output ends with the live link and the editor link.
+- **Logs:** everything printed is kept in `build-logs/`, and each stage's own log is in `spaces/<job>/logs`.
+- **Options:**
+  - `--out DIR`: where the jobs go.
+  - `--keep-low-score`: finish a space whose training scored under the 16 dB check.
+  - `--no-smoke`: skip the smoke test.
+  - `--settings JSON`: setting overrides, for experts.
+
 ## Places, search and navigation (Round 2)
 
 - **Tag places and zones** in the browser: click a spot in the room, or click the corners of a floor area.
@@ -120,6 +143,7 @@ and the editor link with the job's backups on Drive, so a rebuild goes to the sa
 | `notebooks/namma_space.py` | **Namma Space Studio**: the marimo notebook you open on Molab (engine, footage, build, your space) |
 | `notebooks/quality_experiment.py` | Retrains a finished space under several settings and compares them side by side |
 | `molab_setup.sh` | Pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe-3 (FlexGEMM), Node.js, the built viewer, self-checks |
+| `build_space.sh` | One command on any Linux GPU machine: the setup above, then the whole build from local videos (`namma/local.py`) |
 | `namma/` | The pipeline: `frames`, `sfm`, `priors`, `trainer`, `mesh`, `export`, `site`; `pipeline` runs them, `publish` (puts the site online), `backup` (Drive), `driver` (one build), `session` and `studio` (what the notebook shows), `gpu_check`, `capture_check` (judges footage on a laptop before a build) |
 | `env/` | Locked Python requirements and the one gsplat patch |
 | `viewer/` | Browser viewer, importer, automatic walking setup and site packager ([viewer/README.md](viewer/README.md)) |
@@ -139,6 +163,7 @@ python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # L
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test
 python tests/test_capture_check.py      # the capture check on synthetic clips
 python tests/test_driver_resume.py      # a build carried on after its session died, and the heartbeat (no GPU, stand-in Drive)
+python tests/test_local_runner.py       # build_space.sh's build step with a stand-in for each stage (no GPU)
 python tests/test_drive_login.py        # the studio's own Google Drive sign-in (needs gdrive_fsspec; no Google)
 python tests/test_experiment_plan.py    # the quality experiment's plan (no GPU)
 cd viewer && npm test && python3 test/scene-pipeline.test.py

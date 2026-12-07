@@ -1,6 +1,7 @@
 """Calibration on a public benchmark scene with published scores. For testing only: never part of a submission.
 
     python -m namma benchmark --scene room --variant plain [--root /opt/namma-bench] [--steps N]
+    HF_TOKEN=... python -m namma benchmark --scene dl3dv:5c3af581 --variant plain
 
 Mip-NeRF 360 (Barron et al., CVPR 2022, Google Research) is the set nearly every Gaussian-splatting paper reports on.
 One scene is fetched from the official 12.5 GB archive with HTTP range requests: only its half-resolution photos
@@ -8,6 +9,12 @@ One scene is fetched from the official 12.5 GB archive with HTTP range requests:
 job whose keyframes and cameras are the dataset's own (the frames and cameras stages are recorded as done), trained
 with the standard protocol: every 8th photo held out, scored on the plain render. Published gsplat scores for the
 same protocol are printed next to ours, so a pipeline that is sound lands near them and a gap is our own bug.
+
+DL3DV-10K (Ling et al., CVPR 2024) scenes come from its gated Hugging Face sample (DL3DV/DL3DV-10K-Sample; terms
+believed non-commercial, testing only): the curated frames at 960x540 (colmap/images_4) and the COLMAP model, about
+270 MB, with a read token of an account that accepted the terms in HF_TOKEN (never printed or stored). The same
+scene's video.mp4 through the whole pipeline then shows what our video front end (frame choice, camera solve,
+resolution) costs against the dataset's own frames and cameras. Only DL3DV-140 averages are published.
 
 Variants:
   plain  gsplat's MCMC recipe as published: SfM points only, no depth or normal priors, no colour maps or pose
@@ -20,6 +27,7 @@ import json
 import os
 import shutil
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -29,6 +37,10 @@ URL = "http://storage.googleapis.com/gresearch/refraw360/360_v2.zip"
 # 3M Gaussians, and gsplat's benchmark page (30k steps). Every 8th photo held out.
 PUBLISHED = {"room": (31.23, 32.40, 31.75), "kitchen": (31.37, 32.21, 31.54), "bonsai": (32.21, 33.13, 32.26),
              "counter": (29.01, 29.65, 29.19)}
+DL3DV = "https://huggingface.co/datasets/DL3DV/DL3DV-10K-Sample"
+DL3DV_API = "https://huggingface.co/api/datasets/DL3DV/DL3DV-10K-Sample/tree/main"
+# DL3DV-140 benchmark (the DL3DV-10K paper), averages over its 140 scenes at 960P: no per-scene scores are published.
+DL3DV_PUBLISHED = "DL3DV-140 averages (140 scenes at 960P, not this scene): 3DGS 29.82 dB, Zip-NeRF 31.22 dB"
 PLAIN = {"steps_per_frame": 0, "steps": 30_000, "cap_max": 1_000_000, "max_splats": 1_000_000, "init": "sparse",
          "depth_lambda": 0.0, "depth_lambda_end": 0.0, "normal_lambda": 0.0, "appearance": False, "pose_opt": False,
          "erank_lambda": 0.0, "carve_radius": 0.0}
@@ -97,6 +109,55 @@ def fetch(scene, root, url=URL, log=print):
     return target
 
 
+def _hf_get(url, token, timeout=120):
+    """One file or listing from Hugging Face with the read token; retried, and a clear error when access is refused."""
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403):
+                raise RuntimeError("Hugging Face refused the download: set HF_TOKEN to a read token of an account "
+                                   "that accepted the DL3DV-10K-Sample terms") from None
+            if error.code == 404 or attempt == 4:
+                raise
+        except OSError:
+            if attempt == 4:
+                raise
+        time.sleep(2 * (attempt + 1))
+
+
+def fetch_dl3dv(scene, root, token, log=print, get=_hf_get):
+    """A DL3DV sample scene (its hash or a prefix): the 960x540 frames as root/data/dl3dv-<hash8>/photos and the
+    COLMAP model as sparse/0 (kept for later runs)."""
+    listed = [entry["path"] for entry in json.loads(get(DL3DV_API, token)) if entry["type"] == "directory"]
+    full = [path for path in listed if path.startswith(scene)]
+    if len(full) != 1:
+        raise RuntimeError(f"{scene!r} names {len(full)} of the sample's scenes: {', '.join(p[:8] for p in listed)}")
+    full = full[0]
+    target = Path(root) / "data" / f"dl3dv-{full[:8]}"
+    if (target / "FETCHED").exists():
+        return target
+    frames = [entry for entry in json.loads(get(f"{DL3DV_API}/{full}/colmap/images_4", token)) if entry["type"] == "file"]
+    model = [f"{full}/colmap/colmap/sparse/0/{name}" for name in ("cameras.bin", "images.bin", "points3D.bin")]
+    wanted = [(entry["path"], target / "photos" / Path(entry["path"]).name) for entry in frames]
+    wanted += [(path, target / "sparse" / "0" / Path(path).name) for path in model]
+    log(f"benchmark: fetching {len(frames)} frames of DL3DV {full[:8]} "
+        f"({sum(entry.get('size', 0) for entry in frames) / 2**20:.0f} MB) and its COLMAP model")
+    for k, (path, dest) in enumerate(wanted, 1):
+        if dest.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(dest.name + ".part")
+        part.write_bytes(get(f"{DL3DV}/resolve/main/{path}", token))
+        part.replace(dest)
+        if k % 50 == 0:
+            log(f"benchmark: {k} of {len(wanted)} files")
+    (target / "FETCHED").write_text(json.dumps({"source": f"{DL3DV}/tree/main/{full}", "files": len(wanted)}))
+    return target
+
+
 def _merge(base, extra):
     out = {section: dict(values) for section, values in base.items()}
     for section, values in extra.items():
@@ -111,7 +172,8 @@ def import_scene(data, root, scene, variant, overrides=None):
     from namma.config import Config
     from namma.pipeline import SECTIONS, create_job
     from namma.workspace import Workspace
-    photos = Path(data) / "images_2"
+    photos = Path(data) / "images_2"  # Mip-NeRF 360; a DL3DV scene keeps its 960x540 frames in photos/
+    photos = photos if photos.exists() else Path(data) / "photos"
     names = sorted(p.name for p in photos.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
     with Image.open(photos / names[0]) as first:
         width, height = first.size
@@ -160,23 +222,30 @@ def report(ws, scene, variant):
     if default:
         lines.append(f"published gsplat on {scene}: {default} dB (default strategy), {mcmc} dB (MCMC, 3M Gaussians), "
                      f"{page} dB (gsplat benchmark page)")
+    if scene.startswith("dl3dv-"):
+        lines.append(DL3DV_PUBLISHED)
     return "\n".join(lines)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m namma benchmark")
-    parser.add_argument("--scene", default="room", help="a Mip-NeRF 360 scene: room, kitchen, bonsai, counter, ...")
+    parser.add_argument("--scene", default="room", help="a Mip-NeRF 360 scene (room, kitchen, bonsai, counter, ...) or "
+                                                        "dl3dv:<hash or prefix> from the DL3DV sample (needs HF_TOKEN)")
     parser.add_argument("--variant", choices=("plain", "ours"), default="plain")
     parser.add_argument("--root", default="/opt/namma-bench")
     parser.add_argument("--steps", type=int, help="fewer steps for a quick check (scores then sit below the published ones)")
     parser.add_argument("--settings", help="JSON overrides on top of the variant")
     args = parser.parse_args(argv)
     from namma import pipeline
-    data = fetch(args.scene, args.root)
+    if args.scene.startswith("dl3dv:"):
+        data = fetch_dl3dv(args.scene.split(":", 1)[1], args.root, os.environ.pop("HF_TOKEN", "").strip())
+    else:
+        data = fetch(args.scene, args.root)
+    scene = data.name
     overrides = json.loads(args.settings) if args.settings else {}
     if args.steps:
         overrides = _merge(overrides, {"train": {"steps_per_frame": 0, "steps": args.steps}})
-    ws = import_scene(data, args.root, args.scene, args.variant, overrides)
+    ws = import_scene(data, args.root, scene, args.variant, overrides)
     code = pipeline.run(ws.root, until="train")
-    print(report(ws, args.scene, args.variant), flush=True)
+    print(report(ws, scene, args.variant), flush=True)
     return code

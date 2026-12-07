@@ -130,7 +130,9 @@ def _hf_get(url, token, timeout=120):
 
 def fetch_dl3dv(scene, root, token, log=print, get=_hf_get):
     """A DL3DV sample scene (its hash or a prefix): the 960x540 frames as root/data/dl3dv-<hash8>/photos and the
-    COLMAP model as sparse/0 (kept for later runs)."""
+    COLMAP model as sparse/0 (kept for later runs). A scene already fetched under root needs no token."""
+    if len(scene) >= 8 and (Path(root) / "data" / f"dl3dv-{scene[:8]}" / "FETCHED").exists():
+        return Path(root) / "data" / f"dl3dv-{scene[:8]}"
     listed = [entry["path"] for entry in json.loads(get(DL3DV_API, token)) if entry["type"] == "directory"]
     full = [path for path in listed if path.startswith(scene)]
     if len(full) != 1:
@@ -156,6 +158,21 @@ def fetch_dl3dv(scene, root, token, log=print, get=_hf_get):
             log(f"benchmark: {k} of {len(wanted)} files")
     (target / "FETCHED").write_text(json.dumps({"source": f"{DL3DV}/tree/main/{full}", "files": len(wanted)}))
     return target
+
+
+def apply_sets(overrides, items):
+    """--set section.key=value items on top of overrides; values are read as JSON (numbers, true/false) or text."""
+    for item in items:
+        key, _, value = item.partition("=")
+        section, _, name = key.partition(".")
+        if not (section and name and _):
+            raise ValueError(f"--set wants section.key=value, got {item!r}")
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+        overrides = _merge(overrides, {section: {name: value}})
+    return overrides
 
 
 def _merge(base, extra):
@@ -251,6 +268,8 @@ def main(argv=None):
     parser.add_argument("--root", default="/opt/namma-bench")
     parser.add_argument("--steps", type=int, help="fewer steps for a quick check (scores then sit below the published ones)")
     parser.add_argument("--settings", help="JSON overrides on top of the variant")
+    parser.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE",
+                        help="one override without JSON quoting, e.g. --set train.appearance=false (repeatable)")
     args = parser.parse_args(argv)
     from namma import pipeline
     if args.scene.startswith("dl3dv:"):
@@ -258,7 +277,7 @@ def main(argv=None):
     else:
         data = fetch(args.scene, args.root)
     scene = data.name
-    overrides = json.loads(args.settings) if args.settings else {}
+    overrides = apply_sets(json.loads(args.settings) if args.settings else {}, args.set)
     if args.steps:
         overrides = _merge(overrides, {"train": {"steps_per_frame": 0, "steps": args.steps}})
     ws = import_scene(data, args.root, scene, args.variant, overrides)

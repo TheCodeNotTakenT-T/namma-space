@@ -63,7 +63,11 @@ def main(model, frames):
               "the token is not written anywhere")
         before = len(requests)
         benchmark.fetch_dl3dv("5c3af581", root, "hf_secret", get=get)
-        check(len(requests) == before + 1, "a second fetch only looks the scene up again (files kept)")
+        check(len(requests) == before, "a second fetch by an 8-character prefix needs no request (and no token)")
+        check(benchmark.apply_sets({"train": {"steps": 5}}, ["train.appearance=false", "train.cap_max=1000000",
+                                                             "priors.model=x/y"])
+              == {"train": {"steps": 5, "appearance": False, "cap_max": 1000000}, "priors": {"model": "x/y"}},
+              "--set overrides read numbers and true/false, keep text")
         try:
             benchmark.fetch_dl3dv("c", root, "hf_secret", get=get)
             check(False, "a prefix naming several scenes is refused")

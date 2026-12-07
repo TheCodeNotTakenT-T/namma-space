@@ -36,6 +36,7 @@ if job.name.endswith("-smoke") or os.environ.get("STAND_IN_MODE") != "fail":
     if not job.name.endswith("-smoke"):
         (job / "stages").mkdir(exist_ok=True)
         (job / "stages" / "sfm.json").write_text(json.dumps({"metrics": {"registered": 512}}))
+        (job / "stages" / "mesh.json").write_text(json.dumps({"metrics": {"coverage": {"on_path": 0.95, "surround": 0.41}}}))
         (job / "stages" / "train.json").write_text(json.dumps(
             {"metrics": {"psnr": 24.5, "ssim": 0.81, "lpips": 0.2, "gaussians": 2500000}}))
         (job / "stages" / "site.json").write_text(json.dumps({"metrics": {
@@ -115,7 +116,8 @@ def main():
               "status lines appear as the stages change")
         for wanted in ("1. 2_entrance.MOV", "2. 10_hall.mp4", "Smoke test passed.", "DONE  Test Hall",
                        "held-out PSNR 24.5 dB · SSIM 0.810 · LPIPS 0.200 · 2.50 M splats", "512 camera views placed",
-                       "walkable floor: 321 m²", "live link: https://test-hall.pages.dev", "site.zip", "http.server"):
+                       "walkable floor: 321 m²", "fills 95% of views along the filmed path and 41% of views turned away",
+"live link: https://test-hall.pages.dev", "site.zip", "http.server"):
             check(wanted in text, f"the output says {wanted!r}")
         job = next(p for p in out.iterdir() if p.is_dir() and not p.name.endswith("-smoke"))
         check((job / "logs" / "local-run.log").exists(), "the stage process's output is kept in the job's logs")

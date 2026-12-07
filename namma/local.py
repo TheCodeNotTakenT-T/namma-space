@@ -130,7 +130,7 @@ def failed(out, job, headline):
 def summary(out, job, record=None):
     """The finished space: its scores, where the website is, how to look at it, and its live link."""
     job = Path(job)
-    metrics = {s: (read_json(job / "stages" / f"{s}.json") or {}).get("metrics", {}) for s in ("sfm", "train", "site")}
+    metrics = {s: (read_json(job / "stages" / f"{s}.json") or {}).get("metrics", {}) for s in ("sfm", "train", "mesh", "site")}
     train, site = metrics["train"], metrics["site"]
     walking = site.get("walking") or {}
     out("")
@@ -141,6 +141,10 @@ def summary(out, job, record=None):
             f"{train.get('gaussians', 0) / 1e6:.2f} M splats")
     if metrics["sfm"]:
         out(f"  {metrics['sfm'].get('registered', 0):,} camera views placed")
+    coverage = metrics["mesh"].get("coverage") or {}
+    if coverage:  # namma.mesh.surround_coverage: what the score cannot see
+        out(f"  the space fills {coverage.get('on_path', 0):.0%} of views along the filmed path and "
+            f"{coverage.get('surround', 0):.0%} of views turned away from it")
     if walking:
         out(f"  walkable floor: {walking.get('walkableSquareMetres', 0):,} m² (scale estimated from "
             f"{walking.get('scaleSource', 'the depth model')}; not surveyed)")

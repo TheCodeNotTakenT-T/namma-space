@@ -68,6 +68,8 @@ fast = T.near_cameras(means, cams, 0.25)
 check("near_cameras = brute force", bool((brute == fast).all()), f"{int(fast.sum())} near of {len(means)}")
 check("radius 0 carves nothing", not T.near_cameras(means, cams, 0.0).any())
 check("carved opacity is under MCMC's 0.005", torch.sigmoid(torch.tensor(T.CARVED_LOGIT)).item() < 0.005)
+check("collapse: two checks under the best, or one twice as far", T.collapsing(2, 1.6, 1.5) and T.collapsing(1, 3.1, 1.5)
+      and not T.collapsing(1, 2.0, 1.5) and not T.collapsing(0, 0.0, 1.5))
 
 # 4. collision depth
 mc = C.MeshConfig()

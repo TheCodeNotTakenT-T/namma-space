@@ -908,6 +908,36 @@ class Trainer:
             for k, v in splats.items():
                 self.splats[k].data = v.to(self.device)
 
+    def state_snapshot(self):
+        """What a rollback brings back: the Gaussians, the pose corrections and the colour maps, on the CPU."""
+        return {"splats": self.snapshot(), "pose": self.pose_state(),
+                "app": (self.app_A.detach().cpu().clone(), self.app_b.detach().cpu().clone())}
+
+    def restore_state(self, state):
+        self.restore(state["splats"])
+        self.set_pose(state["pose"])
+        with torch.no_grad():
+            self.app_A.copy_(state["app"][0].to(self.device))
+            self.app_b.copy_(state["app"][1].to(self.device))
+
+    def rollback(self, state, factor=0.5):
+        """Back to an earlier, better point of this pass (state_snapshot), with positions learning at `factor` x the
+        rate they had reached and fresh optimiser moments. MCMC's position noise follows that rate, so it calms down
+        too. Returns the new position rate."""
+        rate = self.scheduler.get_last_lr()[0] * factor
+        self._set_params(state["splats"])
+        for group in self.optimizers["means"].param_groups:
+            group["lr"] = group["initial_lr"] = rate
+        self.scheduler = torch.optim.lr_scheduler.ExponentialLR(self.optimizers["means"], gamma=0.01 ** (1.0 / self.steps))
+        self.strategy_state = (self.strategy.initialize_state() if self.tc.strategy == "mcmc"
+                               else self.strategy.initialize_state(scene_scale=self.scale))
+        self.strategy.check_sanity(self.splats, self.optimizers)
+        self.set_pose(state["pose"])
+        with torch.no_grad():
+            self.app_A.copy_(state["app"][0].to(self.device))
+            self.app_b.copy_(state["app"][1].to(self.device))
+        return rate
+
     @torch.no_grad()
     def carve(self):
         """Make this pass's Gaussians within carve_radius of any camera position transparent: the camera walked through
@@ -960,7 +990,8 @@ def optimise(trainer, ws, label, done, passes, later_steps, on_checkpoint=None):
     tc, steps = trainer.tc, trainer.steps
     log_path = ws.train / "metrics.jsonl"
     last_report = time.time()
-    window, history, best = [], [], None  # best = (held-out PSNR, step, splats on CPU)
+    window, history, best = [], [], None  # best = (held-out PSNR, step, state_snapshot on CPU)
+    falls, rollbacks, held_out = 0, 0, ""
     while trainer.step < steps:
         terms = trainer.train_step()
         if terms:
@@ -976,8 +1007,8 @@ def optimise(trainer, ws, label, done, passes, later_steps, on_checkpoint=None):
                     f.write(json.dumps(record) + "\n")
                 remaining = (steps - step + later_steps) / max(record["steps_per_s"], 1e-6)
                 ws.status(stage="train", progress=(done + step / steps) / passes,
-                          message=f"{label}: step {step}/{steps}, {record['gaussians']:,} Gaussians, PSNR {mean.get('psnr', 0):.2f}, "
-                                  f"~{remaining / 60:.0f} min left")
+                          message=f"{label}: step {step}/{steps}, {record['gaussians']:,} Gaussians, PSNR {mean.get('psnr', 0):.2f}"
+                                  f"{held_out}, ~{remaining / 60:.0f} min left")
                 window, last_report = [], time.time()
         if step % tc.preview_every == 0 and step < steps:
             trainer.preview()
@@ -991,16 +1022,38 @@ def optimise(trainer, ws, label, done, passes, later_steps, on_checkpoint=None):
             with open(log_path, "a") as f:
                 f.write(json.dumps({"eval": history[-1]}) + "\n")
             if best is None or score["psnr"] > best[0]:
-                best = (score["psnr"], step, trainer.snapshot())
-            elif score["psnr"] < best[0] - 3:
+                best, falls = (score["psnr"], step, trainer.state_snapshot()), 0
+            elif score["psnr"] < best[0] - tc.collapse_drop:
+                falls += 1
                 ws.log(f"WARNING {label}: held-out PSNR fell from {best[0]:.1f} dB (step {best[1]}) to {score['psnr']:.1f} dB at step {step}")
+                if collapsing(falls, best[0] - score["psnr"], tc.collapse_drop):
+                    if rollbacks >= tc.max_rollbacks:
+                        ws.log(f"WARNING {label}: still falling after {rollbacks} rollbacks; stopping this pass at step {step} "
+                               f"and keeping the step {best[1]} model")
+                        history.append({"pass": label, "step": step, "stopped": True})
+                        break
+                    rate = trainer.rollback(best[2])
+                    rollbacks, falls = rollbacks + 1, 0
+                    ws.log(f"WARNING {label}: collapsing; back to the step {best[1]} model with positions at half the rate "
+                           f"({rate:.3g}); rollback {rollbacks} of {tc.max_rollbacks}")
+                    history.append({"pass": label, "step": step, "rollback_to": best[1], "means_lr": rate})
+            else:
+                falls = 0
+            held_out = f", held-out {score['psnr']:.1f} dB (best {best[0]:.1f})"
     trainer.preview()
     last = trainer.evaluate()["psnr"]
     if best is not None and best[0] > last + 0.5:
         ws.log(f"{label}: keeping the step {best[1]} model (held-out PSNR {best[0]:.1f} dB) instead of the last one ({last:.1f} dB)")
-        trainer.restore(best[2])
+        trainer.restore_state(best[2])
         return history, best[1]
     return history, None
+
+
+def collapsing(falls, drop, threshold):
+    """A pass is collapsing when the held-out score stays more than `threshold` dB under its best at two checks in a
+    row, or falls twice that far at once (the house, 6 Dec: 17.9 dB at step 2,500, then 10-13 dB to the end; the
+    church as one model, 7 Dec: 15.9 dB best, 11.3 dB at the end)."""
+    return falls >= 2 or drop > 2 * threshold
 
 
 def _saved(path, trainer):

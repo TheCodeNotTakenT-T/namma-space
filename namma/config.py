@@ -85,7 +85,8 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
-                  ("mesh", "large_max_depth"): 6.0, ("mesh", "trunc_metres"): 0.08}
+                  ("mesh", "large_max_depth"): 6.0, ("mesh", "trunc_metres"): 0.08, ("train", "collapse_drop"): 1.5,
+                  ("train", "max_rollbacks"): 2}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -167,6 +168,10 @@ class TrainConfig:
     preview_every: int = 2500
     max_bad_steps: int = 50      # consecutive non-finite steps before stopping
     min_psnr: float = 16.0       # held-out PSNR below this means training failed; stop before meshing
+    collapse_drop: float = 1.5   # dB: the held-out score (checked every checkpoint_every steps) staying this far under
+                                 # its best at two checks in a row, or twice this far at once, is a collapse: training
+                                 # goes back to its best point with positions at half the rate (namma.trainer.optimise)
+    max_rollbacks: int = 2       # after these, a pass that still collapses stops early and keeps its best point
     normalize_world: bool = True  # train at gsplat's scale (median camera distance 1); export stays metric
 
     def value(self, name):

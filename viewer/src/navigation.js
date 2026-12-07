@@ -80,31 +80,73 @@ export function removeIslands(navMesh, keepFraction = 0.25) {
   return { kept, removed };
 }
 
-// Reconstructions leave holes in the floor where it was poorly filmed, and a hole stops the walker. Lay a flat
-// floor (two triangles) at the observed floor height under the area the observed floor spans; walls and
-// furniture still block because they stand on top of it. Positions are metres with the picked floor at y = 0.
-export function fillFloor(positions, indices) {
-  const xs = [], zs = [], ys = [];
+// Reconstructions leave holes in the floor where it was poorly filmed, and a hole stops the walker. Patch the
+// holes of the observed floor (the picked floor, |y| < 0.25 m; positions are metres with it at y = 0): a patch at
+// its height over the cells of a 10 cm grid that a closing of the observed floor's footprint covers. A cell is left
+// open when any other upward-facing surface lies within 3 m above or below it (a tier or platform overhead,
+// stairs or a lower level underneath, a table top): the hole is then something real, and a patch there would be
+// a floor that does not exist, such as walkable space under the tiers of a sloped lecture hall (7 Dec). Until then
+// one flat rectangle spanned the floor's whole extent. Walls and furniture still block: they stand on the patch.
+export function fillFloor(positions, indices, {cell = 0.1, close = 1.25} = {}) {
+  const floors = [], others = [];
   let area = 0;
   for (let t = 0; t < indices.length; t += 3) {
     const [a, b, c] = [indices[t], indices[t + 1], indices[t + 2]].map(i => i * 3);
     const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
     const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const length = Math.hypot(nx, ny, nz);
+    if (!(Math.abs(ny) > 0.9 * length)) continue;
     const y = (positions[a + 1] + positions[b + 1] + positions[c + 1]) / 3;
-    if (Math.abs(ny) > 0.9 * Math.hypot(nx, ny, nz) && Math.abs(y) < 0.25) {
-      for (const i of [a, b, c]) { xs.push(positions[i]); zs.push(positions[i + 2]); }
-      ys.push(y);
-      area += Math.hypot(nx, ny, nz) / 2;
-    }
+    const box = [Math.min(positions[a], positions[b], positions[c]), Math.max(positions[a], positions[b], positions[c]),
+      Math.min(positions[a + 2], positions[b + 2], positions[c + 2]), Math.max(positions[a + 2], positions[b + 2], positions[c + 2])];
+    if (Math.abs(y) < 0.25) { floors.push([...box, y]); area += length / 2; }
+    else if (ny > 0 && Math.abs(y) < 3) others.push(box);
   }
   if (area < 1) return false;  // under 1 m² of observed floor: too little to trust its extent
-  const pick = (values, q) => values.slice().sort((u, v) => u - v)[Math.min(values.length - 1, Math.floor(q * values.length))];
-  const [x0, x1, z0, z1, y] = [pick(xs, 0.01), pick(xs, 0.99), pick(zs, 0.01), pick(zs, 0.99), pick(ys, 0.5)];
-  const base = positions.length / 3;
-  positions.push(x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1);
-  indices.push(base, base + 2, base + 1, base, base + 3, base + 2);  // counter-clockwise seen from above (+y)
-  return true;
+  const pad = close + cell;
+  const x0 = Math.min(...floors.map(f => f[0])) - pad, z0 = Math.min(...floors.map(f => f[2])) - pad;
+  const nx = Math.ceil((Math.max(...floors.map(f => f[1])) + pad - x0) / cell);
+  const nz = Math.ceil((Math.max(...floors.map(f => f[3])) + pad - z0) / cell);
+  const mark = (grid, [xa, xb, za, zb]) => {
+    for (let k = Math.max(0, Math.floor((za - z0) / cell)); k <= Math.min(nz - 1, Math.floor((zb - z0) / cell)); k++)
+      for (let i = Math.max(0, Math.floor((xa - x0) / cell)); i <= Math.min(nx - 1, Math.floor((xb - x0) / cell)); i++) grid[k * nx + i] = 1;
+  };
+  const floor = new Uint8Array(nx * nz), blocked = new Uint8Array(nx * nz);
+  floors.forEach(f => mark(floor, f));
+  others.forEach(o => mark(blocked, o));
+  const r = Math.round(close / cell);
+  const pass = (src, keep, alongX) => {  // a square window of radius r along one axis: any (dilate) or all (erode)
+    const out = new Uint8Array(src.length);
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      let hit = !keep;
+      for (let d = -r; d <= r; d++) {
+        const ii = alongX ? i + d : i, kk = alongX ? k : k + d;
+        const v = ii >= 0 && ii < nx && kk >= 0 && kk < nz ? src[kk * nx + ii] : 0;
+        if (keep ? v : !v) { hit = keep; break; }
+      }
+      out[k * nx + i] = hit ? 1 : 0;
+    }
+    return out;
+  };
+  const closed = pass(pass(pass(pass(floor, true, true), true, false), false, true), false, false);
+  const y = floors.map(f => f[4]).sort((u, v) => u - v)[floors.length >> 1];
+  let patched = 0;
+  for (let k = 0; k < nz; k++) {
+    for (let i = 0; i < nx;) {  // one quad per run of patch cells along x
+      const want = c => closed[k * nx + c] && !blocked[k * nx + c];  // over the observed floor too: no seams at its edges
+      if (!want(i)) { i++; continue; }
+      let j = i;
+      while (j < nx && want(j)) j++;
+      const xa = x0 + i * cell, xb = x0 + j * cell, za = z0 + k * cell, zb = za + cell;
+      const base = positions.length / 3;
+      positions.push(xa, y, za, xb, y, za, xb, y, zb, xa, y, zb);
+      indices.push(base, base + 2, base + 1, base, base + 3, base + 2);  // counter-clockwise seen from above (+y)
+      patched += j - i;
+      i = j;
+    }
+  }
+  return patched > 0;
 }
 
 export class Navigation {

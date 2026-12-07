@@ -86,7 +86,7 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
                   ("mesh", "large_max_depth"): 6.0, ("mesh", "trunc_metres"): 0.08, ("train", "collapse_drop"): 1.5,
-                  ("train", "max_rollbacks"): 2}
+                  ("train", "max_rollbacks"): 2, ("train", "fade_start"): 0.6, ("train", "gauge_fix"): True}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -168,6 +168,14 @@ class TrainConfig:
     preview_every: int = 2500
     max_bad_steps: int = 50      # consecutive non-finite steps before stopping
     min_psnr: float = 16.0       # held-out PSNR below this means training failed; stop before meshing
+    fade_start: float = 0.6      # fraction of the steps after which the depth and normal priors and the needle penalty
+                                 # fade linearly to zero, so the photos alone sharpen what they show. Room (7 Dec, plain
+                                 # + one addition): priors cost 0.51 dB and LPIPS 0.155 -> 0.200 (filmed detail
+                                 # blurred), while they and the penalty keep unseen parts solid. 1 = no fade
+    gauge_fix: bool = True       # keep the mean of the per-image colour maps at identity and the mean pose correction at
+                                 # zero, so the shared scene cannot drift together with them. Room (7 Dec): colour maps
+                                 # cost 1.95 dB and pose corrections 0.41 dB on held-out photos, which are rendered with
+                                 # neither
     collapse_drop: float = 1.5   # dB: the held-out score (checked every checkpoint_every steps) staying this far under
                                  # its best at two checks in a row, or twice this far at once, is a collapse: training
                                  # goes back to its best point with positions at half the rate (namma.trainer.optimise)

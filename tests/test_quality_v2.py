@@ -68,6 +68,18 @@ fast = T.near_cameras(means, cams, 0.25)
 check("near_cameras = brute force", bool((brute == fast).all()), f"{int(fast.sum())} near of {len(means)}")
 check("radius 0 carves nothing", not T.near_cameras(means, cams, 0.0).any())
 check("carved opacity is under MCMC's 0.005", torch.sigmoid(torch.tensor(T.CARVED_LOGIT)).item() < 0.005)
+fades = [T.fade_at(s, 10_000, 0.6) for s in (0, 6_000, 8_000, 10_000)]
+check("late fade: full until 60%, half at 80%, none at the end", np.allclose(fades, [1.0, 1.0, 0.5, 0.0]), fades)
+check("late fade off at 1.0", T.fade_at(9_999, 10_000, 1.0) == 1.0)
+_colour = torch.eye(3).repeat(5, 1, 1) * 0.8  # every frame's colour map dimmed alike: a drifted scene, not exposure
+_colour[4] = torch.eye(3) * 3.0               # a held-out frame's row (never trained) stays as it is
+T.gauge_center(_colour, [0, 1, 2, 3], torch.eye(3))
+_pose = torch.tensor([[0.1] * 9, [0.3] * 9, [0.2] * 9])
+T.gauge_center(_pose, [0, 1, 2])
+check("gauge: colour maps' mean back to identity, other rows untouched",
+      torch.allclose(_colour[:4].mean(0), torch.eye(3)) and torch.allclose(_colour[4], torch.eye(3) * 3.0))
+check("gauge: pose corrections' mean back to zero, spread kept", torch.allclose(_pose.mean(0), torch.zeros(9), atol=1e-7)
+      and torch.allclose(_pose[1] - _pose[0], torch.full((9,), 0.2)))
 check("collapse: two checks under the best, or one twice as far", T.collapsing(2, 1.6, 1.5) and T.collapsing(1, 3.1, 1.5)
       and not T.collapsing(1, 2.0, 1.5) and not T.collapsing(0, 0.0, 1.5))
 

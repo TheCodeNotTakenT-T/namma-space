@@ -61,6 +61,24 @@ test('a hole in the reconstructed floor is filled, a bench still blocks',async()
   }finally{nav.dispose();}
 });
 
+test('no floor is invented under a raised tier or across a hole that has stairs in it',async()=>{
+  const root=new Group();
+  root.add(box(4,.02,3,0,-.01,-2.5), box(4,.02,1.5,0,-.01,3.25));  // floor in front of and behind the tier
+  root.add(box(4,.1,2.4,0,1.5,0.7));                               // a tier 1.5 m up over the gap, nothing below it
+  const nav=await buildNavigation(root);
+  try{
+    assert.equal(nav.route(new Vector3(0,0,-3),new Vector3(0,0,3.3)),null,'no walking through the space under the tier');
+  }finally{nav.dispose();}
+  const hall=new Group();
+  hall.add(box(4,.02,3,0,-.01,-2.5), box(4,.02,3,0,-.01,2.5));      // floor with a 2 m hole...
+  hall.add(box(4,.02,.5,0,-.8,-.75), box(4,.02,.5,0,-.6,-.25), box(4,.02,.5,0,-.4,.25), box(4,.02,.5,0,-.2,.75));  // ...that is a stair down
+  const stairs=await buildNavigation(hall);
+  try{
+    const deck=stairs.nearest(new Vector3(0,0,0));
+    assert.ok(!deck || deck.point.y<-0.15,'no patch at floor height over the stairwell');
+  }finally{stairs.dispose();}
+});
+
 test('floating noise above 1.2 m and bumps under 30 cm do not block walking',async()=>{
   const root=new Group();
   root.add(box(4,.02,8,0,-.01,0));

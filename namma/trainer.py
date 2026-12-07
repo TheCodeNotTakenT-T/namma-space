@@ -409,6 +409,22 @@ def lambda_at(step, steps, start, end):
     return start * (end / start) ** t if start > 0 and end > 0 else start
 
 
+@torch.no_grad()
+def gauge_center(param, ids, neutral=None):
+    """Shift the training frames' rows of a per-frame correction so that their mean is `neutral` (0 by default).
+    A shared offset of every frame's colour map or pose correction is the same as changing the scene itself, and the
+    renders a visitor sees (and held-out frames) use no correction: removing it keeps the scene where the photos are."""
+    rows = param[ids]
+    shift = rows.mean(0) - (0 if neutral is None else neutral)
+    param[ids] = rows - shift
+
+
+def fade_at(step, steps, start):
+    """1 until `start` (a fraction of the steps), then linearly down to 0 at the last step (train.fade_start)."""
+    t = min(max(step / max(steps, 1), 0.0), 1.0)
+    return 1.0 if start >= 1 or t <= start else max(0.0, (1.0 - t) / (1.0 - start))
+
+
 def ssim_value(a, b):
     return 1.0 - float(backend().ssim_loss(a.permute(0, 3, 1, 2), b.permute(0, 3, 1, 2)))
 
@@ -758,12 +774,13 @@ class Trainer:
         l1 = (rgb - gt).abs().mean()
         loss = (1 - tc.ssim_lambda) * l1 + tc.ssim_lambda * backend().ssim_loss(rgb_c.permute(0, 3, 1, 2), gt.permute(0, 3, 1, 2))
         terms = {"l1": l1.item()}
-        if depth_prior is not None and not self.frozen:
+        fade = fade_at(step, self.steps, tc.fade_start)  # priors and the needle penalty give way to the photos late on
+        if depth_prior is not None and not self.frozen and fade > 0:
             prior = _fit(depth_prior.to(self.device).float()[..., None], view)[None]
             valid = (prior > 0) & (depth > 1e-4) & (alphas > 0.5)
             if valid.sum() > 100:
                 depth_loss = (torch.log(depth[valid]) - torch.log(prior[valid])).abs().mean()
-                loss = loss + lambda_at(step, self.steps, tc.depth_lambda, tc.depth_lambda_end) * depth_loss
+                loss = loss + fade * lambda_at(step, self.steps, tc.depth_lambda, tc.depth_lambda_end) * depth_loss
                 terms["depth"] = depth_loss.item()
             if normal_prior is not None and step >= tc.normal_start:
                 normal_world = backend().depth_to_normal(depth, c2w[None], view.K.to(self.device)[None])
@@ -778,15 +795,15 @@ class Trainer:
                 if valid_n.sum() > 100:
                     cos = (F.normalize(normal_world[0], dim=-1) * prior_n).sum(-1).abs()
                     normal_loss = (1 - cos[valid_n]).mean()
-                    loss = loss + tc.normal_lambda * normal_loss
+                    loss = loss + fade * tc.normal_lambda * normal_loss
                     terms["normal"] = normal_loss.item()
         if tc.value("opacity_reg") and not self.frozen:
             loss = loss + tc.value("opacity_reg") * torch.sigmoid(self.splats["opacities"]).mean()
         if tc.value("scale_reg") and not self.frozen:
             loss = loss + tc.value("scale_reg") * torch.exp(self.splats["scales"]).mean()
-        if tc.erank_lambda and not self.frozen:
+        if tc.erank_lambda and not self.frozen and fade > 0:
             erank = erank_penalty(self.splats["scales"])
-            loss = loss + tc.erank_lambda * erank
+            loss = loss + fade * tc.erank_lambda * erank
             terms["erank"] = erank.item()
         if self.isp is not None:
             loss = loss + self.isp.get_regularization_loss()
@@ -808,6 +825,8 @@ class Trainer:
                 opt.zero_grad(set_to_none=True)
             if self.pose_opt is not None:
                 self.pose_opt.step()
+                if tc.gauge_fix:
+                    gauge_center(self.pose, self.train_ids)
         if self.pose_opt is not None:
             self.pose_opt.zero_grad(set_to_none=True)
         if self.isp is not None:
@@ -818,6 +837,9 @@ class Trainer:
                 sched.step()
         elif tc.appearance and step >= 1000 and not self.warm:
             self.app_opt.step()
+            if tc.gauge_fix:
+                gauge_center(self.app_A, self.train_ids, torch.eye(3, device=self.device))
+                gauge_center(self.app_b, self.train_ids)
         self.app_opt.zero_grad(set_to_none=True)
         self.scheduler.step()
         if self.frozen:

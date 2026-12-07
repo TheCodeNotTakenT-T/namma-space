@@ -194,12 +194,28 @@ def import_scene(data, root, scene, variant, overrides=None):
             shutil.copy2(photos / name, frames / name)
     (ws.frames / "frame_metrics.csv").write_text("name\n" + "".join(f"{n}\n" for n in names))
     rec = pycolmap.Reconstruction(str(Path(data) / "sparse" / "0"))
-    for camera in rec.cameras.values():  # the model is for the full-size photos
+    factors = {}
+    for camera_id, camera in rec.cameras.items():  # the model is for the full-size photos
+        factors[camera_id] = (width / camera.width, height / camera.height)
         camera.rescale(width, height)
+    # Its keypoints too: the depth-scale fit (namma.priors) reads them at the camera's size. Until 7 Dec 15:30 they
+    # stayed at the full size, so the priors were fitted at the wrong pixels: 125 of room's 311 frames got a scale
+    # (2x off), none of a DL3DV scene's (4x off, priors disabled).
+    for image in rec.images.values():
+        fx, fy = factors[image.camera_id]
+        if (fx, fy) != (1.0, 1.0):
+            for point in image.points2D:
+                point.xy = point.xy * [fx, fy]
     sparse = ws.sfm / "sparse"
     shutil.rmtree(sparse, ignore_errors=True)
     sparse.mkdir(parents=True)
     rec.write(str(sparse))
+    marker = ws.sfm / "keypoints-rescaled"
+    if not marker.exists() and ws.receipt("priors"):  # a job imported before the fix: its priors and training go
+        ws.invalidate_from("priors")
+        if ws.train.exists():
+            ws.train.rename(ws.root / f"train-before-keypoint-fix-{int(time.time())}")
+    marker.touch()
     for folder in ("undistorted/sparse", "undistorted/images"):  # what the cameras stage lists; nothing later reads them
         (ws.sfm / folder).mkdir(parents=True, exist_ok=True)
     cfg = Config.from_dict(ws.job["config"])

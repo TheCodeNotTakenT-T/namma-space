@@ -31,7 +31,11 @@ def main(model, frames):
     import pycolmap
     from PIL import Image
     model, frames = Path(model), Path(frames)
-    photos = sorted(p for p in frames.iterdir() if p.suffix.lower() in (".jpg", ".png"))
+    small = Path(tempfile.mkdtemp())  # half-size PNG frames, as DL3DV's images_4 are smaller than its model's photos
+    for frame in sorted(p for p in frames.iterdir() if p.suffix.lower() in (".jpg", ".png")):
+        with Image.open(frame) as full:
+            full.resize((full.width // 2, full.height // 2)).save(small / f"{frame.stem}.png")
+    photos = sorted(small.iterdir())
     served = {f"{FULL}/colmap/images_4/{p.name}": p for p in photos}
     served.update({f"{FULL}/colmap/colmap/sparse/0/{n}": model / n for n in ("cameras.bin", "images.bin", "points3D.bin")})
     requests = []
@@ -77,8 +81,25 @@ def main(model, frames):
         posed = len([i for i in pycolmap.Reconstruction(str(model)).images.values() if i.has_pose])
         check(frames_receipt["metrics"]["selected"] == len(photos) and sfm_receipt["metrics"]["registered"] == posed,
               f"frames and cameras recorded as done ({len(photos)} frames, {posed} posed)")
-        cameras = pycolmap.Reconstruction(str(ws.sfm / "sparse")).cameras.values()
-        check(all((c.width, c.height) == size for c in cameras), f"the cameras are rescaled to the frames ({size})")
+        imported, original = pycolmap.Reconstruction(str(ws.sfm / "sparse")), pycolmap.Reconstruction(str(model))
+        check(all((c.width, c.height) == size for c in imported.cameras.values()),
+              f"the cameras are rescaled to the frames ({size})")
+        by_name = {i.name: i for i in original.images.values()}
+        image = next(i for i in imported.images.values() if len(i.points2D))
+        source = by_name[image.name]
+        ratio = size[0] / original.cameras[source.camera_id].width
+        check(abs(image.points2D[0].xy[0] - source.points2D[0].xy[0] * ratio) < 1e-3
+              and abs(image.points2D[0].xy[1] - source.points2D[0].xy[1] * size[1] / original.cameras[source.camera_id].height) < 1e-3,
+              f"the keypoints follow the cameras (x{ratio:.2f}), so the depth-scale fit samples the right pixels")
+        check((ws.sfm / "keypoints-rescaled").exists(), "the job is marked as imported with rescaled keypoints")
+        (ws.stages / "priors.json").write_text('{"stage": "priors"}')  # an old import: priors and training, no marker
+        (ws.sfm / "keypoints-rescaled").unlink()
+        ws.train.mkdir(exist_ok=True)
+        (ws.train / "step.pt").write_text("old")
+        ws = benchmark.import_scene(data, root, data.name, "plain")
+        check(ws.receipt("priors") is None and not (ws.train / "step.pt").exists()
+              and any(Path(root, "jobs", "bench-dl3dv-5c3af581-plain").glob("train-before-keypoint-fix-*")),
+              "a job imported before the fix redoes its priors and training (the old training is set aside)")
         print(benchmark.report(ws, data.name, "plain"))
         check(benchmark.DL3DV_PUBLISHED in benchmark.report(ws, data.name, "plain"), "the report gives DL3DV's averages")
 

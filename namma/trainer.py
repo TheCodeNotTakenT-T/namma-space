@@ -410,6 +410,16 @@ def lambda_at(step, steps, start, end):
 
 
 @torch.no_grad()
+def exposure_only(A, b):
+    """Keep only a brightness gain per frame: each colour map becomes (mean of its diagonal) x identity and its offset
+    zero. Phone auto-exposure scales brightness; a full affine map can also shift hue and contrast, and on DL3DV's
+    well-exposed frames it cost 2.1 dB held out (7 Dec: ours 31.35, without colour maps 33.48, plain 33.68)."""
+    gain = A.diagonal(dim1=-2, dim2=-1).mean(-1)
+    A.copy_(gain[:, None, None] * torch.eye(3, device=A.device, dtype=A.dtype))
+    b.zero_()
+
+
+@torch.no_grad()
 def gauge_center(param, ids, neutral=None):
     """Shift the training frames' rows of a per-frame correction so that their mean is `neutral` (0 by default).
     A shared offset of every frame's colour map or pose correction is the same as changing the scene itself, and the
@@ -837,6 +847,8 @@ class Trainer:
                 sched.step()
         elif tc.appearance and step >= 1000 and not self.warm:
             self.app_opt.step()
+            if tc.appearance_mode == "exposure":
+                exposure_only(self.app_A, self.app_b)
             if tc.gauge_fix:
                 gauge_center(self.app_A, self.train_ids, torch.eye(3, device=self.device))
                 gauge_center(self.app_b, self.train_ids)

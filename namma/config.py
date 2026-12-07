@@ -86,7 +86,8 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
                   ("mesh", "large_max_depth"): 6.0, ("mesh", "trunc_metres"): 0.08, ("train", "collapse_drop"): 1.5,
-                  ("train", "max_rollbacks"): 2, ("train", "fade_start"): 0.6, ("train", "gauge_fix"): True}
+                  ("train", "max_rollbacks"): 2, ("train", "fade_start"): 0.6, ("train", "gauge_fix"): True,
+                  ("train", "appearance_mode"): "affine"}
 
 
 # Per-strategy values of the TrainConfig fields left at None (gsplat simple_trainer's defaults and its mcmc preset).
@@ -135,6 +136,9 @@ class TrainConfig:
     normal_lambda: float = 0.05  # 1 - cos against prior normals, from normal_start
     normal_start: int = 3000
     appearance: bool = True      # per-image affine colour correction (exposure / white balance)
+    appearance_mode: str = "affine"  # "affine": a 3x3 colour map + offset per frame; "exposure": one brightness gain per
+                                     # frame (namma.trainer.exposure_only). Under test (7 Dec): the affine map cost
+                                     # 2.1 dB on DL3DV's well-exposed frames
     ppisp: bool = False          # NVIDIA PPISP instead: exposure, vignetting, colour and response curve per frame (needs the ppisp package)
     pose_opt: bool = True        # learn a small pose correction per training frame (gsplat's CameraOptModule recipe)
     pose_opt_lr: float = 1e-5

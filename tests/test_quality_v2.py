@@ -162,5 +162,16 @@ for commit, want in rerun.items():
 smoke = C.smoke_config()
 check("smoke test keeps its 1,500 steps", T.effective_steps(smoke.train, 10_000) == 1500)
 
+# Exposure-only colour maps (7 Dec): a gain per frame, no hue shift, no offset.
+A = torch.tensor([[[1.2, 0.1, 0.0], [0.0, 0.9, 0.2], [0.1, 0.0, 1.2]], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]])
+b = torch.tensor([[0.1, -0.2, 0.05], [0.0, 0.0, 0.0]])
+T.exposure_only(A, b)
+check("exposure-only maps keep one gain per frame and no offset",
+      torch.allclose(A[0], torch.eye(3) * (1.2 + 0.9 + 1.2) / 3) and torch.allclose(A[1], torch.eye(3)) and not b.any(), A[0].tolist())
+check("appearance_mode at its default leaves every job's hash alone",
+      C.Config().stage_hash("frames", "sfm", "priors", "train") == C.Config.from_dict(
+          {**C.Config().to_dict(), "train": {k: v for k, v in C.Config().to_dict()["train"].items() if k != "appearance_mode"}}
+      ).stage_hash("frames", "sfm", "priors", "train"), "")
+
 print(f"\n{'ALL PASSED' if not failures else 'FAILED: ' + ', '.join(failures)}")
 sys.exit(1 if failures else 0)

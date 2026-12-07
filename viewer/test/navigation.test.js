@@ -79,6 +79,18 @@ test('no floor is invented under a raised tier or across a hole that has stairs 
   }finally{stairs.dispose();}
 });
 
+test('the corridor of square patches under a filmed path is walkable, flat and up stairs',async()=>{
+  for(const rise of [0,.12]){  // namma.mesh.path_corridor: 0.7 m squares every 0.175 m; on stairs each one 12 cm higher
+    const root=new Group();
+    for(let k=0;k<35;k++){const y=rise*Math.floor(k/2);root.add(box(.7,.01,.7,0,y-.005,-3+k*.175));}
+    const nav=await buildNavigation(root,{fillHoles:false});
+    try{
+      const top=rise*Math.floor(34/2);
+      assert.ok(nav.route(new Vector3(0,0,-3),new Vector3(0,top,2.9)),`the corridor connects end to end (rise ${rise})`);
+    }finally{nav.dispose();}
+  }
+});
+
 test('floating noise above 1.2 m and bumps under 30 cm do not block walking',async()=>{
   const root=new Group();
   root.add(box(4,.02,8,0,-.01,0));

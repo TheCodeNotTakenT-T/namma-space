@@ -154,7 +154,9 @@ for commit, want in rerun.items():
     existing = old.Config().to_dict()  # what a job.json made by that commit holds
     same = {s: C.Config.from_dict(existing).stage_hash(*secs) == old.Config.from_dict(existing).stage_hash(*secs)
             for s, secs in sections.items()}
-    check(f"jobs made by {commit}: every stage hash unchanged", all(same.values()), same)
+    # mesh.path_corridor (7 Dec) is deliberately not a LATER_DEFAULT: an older job redoes only its collision mesh.
+    check(f"jobs made by {commit}: every stage hash unchanged but the collision mesh's", same == {
+        "frames": True, "sfm": True, "priors": True, "train": True, "mesh": False}, same)
     moved = {s: C.Config().stage_hash(*secs) != old.Config().stage_hash(*secs) for s, secs in sections.items()}
     check(f"new jobs against {commit}: only the expected stages run again", moved == want, moved)
 smoke = C.smoke_config()

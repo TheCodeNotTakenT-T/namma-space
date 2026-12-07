@@ -210,6 +210,9 @@ class MeshConfig:
     gpu: bool = True             # fuse on the GPU (Open3D's VoxelBlockGrid) when Open3D has CUDA: a 2 cm grid of a large
                                  # space fits there; otherwise the CPU volume with the large-space rule below
     target_triangles: int = 200_000   # viewer limit is 250,000
+    path_corridor: float = 0.35  # metres either side of the filmed path that are always walkable (namma.mesh.path_corridor;
+                                 # 0 = off). Not in LATER_DEFAULTS on purpose: rebuilding an older job redoes its
+                                 # collision mesh and website (minutes), not its training
     min_component_fraction: float = 0.002
     large_extent: float = 10.0   # metres: when the cameras span more (2-98% on the floor), the CPU volume's grid is
     large_max_voxel: float = 0.03  # coarser (span / 400, at most this), depth is fused only up to large_max_depth, and a

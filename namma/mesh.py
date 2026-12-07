@@ -236,13 +236,28 @@ def run(ws, cfg, device="cuda"):
     vertices = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.triangles, dtype=np.uint32)
     colors = (np.asarray(mesh.vertex_colors) * 255).astype(np.uint8) if mesh.has_vertex_colors() else None
+    floor = estimate_floor(vertices, faces)
+    corridor = {}
+    if mc.path_corridor > 0:
+        centers = np.stack([f.c2w[:3, 3].numpy() for f in frames]).astype(np.float64)
+        extra_v, extra_f, corridor = path_corridor(centers, floor, metric, mc.path_corridor)
+        if len(extra_f):
+            faces = np.concatenate([faces, extra_f + len(vertices)]).astype(np.uint32)
+            if colors is not None:
+                grey = np.full((len(extra_v), colors.shape[1]), 128, np.uint8)
+                grey[:, 3:] = 255  # opaque, if the colours carry alpha
+                colors = np.concatenate([colors, grey])
+            vertices = np.concatenate([vertices, extra_v.astype(np.float32)])
+            ws.log(f"mesh: walkable corridor under the filmed path: {corridor['patches']} patches, "
+                   f"{corridor['metres_wide']:.2f} m wide, phone {corridor['phone_height']:.2f} up")
+        else:
+            ws.log(f"mesh: no corridor under the filmed path ({corridor.get('skipped')})")
     glb = ws.mesh / "room.glb"
     trimesh.Trimesh(vertices, faces, vertex_colors=colors, process=False).export(glb, file_type="glb")
-    floor = estimate_floor(vertices, faces)
     return {"voxel": voxel, "band": round(voxel * band, 4), "metric": metric, "camera_extent": round(extent, 2), "large": large, "max_depth": max_depth,
             "gpu": gpu, "prior_filled": round(filled / max(fused, 1), 4), "views": len(picks), "raw_triangles": raw_triangles,
             "triangles": len(faces), "vertices": len(vertices), "components_kept": int(keep.sum()),
-            "components_dropped": int((~keep).sum()), "floor": floor,
+            "components_dropped": int((~keep).sum()), "floor": floor, "corridor": corridor,
             "bounds_min": vertices.min(0).tolist(), "bounds_max": vertices.max(0).tolist()}, [glb]
 
 
@@ -267,6 +282,48 @@ def fit_budget(mesh, target, voxel, log=print, decimate=None):
         log(f"mesh: over the {target:,}-triangle budget after decimation; merged on a {size * 100:.1f} cm grid: "
             f"{len(mesh.triangles):,} triangles")
     return mesh
+
+
+HAND_HEIGHT = 1.45  # metres: a phone held while walking (as viewer/scripts/walking-setup.mjs)
+
+
+def path_corridor(centers, floor, metric, half_width=0.35, window=9):
+    """Floor patches under the filmed path: whoever filmed walked there, so there is floor even where the video never
+    showed it (7 Dec: the DL3DV furniture store filmed shelves at eye height and the site had 1 m² to walk on). Each
+    patch is a square of `half_width` metres around the foot of a camera, at that camera's own height minus the phone
+    height (a running median along the walk), so on stairs and tiers the patches climb with the walker instead of
+    laying a flat sheet; near the floor estimate they snap to it. World up is -Y; triangles face up.
+    centers: [N, 3] camera centres in walking order. Returns (vertices [M, 3], faces [K, 3], info)."""
+    empty = (np.zeros((0, 3)), np.zeros((0, 3), np.int64))
+    if len(centers) < 2:
+        return (*empty, {"skipped": "too few cameras"})
+    height = float(np.median(centers[:, 1]))
+    raised = (floor["y"] - height) if floor else None  # y points down: the floor has the larger y
+    if metric:
+        if raised is None or not 0.9 <= raised <= 2.2:
+            raised = HAND_HEIGHT
+        unit = 1.0
+    else:
+        if raised is None or raised <= 0:
+            return (*empty, {"skipped": "no floor and no metric scale"})
+        unit = raised / HAND_HEIGHT  # scene units per metre
+    half = len(centers) // 2 if len(centers) < window else window // 2
+    foot = np.array([np.median(centers[max(0, i - half):i + half + 1, 1]) for i in range(len(centers))]) + raised
+    if floor:
+        foot = np.where(np.abs(foot - floor["y"]) < 0.15 * unit, floor["y"], foot)
+    r = half_width * unit
+    kept, last = [], None
+    for i, c in enumerate(centers):
+        if last is None or np.hypot(*(c[[0, 2]] - centers[last][[0, 2]])) >= r / 2:
+            kept.append(i)
+            last = i
+    vertices, faces = [], []
+    for k, i in enumerate(kept):
+        x, z, y = centers[i, 0], centers[i, 2], foot[i]
+        vertices += [(x - r, y, z - r), (x + r, y, z - r), (x + r, y, z + r), (x - r, y, z + r)]
+        faces += [(4 * k, 4 * k + 1, 4 * k + 2), (4 * k, 4 * k + 2, 4 * k + 3)]  # normal -Y: facing up
+    return (np.array(vertices), np.array(faces, np.int64),
+            {"patches": len(kept), "metres_wide": 2 * half_width, "phone_height": round(raised / unit, 2)})
 
 
 def estimate_floor(vertices, faces):

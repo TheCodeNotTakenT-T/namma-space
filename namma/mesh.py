@@ -232,10 +232,7 @@ def run(ws, cfg, device="cuda"):
     keep = counts >= max(100, mc.min_component_fraction * counts.sum())
     mesh.remove_triangles_by_mask(~keep[clusters])
     mesh.remove_unreferenced_vertices()
-    if len(mesh.triangles) > mc.target_triangles:
-        mesh = mesh.simplify_quadric_decimation(mc.target_triangles)
-        mesh.remove_degenerate_triangles()
-        mesh.remove_unreferenced_vertices()
+    mesh = fit_budget(mesh, mc.target_triangles, voxel, ws.log)
     vertices = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.triangles, dtype=np.uint32)
     colors = (np.asarray(mesh.vertex_colors) * 255).astype(np.uint8) if mesh.has_vertex_colors() else None
@@ -247,6 +244,29 @@ def run(ws, cfg, device="cuda"):
             "triangles": len(faces), "vertices": len(vertices), "components_kept": int(keep.sum()),
             "components_dropped": int((~keep).sum()), "floor": floor,
             "bounds_min": vertices.min(0).tolist(), "bounds_max": vertices.max(0).tolist()}, [glb]
+
+
+def fit_budget(mesh, target, voxel, log=print, decimate=None):
+    """At most `target` triangles (the viewer refuses a collision mesh over 250,000). Quadric decimation first; it
+    stalls on a fragmented mesh (7 Dec: a collapsed church model left 514,974 and the website stage failed), so then
+    vertices are merged on a coarser and coarser grid until the mesh fits."""
+    decimate = decimate or (lambda m, n: m.simplify_quadric_decimation(n))
+    if len(mesh.triangles) > target:
+        mesh = decimate(mesh, target)
+        mesh.remove_degenerate_triangles()
+        mesh.remove_unreferenced_vertices()
+    size = voxel
+    while len(mesh.triangles) > target:
+        size *= 1.5
+        if size > 100 * voxel:
+            raise RuntimeError(f"The collision mesh cannot be brought under {target:,} triangles")
+        mesh = mesh.simplify_vertex_clustering(voxel_size=size)
+        mesh.remove_degenerate_triangles()
+        mesh.remove_duplicated_triangles()
+        mesh.remove_unreferenced_vertices()
+        log(f"mesh: over the {target:,}-triangle budget after decimation; merged on a {size * 100:.1f} cm grid: "
+            f"{len(mesh.triangles):,} triangles")
+    return mesh
 
 
 def estimate_floor(vertices, faces):

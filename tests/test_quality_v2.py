@@ -95,6 +95,19 @@ bands = {v: round(v * M.band_voxels(mc, v, True), 4) for v in (0.02, 0.03, 0.06)
 check("surface band: 8 cm, never under 3 voxels", bands == {0.02: 0.08, 0.03: 0.09, 0.06: 0.18}, bands)
 check("surface band: an explicit trunc_voxels wins", M.band_voxels(C.MeshConfig(trunc_voxels=4), 0.06, True) == 4.0)
 check("surface band: 4 voxels without metric scale", M.band_voxels(mc, 0.013, False) == 4.0)
+o3d = M.o3d
+pieces = np.random.default_rng(1).uniform(0, 10, size=(120_000, 1, 3))  # scattered scraps: decimation stalls on them
+scraps = (pieces + np.random.default_rng(2).normal(0, 0.01, size=(120_000, 3, 3))).reshape(-1, 3)
+fragmented = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(scraps),
+                                       o3d.utility.Vector3iVector(np.arange(len(scraps)).reshape(-1, 3)))
+fitted = M.fit_budget(fragmented, 50_000, 0.02, log=lambda *_: None)
+check("a fragmented mesh still fits the triangle budget", 0 < len(fitted.triangles) <= 50_000, f"{len(fitted.triangles):,}")
+
+
+merges = []  # a decimation that gets nowhere, as on the collapsed church (514,974 left)
+fitted = M.fit_budget(fragmented, 50_000, 0.02, log=merges.append, decimate=lambda m, n: m)
+check("stalled decimation: merged on coarser grids until it fits", 0 < len(fitted.triangles) <= 50_000 and merges,
+      f"{len(fitted.triangles):,} after {len(merges)} merges")
 
 # 5. normals and MoGe versions
 u, v = np.meshgrid(np.linspace(-1, 1, 40), np.linspace(-1, 1, 30))

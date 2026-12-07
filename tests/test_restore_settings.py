@@ -14,6 +14,7 @@ import json
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -85,6 +86,37 @@ def main():
         restored = backup.restore(bare, "space", f"local:{tmp / 'drive'}")["restored"]
         assert restored[:3] == ["frames", "sfm", "train"] and "site" in restored, restored
         print("restore: without settings to compare, everything verified comes back")
+
+        # A second Build of the same job on the same machine applies its own settings (7 Dec: they were ignored).
+        from namma.pipeline import create_job
+        again = tmp / "jobs" / "again"
+        create_job(again, "again", "Church", [], overrides={"sfm": {"incremental_max_frames": 500}})
+        created = Workspace(again).job["created"]
+        create_job(again, "again", "Church", [], overrides={"sfm": {"incremental_max_frames": 500},
+                                                           "train": {"means_lr_scale": 1.0}})
+        job = Workspace(again).job
+        assert job["config"]["train"]["means_lr_scale"] == 1.0 and job["config"]["sfm"]["incremental_max_frames"] == 500
+        assert job["created"] == created and job["job_id"] == "again"
+        print("create_job: a new Build's settings replace the old ones; id and creation time stay")
+
+        # "Keep this result" belongs to one training: replacing a finished training drops it; carrying on keeps it.
+        from namma import pipeline
+        kws = Workspace(again)
+        cfg = Config.from_dict(kws.job["config"])
+        for stage in ("frames", "sfm", "priors"):
+            kws.finish(stage, cfg.stage_hash(*SECTIONS[stage]), [], {}, time.time())
+        kws.finish("train", "0123456789abcdef", [], {"psnr": 11.3}, time.time())  # the kept, collapsed training
+        kws.train.mkdir(parents=True, exist_ok=True)
+        (kws.train / "keep-low-score").touch()
+        ran = []
+        pipeline._stage = lambda ws, cfg, name, repair=False: ran.append(name) or ({}, [])
+        pipeline.run(again, until="train")
+        assert ran == ["train"] and not (kws.train / "keep-low-score").exists(), ran
+        (kws.stages / "train.json").unlink()  # a training the score check stopped writes no receipt
+        (kws.train / "keep-low-score").touch()  # the studio's Keep this result
+        pipeline.run(again, until="train")
+        assert ran == ["train", "train"] and (kws.train / "keep-low-score").exists(), ran
+        print("keep this result: dropped when a finished training is replaced, kept when the stopped one carries on")
     print("restore settings: all checks pass")
 
 

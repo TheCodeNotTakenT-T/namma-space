@@ -151,7 +151,9 @@ class TrainConfig:
                                  # where the median camera distance is 1), gsplat's rule for a camera ring around an
                                  # object. A walk through rooms gets 3-7x (house 3.08, Gyan Mandir 6.6-6.8), and both
                                  # collapsed after step 2,500 (6 Dec); parts already use their own extent (30 Nov). The
-                                 # church (5.49) did not collapse, so the scale alone is not the cause
+                                 # church (5.49) trained in two parts on 6 Dec, each at about half the rate, and did not
+                                 # collapse; as one model at the full 5.49 (7 Dec) it collapsed to 11.3 dB with 17,858 of
+                                 # 5M splats left. The classroom (2.02) trains fine. Under test: 1.0 for the church
     erank_lambda: float = 0.01   # penalises needle-shaped Gaussians (effective rank below 2: one long axis), which look
                                  # right from the training views and streak from anywhere else (Hyung et al., NeurIPS 2024,
                                  # arXiv 2406.11672). 0 = off

@@ -25,13 +25,17 @@ SECTIONS = {"frames": ("frames",), "sfm": ("frames", "sfm"), "priors": ("frames"
 
 
 def create_job(job_dir, job_id, title, videos, smoke=False, overrides=None):
+    """The job's job.json with this build's settings: the code's defaults plus the build's overrides. A job made
+    before keeps its id and creation time; stages whose settings are unchanged are reused (their receipts match) and
+    the rest run again. Until 7 Dec an existing job.json was left as it was, so a second Build on the same machine
+    silently ignored new Advanced settings. Carrying on a build (namma.driver --resume) does not come here."""
     ws = Workspace(job_dir)
-    if not (ws.root / "job.json").exists():
-        settings = (smoke_config() if smoke else Config()).to_dict()
-        for section, values in (overrides or {}).items():
-            settings[section].update(values)
-        write_json(ws.root / "job.json", {"job_id": job_id, "title": title, "videos": videos, "smoke": smoke,
-                                          "created": time.time(), "config": Config.from_dict(settings).to_dict()})
+    settings = (smoke_config() if smoke else Config()).to_dict()
+    for section, values in (overrides or {}).items():
+        settings[section].update(values)
+    job = ws.job or {"job_id": job_id, "created": time.time()}
+    job.update(title=title, videos=videos, smoke=smoke, config=Config.from_dict(settings).to_dict())
+    write_json(ws.root / "job.json", job)
     return ws
 
 
@@ -181,6 +185,10 @@ def run(job_dir, until=None):
             # later stages stay valid; any other re-run makes them stale.
             repair = name == "priors" and (ws.receipt(name) or {}).get("settings") == settings
             if not repair:
+                if ws.receipt("train") and STAGES.index(name) <= STAGES.index("train"):
+                    # "Keep this result" was pressed for the finished training that is now being replaced, not for the
+                    # next one (7 Dec: the marker kept for the collapsed church would have let a new training through).
+                    (ws.train / "keep-low-score").unlink(missing_ok=True)
                 ws.invalidate_from(name)
             started = time.time()
             ws.status(stage=name, message="starting", progress=None)

@@ -229,10 +229,27 @@ def ensure_folders(remotes, fs_spec="drive"):
         fs.makedirs(prefix + remote.strip("/"), exist_ok=True)
 
 
+def _settings_now(ws):
+    """Each stage's settings hash under the job's job.json, or None when the job has none yet."""
+    from namma.config import Config
+    from namma.pipeline import SECTIONS
+    try:
+        cfg = Config.from_dict(ws.job["config"])
+    except Exception:
+        return None
+    return {stage: cfg.stage_hash(*sections) for stage, sections in SECTIONS.items()}
+
+
 def restore(job_dir, remote, fs_spec="drive"):
-    """Bring verified stages (and the newest training checkpoint) back from Drive."""
+    """Bring verified stages (and the newest training checkpoint) back from Drive.
+
+    Once the job's settings are known (job.json), stages and checkpoints made with other settings stay on Drive: the
+    pipeline would run those stages again anyway, and an old training receipt would hide the checkpoint this training
+    should resume from (7 Dec: the church redo, stopped by its score check after 57,000 steps, would have trained all
+    of them again because last night's training was restored first)."""
     from namma.workspace import Workspace
     ws = Workspace(job_dir)
+    now = _settings_now(ws)
     fs, prefix = drive_fs(fs_spec)
     base = prefix + remote.strip("/")
     if not fs.exists(base):
@@ -261,12 +278,16 @@ def restore(job_dir, remote, fs_spec="drive"):
             continue
         if stage == "checkpoint":
             usable = manifest["files"] and not manifest["files"][0].get("missing")
+            if now and manifest["meta"].get("settings") != now["train"]:
+                usable = False  # another training's checkpoint: the trainer would only delete it
             if usable and (newest_ckpt is None or manifest["meta"]["step"] > newest_ckpt[0]["meta"]["step"]):
                 newest_ckpt = (manifest, name)
             continue
         receipt = manifest.get("receipt")
         if not receipt or ws.receipt(stage) == receipt:
             continue
+        if now and stage in now and str(receipt.get("settings", "")).split("-", 1)[0] != now[stage]:
+            continue  # made with other settings (a website's receipt adds the viewer build after a "-")
         for item in manifest["files"]:
             if item.get("missing"):
                 continue

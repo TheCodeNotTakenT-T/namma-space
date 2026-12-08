@@ -26,13 +26,45 @@ def running(pattern):
     return False
 
 
-def drive_connected():
-    """molab's Remote storage cell caches the Google login in pydata-google-auth's credentials file."""
+# The Google login, kept next to the studio notebook: molab keeps files there when it resets a sandbox, and it reset
+# them six times on 8 Dec, each time asking for a new Google code. The user chose this (8 Dec): the copy stays in their
+# own private notebook storage, readable only by whoever can open that notebook. Absent folder (a laptop) = not kept.
+KEPT_LOGIN = Path(os.environ.get("NAMMA_KEPT_LOGIN", "/marimo/.namma-drive-login.json"))
+
+
+def keep_login(live=None, kept=None):
+    """Mirror the Google login between pydata-google-auth's cache (`live`) and KEPT_LOGIN: a new or refreshed login is
+    kept, and a fresh session without one gets the kept login back. True when a login is in place."""
+    if live is None:
+        try:
+            import pydata_google_auth.cache
+        except ImportError:
+            return False
+        live = pydata_google_auth.cache.READ_WRITE._path
+    live, kept = Path(live), Path(kept or KEPT_LOGIN)
     try:
-        import pydata_google_auth.cache
-        return os.path.exists(pydata_google_auth.cache.READ_WRITE._path)
-    except ImportError:
-        return False
+        if live.exists():
+            data = live.read_bytes()
+            if kept.parent.is_dir() and (not kept.exists() or kept.read_bytes() != data):
+                tmp = kept.with_name(kept.name + ".tmp")
+                tmp.write_bytes(data)
+                os.chmod(tmp, 0o600)
+                tmp.replace(kept)
+            return True
+        if kept.exists():
+            live.parent.mkdir(parents=True, exist_ok=True)
+            live.write_bytes(kept.read_bytes())
+            os.chmod(live, 0o600)
+            return True
+    except OSError:
+        return live.exists()
+    return False
+
+
+def drive_connected():
+    """molab's Remote storage cell and the studio's sign-in cache the Google login in pydata-google-auth's credentials
+    file; a login kept from an earlier session of this notebook is put back first (keep_login)."""
+    return keep_login()
 
 
 def ensure_gdrive_fork():

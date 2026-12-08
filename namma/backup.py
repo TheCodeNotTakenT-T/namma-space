@@ -85,6 +85,8 @@ def drive_fs(spec):
         return fsspec.filesystem("file"), spec[len("local:"):].rstrip("/") + "/"
     import pydata_google_auth.cache
     from gdrive_fsspec import GoogleDriveFileSystem
+    from namma import session
+    session.keep_login()  # a login kept from an earlier session of this notebook comes back first
     token = pydata_google_auth.cache.READ_WRITE._path
     if not os.path.exists(token):
         raise RuntimeError("Google Drive is not connected: press Connect Google Drive in the studio (01 Engine), or in "

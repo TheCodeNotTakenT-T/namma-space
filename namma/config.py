@@ -135,10 +135,13 @@ class TrainConfig:
     depth_lambda_end: float = 0.02
     normal_lambda: float = 0.05  # 1 - cos against prior normals, from normal_start
     normal_start: int = 3000
-    appearance: bool = True      # per-image affine colour correction (exposure / white balance)
+    appearance: bool = False     # per-image colour correction (exposure / white balance). Off by default since 9 Dec:
+                                 # Room (recipe v3, 39 held-out views) 30.57 dB / LPIPS 0.155 without it, 30.09 / 0.158
+                                 # with the affine map, 30.16 / 0.156 with exposure-only (plain gsplat 30.92 / 0.155);
+                                 # DL3DV store: the affine map cost 2.1 dB; the house's hall (26.1 dB) trained without it.
+                                 # Film with exposure locked; turn it on only for footage whose brightness jumps.
     appearance_mode: str = "affine"  # "affine": a 3x3 colour map + offset per frame; "exposure": one brightness gain per
-                                     # frame (namma.trainer.exposure_only). Under test (7 Dec): the affine map cost
-                                     # 2.1 dB on DL3DV's well-exposed frames
+                                     # frame (namma.trainer.exposure_only)
     ppisp: bool = False          # NVIDIA PPISP instead: exposure, vignetting, colour and response curve per frame (needs the ppisp package)
     pose_opt: bool = True        # learn a small pose correction per training frame (gsplat's CameraOptModule recipe)
     pose_opt_lr: float = 1e-5

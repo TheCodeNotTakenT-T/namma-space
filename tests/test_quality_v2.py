@@ -148,7 +148,8 @@ def old_config(commit):
 sections = {"frames": ("frames",), "sfm": ("frames", "sfm"), "priors": ("frames", "sfm", "priors"),
             "train": ("frames", "sfm", "priors", "train"), "mesh": ("frames", "sfm", "priors", "train", "mesh")}
 rerun = {"982ab27": {"frames": False, "sfm": False, "priors": True, "train": True, "mesh": True},
-         "5a2d266": {"frames": False, "sfm": False, "priors": False, "train": False, "mesh": True}}
+         # train: colour maps off by default for new jobs since 9 Dec (Room +0.48 dB); existing jobs keep theirs (above)
+         "5a2d266": {"frames": False, "sfm": False, "priors": False, "train": True, "mesh": True}}
 for commit, want in rerun.items():
     old = old_config(commit)
     existing = old.Config().to_dict()  # what a job.json made by that commit holds

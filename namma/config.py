@@ -143,7 +143,10 @@ class TrainConfig:
     appearance_mode: str = "affine"  # "affine": a 3x3 colour map + offset per frame; "exposure": one brightness gain per
                                      # frame (namma.trainer.exposure_only)
     ppisp: bool = False          # NVIDIA PPISP instead: exposure, vignetting, colour and response curve per frame (needs the ppisp package)
-    pose_opt: bool = True        # learn a small pose correction per training frame (gsplat's CameraOptModule recipe)
+    pose_opt: bool = False       # learn a small pose correction per training frame (gsplat's CameraOptModule recipe).
+                                 # Off by default since 9 Dec: Room (recipe v3, colour maps off) 30.76 dB / SSIM 0.928 /
+                                 # LPIPS 0.150 without it, 30.57 / 0.923 / 0.155 with it (plain gsplat 30.92 / 0.926 /
+                                 # 0.155). Existing jobs keep their stored value (LATER_DEFAULTS still lists True).
     pose_opt_lr: float = 1e-5
     pose_opt_reg: float = 1e-6
     init: str = "dense"          # "dense": SfM points + depth-prior points that neighbouring frames agree on, starting

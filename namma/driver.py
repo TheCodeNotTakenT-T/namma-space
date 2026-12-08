@@ -76,8 +76,27 @@ def _wait_for_setup(root, repo):
         raise RuntimeError(f"The GPU environment is not ready (setup {state}); prepare it first")
 
 
+# A single video file larger than this is refused before it is copied (8 Dec: a 5.15 GB Auditorium video reset the
+# molab sandbox four times, each within minutes of its copy starting; clips of up to 2.7 GB, 8 GB in all, never did).
+# NAMMA_MAX_VIDEO_GB overrides it on a machine with room to spare.
+MAX_VIDEO_BYTES = int(float(os.environ.get("NAMMA_MAX_VIDEO_GB", "4")) * 1e9)
+
+
+def check_video_sizes(sizes, limit=None):
+    """Raise before anything is copied when a video is too large for this machine; sizes maps name -> bytes."""
+    limit = MAX_VIDEO_BYTES if limit is None else limit
+    big = {name: size for name, size in sizes.items() if size > limit}
+    if big:
+        listed = ", ".join(f"{name} ({size / 1e9:.1f} GB)" for name, size in big.items())
+        raise RuntimeError(f"Too large to copy here: {listed}. Each video must be under {limit / 1e9:.0f} GB on this "
+                           "machine: export it at 1080p or a lower bitrate, or split it into parts named in walking "
+                           "order (01_a.mp4, 02_b.mp4, ...), then build again.")
+
+
 def _fetch(root, videos, fs_spec):
     """Copy the Drive videos into <jobs-root>/_incoming, numbered in walking order."""
+    fs, prefix = backup.drive_fs(fs_spec)
+    check_video_sizes({Path(v).name: int(fs.info(prefix + v.strip("/"))["size"]) for v in videos})
     local = []
     for k, remote in enumerate(videos, 1):
         name = Path(remote).name

@@ -48,10 +48,35 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
                 continue
         return False
 
+    def _bundle_from_drive(dest):
+        """A molab session reset loses the bundle next to the notebook too (8 Dec, twice in one day). The newest one is
+        also kept on Google Drive in parts of under 7 MB (Drive folder NammaSpaceAgent/code: part files and SHA256), so
+        once this session has a Google login (molab's Remote storage cell) it comes back from there. None otherwise."""
+        try:
+            import hashlib
+            import pydata_google_auth.cache
+            if not os.path.exists(pydata_google_auth.cache.READ_WRITE._path):
+                return None  # no login yet: never start a sign-in prompt from here
+            from gdrive_fsspec import GoogleDriveFileSystem
+            _fs = GoogleDriveFileSystem(use_listings_cache=False, skip_instance_cache=True,
+                                        auth_kwargs={"use_local_webserver": False})
+            _names = sorted(Path(p).name for p in _fs.ls("NammaSpaceAgent/code", detail=False))
+            _parts = [n for n in _names if n.startswith("namma-space.bundle.part")]
+            _want = _fs.cat_file("NammaSpaceAgent/code/SHA256").decode().split()[0] if "SHA256" in _names else None
+            _data = b"".join(_fs.cat_file(f"NammaSpaceAgent/code/{n}") for n in _parts)
+            if not _parts or (_want and hashlib.sha256(_data).hexdigest() != _want):
+                return None
+            dest.write_bytes(_data)
+            return dest
+        except Exception:  # no Drive, no folder, or no network: the studio asks for the bundle as before
+            return None
+
     _here = Path(mo.notebook_dir() or Path.cwd())
     if code_upload.value:  # kept next to the notebook, so later sessions find it without asking
         (_here / "namma-space.bundle").write_bytes(code_upload.contents())
     _bundles = [p for _folder in {_here, Path.cwd()} for p in Path(_folder).glob("namma-space*.bundle")]
+    if not _bundles and _bundle_from_drive(_here / "namma-space.bundle"):
+        _bundles = [_here / "namma-space.bundle"]
     _source = str(max(_bundles, key=lambda p: p.stat().st_mtime)) if _bundles else SOURCE  # the newest upload
     if REPO.exists() and not any(REPO.iterdir()):  # an empty folder is not a developer's copy
         REPO.rmdir()
@@ -81,7 +106,8 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
         '<p style="color:#a5a9b2;max-width:62ch;margin:14px 0 18px">This studio needs code newer than the public '
         'repository, so it comes with this notebook as one file, <b style="color:#f4f2ec">namma-space.bundle</b>. Upload it '
         'here once: it is kept next to the notebook, so later sessions start straight away. Upload a newer bundle the '
-        'same way.</p>'
+        'same way. Or, if the newest bundle is on your Google Drive (folder NammaSpaceAgent/code): sign in to Google '
+        'Drive in molab (Files, Remote storage, Google Drive; paste the code Google shows), then press Run all.</p>'
         + code_upload.text
         + (f'<pre style="color:#ff6b5e;white-space:pre-wrap;margin-top:14px">{_problem}</pre>' if _problem else "")
         + "</div>"))

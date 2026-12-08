@@ -1098,6 +1098,23 @@ def _saved(path, trainer):
     return state if state.get("settings") == trainer.settings and state.get("frames") == [f.name for f in trainer.frames] else None
 
 
+def _joint_pass(trainer, ws, history, passes):
+    """The pass with all parts together. False when it ran out of GPU memory: the space then keeps the parts as they
+    were trained (the house, 8 Dec: four parts trained, then the joint pass asked for 17.8 GiB more with 90 GiB in use
+    and the whole build failed after 2.5 hours)."""
+    try:
+        history += optimise(trainer, ws, "all parts together", passes - 1, passes, 0)[0]
+        return True
+    except torch.cuda.OutOfMemoryError as error:
+        reason = str(error).split(". ")[0]
+    trainer.splats = trainer.optimizers = trainer.strategy_state = None  # free the failed pass before the merge
+    torch.cuda.empty_cache()
+    ws.log(f"WARNING all parts together: out of GPU memory ({reason}); the space keeps the parts as trained, "
+           f"without the joint pass")
+    history.append({"pass": "all parts together", "out_of_memory": True})
+    return False
+
+
 def run(ws, cfg, on_checkpoint=None, on_saved=None):
     """Train the space, in parts when it is large (module docstring). on_checkpoint(path, step) receives the whole
     pass's checkpoints and on_saved(path) each finished whole-space model and part, for the Drive backup."""
@@ -1173,11 +1190,13 @@ def run(ws, cfg, on_checkpoint=None, on_saved=None):
                 ws.log(f"all parts together: {joint} steps, {len(trainer.splats['means']):,} Gaussians, "
                        f"{len(trainer.train_ids)} training frames")
                 trainer.resume()
-                history += optimise(trainer, ws, "all parts together", len(passes) - 1, len(passes), 0)[0]
-                torch.save({"splats": trainer.snapshot(), "pose": trainer.pose_state(), "settings": trainer.settings,
-                            "frames": names}, path)
-                if on_saved:
-                    on_saved(path)
+                if _joint_pass(trainer, ws, history, len(passes)):
+                    torch.save({"splats": trainer.snapshot(), "pose": trainer.pose_state(), "settings": trainer.settings,
+                                "frames": names}, path)
+                    if on_saved:
+                        on_saved(path)
+                else:
+                    trainer.merge(pieces)
         trainer.preview()
         exported = None  # a best step of the whole pass says nothing about the merged parts
     metrics = trainer.evaluate(lpips=True)

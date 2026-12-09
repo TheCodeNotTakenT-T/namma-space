@@ -9,7 +9,7 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
 
 - Main 1x lens (not ultra-wide), landscape, standard video, **1080p at 30 fps**. Each video must be under
   **4 GB** (the cloud GPU rejects bigger files before copying them): 1080p is about 100-130 MB a minute on most
-  phones, so 4 GB is roughly 30 minutes; 4K fills 4 GB in about 10 minutes. A 5.15 GB 4K
+  phones, so 4 GB is roughly 30 minutes; 4K fills 4 GB in about 10 minutes. A 5.15 GB
   Auditorium video had to be re-exported. A video filmed with the phone upright is
   turned the right way automatically.
 - **HDR video off** (iPhone: Settings, Camera, Record Video, HDR Video; Android: HDR10+ off). HDR footage is

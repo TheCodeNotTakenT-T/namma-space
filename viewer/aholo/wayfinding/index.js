@@ -20,6 +20,7 @@ import { createStudio } from './studio.js';
 import { createEffects } from './effects.js';
 import { createDollhouse } from './dollhouse.js';
 import { createAR } from './ar.js';
+import { createJoystick } from './joystick.js';
 import { boundaryEdges } from '../../src/route.js';
 import { dominantAngle, roomBox } from '../../src/room.js';
 import { bestOrder, tourLength } from '../../src/tour.js';
@@ -53,6 +54,11 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   const hint = app.appendChild(Object.assign(document.createElement('div'), { className: 'wf-hint', hidden: true }));
   hint.innerHTML = '<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span><span><kbd>drag</kbd> look around</span><span><kbd>click</kbd> a place</span><span><kbd>/</kbd> search</span><span><kbd>M</kbd> bird\u2019s-eye</span>';
   let walked = 0, lastStep = null;
+  // Phones: a thumb stick to walk, and a reminder that says so instead of W A S D.
+  const joystick = createJoystick({ app, walk });
+  if (window.matchMedia?.('(pointer: coarse)').matches) {
+    hint.innerHTML = '<span><kbd>stick</kbd> walk</span><span><kbd>drag</kbd> look around</span><span><kbd>tap</kbd> a place</span>';
+  }
 
   // Corner tools: tagging (when allowed) and display settings. Everything else is in the view itself.
   const tools = app.appendChild(Object.assign(document.createElement('div'), { className: 'wf-tools', hidden: true }));
@@ -557,7 +563,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
 
   walk.on(type => {
     if (type === 'walk-start') {
-      app.classList.add('wf-on'); hint.hidden = false;
+      app.classList.add('wf-on'); hint.hidden = false; joystick.show();
       panel.setMode('walk');
       if (setupPanel) { studio.dock(setupPanel); setupPanel.open = false; }
       document.getElementById('sidebar')?.classList.add('hidden');   // display settings stay one click away
@@ -566,7 +572,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     } else if (type === 'walk-stop') {
       clearSelection(); runtime = null;
       labels.setPlaces([]); minimap.hide(); studio.setVisible(false);
-      app.classList.remove('wf-on'); hint.hidden = true;
+      app.classList.remove('wf-on'); hint.hidden = true; joystick.hide();
       setupMode();
     } else if (type === 'move') onMove();
   });

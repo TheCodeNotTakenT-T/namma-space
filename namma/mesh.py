@@ -6,8 +6,11 @@ out, so no surface is fused across the gap between two objects. The grid is 2 cm
 or on the CPU a coarser one for large spaces. The mesh is built in exactly the splat's coordinate frame (no transform),
 cleaned of small floating pieces, decimated to the viewer's triangle budget and written as GLB (trimesh, MIT).
 """
+import json
+import os
 import subprocess
 import sys
+import time
 
 import cv2
 import numpy as np
@@ -139,6 +142,33 @@ def _gpu_fusion_available(mc):
     return _GPU_OK
 
 
+GPU_FAILED = "gpu_fusion_failed.json"  # in the job's mesh folder: GPU fusion broke this job once; fuse on the CPU
+
+
+def _cuda_usable():
+    """False once a CUDA error (e.g. Open3D's illegal memory access on a full block grid, church 9 Dec) has broken
+    this process's CUDA context: every later CUDA call, the CPU fallback's own depth renders included, then fails."""
+    try:
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        return True
+    except Exception:
+        return False
+
+
+def _restart_pipeline(ws):
+    """Run the pipeline again in a fresh process (a new CUDA context). Finished stages are skipped and the mesh stage
+    finds GPU_FAILED, so it fuses on the CPU. Only from the `python -m namma` command line: a host process (a test,
+    a notebook) is never replaced; there the error asks for a rerun, which resumes the same way."""
+    main = sys.argv[0] if sys.argv else ""
+    if os.path.basename(main) == "__main__.py" and os.path.basename(os.path.dirname(os.path.abspath(main))) == "namma":
+        ws.log("mesh: the GPU is unusable in this process after that failure; restarting the pipeline (CPU fusion next)")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, [sys.executable, "-m", "namma"] + sys.argv[1:])
+    raise RuntimeError("GPU fusion broke this process's CUDA state; run the pipeline again (it resumes and fuses on the CPU)")
+
+
 def band_voxels(mc, voxel, metric):
     """The TSDF surface band in voxels: mc.trunc_voxels when set, else mc.trunc_metres (never under 3 voxels) on a
     metric scene and 4 voxels on one without metric scale."""
@@ -153,7 +183,7 @@ def run(ws, cfg, device="cuda"):
     frames, _, _ = T.load_dataset(ws, with_priors=mc.fill_from_priors)
     metric = bool((ws.receipt("priors") or {}).get("metrics", {}).get("metric_scale"))
     extent = camera_extent(frames)
-    gpu = metric and _gpu_fusion_available(mc)
+    gpu = metric and not (ws.mesh / GPU_FAILED).exists() and _gpu_fusion_available(mc)
     # A large space fuses only nearby depth (the collision mesh needs walls and floor near the walk; the noise a soft
     # model renders far away would otherwise fill the grid). On the CPU its grid is also coarser, for memory.
     large = metric and extent > mc.large_extent
@@ -209,7 +239,11 @@ def run(ws, cfg, device="cuda"):
         except Exception as error:  # e.g. Open3D without kernels for this GPU
             ws.log(f"mesh: GPU fusion failed ({type(error).__name__}: {error}); fusing on the CPU instead")
             gpu, mesh = False, None
-            torch.cuda.empty_cache()
+            ws.mesh.mkdir(parents=True, exist_ok=True)
+            (ws.mesh / GPU_FAILED).write_text(json.dumps({"error": f"{type(error).__name__}: {error}"[:2000],
+                                                          "time": time.time()}))
+            if not _cuda_usable():
+                _restart_pipeline(ws)
     if mesh is None:
         voxel = cpu_voxel
         band = band_voxels(mc, voxel, metric)

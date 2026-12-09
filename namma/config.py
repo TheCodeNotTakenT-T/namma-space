@@ -97,11 +97,17 @@ STRATEGY_DEFAULTS = {"default": {"init_opacity": 0.1, "init_scale": 1.0, "opacit
 
 @dataclass
 class TrainConfig:
+    # 9 Dec (recipe freeze): new jobs train with the published gsplat MCMC recipe ("plain"): 1M splats, 30k steps, sparse
+    # SfM start, no depth/normal priors, needle penalty, carving, colour maps or pose correction. Evidence, plain vs ours:
+    # Room photos 30.92 / LPIPS 0.155 vs 30.76 / 0.150 (tie); DL3DV store video 27.88 / 0.114 vs 27.75 / 0.106 (tie);
+    # the user's phone hall + kitchen 21.2 / 0.596 vs 18.45 / 0.648, and ours without depth collapsed to 17.2. Ours is
+    # never clearly better and is unstable on phone footage. Each addition stays available as a setting; existing jobs
+    # keep their stored values (LATER_DEFAULTS lists the old ones). Large spaces may look softer at 1M (church, 6 Dec).
     steps: int = 30_000          # at least this many steps per pass
-    steps_per_frame: float = 45.0  # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
+    steps_per_frame: float = 0.0   # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
     max_steps: int = 80_000        # 1,330 frames (church, 6 Dec) showed each frame ~22 times and left it soft
     strategy: str = "mcmc"       # "mcmc" (Round 1 room); "default" = original 3DGS densification (untested on GPU)
-    cap_max: int = 5_000_000     # mcmc only, per model, and at most what the GPU holds (namma.trainer.gpu_cap: ~60k
+    cap_max: int = 1_000_000     # mcmc only, per model, and at most what the GPU holds (namma.trainer.gpu_cap: ~60k
                                  # Gaussians per GiB). 1M until 6 Dec: the church's 1,060 m2 got 1.83M splats, 7x thinner
                                  # than the classroom's, and blurred up close. (One 3M model collapsed to fog in November,
                                  # cause not found; carve_radius and erank_lambda target the floaters behind it)
@@ -121,7 +127,7 @@ class TrainConfig:
                                        # LPIPS 0.228 with it, 20.79 / 0.870 / 0.241 without
     # part_min_extent and joint_steps are deliberately not in LATER_DEFAULTS: training made with the old parts is redone.
     max_parts: int = 8
-    max_splats: int = 5_000_000  # all parts together, the browser's budget (~120 MB web model): each part gets at most
+    max_splats: int = 1_000_000  # all parts together, the browser's budget (~120 MB web model): each part gets at most
                                  # max_splats / parts
     max_gaussians: int = 6_000_000  # default only: densification stops here (web viewer limit)
     sh_degree: int = 3
@@ -131,9 +137,9 @@ class TrainConfig:
     scale_reg: Optional[float] = None
     init_opacity: Optional[float] = None
     init_scale: Optional[float] = None
-    depth_lambda: float = 0.2    # log-depth L1 against aligned priors, decays to depth_lambda_end
-    depth_lambda_end: float = 0.02
-    normal_lambda: float = 0.05  # 1 - cos against prior normals, from normal_start
+    depth_lambda: float = 0.0    # log-depth L1 against aligned priors, decays to depth_lambda_end
+    depth_lambda_end: float = 0.0
+    normal_lambda: float = 0.0   # 1 - cos against prior normals, from normal_start
     normal_start: int = 3000
     appearance: bool = False     # per-image colour correction (exposure / white balance). Off by default since 9 Dec:
                                  # Room (recipe v3, 39 held-out views) 30.57 dB / LPIPS 0.155 without it, 30.09 / 0.158
@@ -149,7 +155,7 @@ class TrainConfig:
                                  # 0.155). Existing jobs keep their stored value (LATER_DEFAULTS still lists True).
     pose_opt_lr: float = 1e-5
     pose_opt_reg: float = 1e-6
-    init: str = "dense"          # "dense": SfM points + depth-prior points that neighbouring frames agree on, starting
+    init: str = "sparse"         # "dense": SfM points + depth-prior points that neighbouring frames agree on, starting
                                  # faint; "sparse": SfM points only. Classroom test (6,000 steps): LPIPS 0.267 vs 0.296,
                                  # SSIM 0.858 vs 0.854, PSNR 20.17 vs 20.23 dB
     init_voxel: float = 0.03     # metres: at most one depth point per voxel
@@ -165,10 +171,10 @@ class TrainConfig:
                                  # church (5.49) trained in two parts on 6 Dec, each at about half the rate, and did not
                                  # collapse; as one model at the full 5.49 (7 Dec) it collapsed to 11.3 dB with 17,858 of
                                  # 5M splats left. The classroom (2.02) trains fine. Under test: 1.0 for the church
-    erank_lambda: float = 0.01   # penalises needle-shaped Gaussians (effective rank below 2: one long axis), which look
+    erank_lambda: float = 0.0    # penalises needle-shaped Gaussians (effective rank below 2: one long axis), which look
                                  # right from the training views and streak from anywhere else (Hyung et al., NeurIPS 2024,
                                  # arXiv 2406.11672). 0 = off
-    carve_radius: float = 0.25   # metres: the camera walked through this space, so nothing solid is within it of any
+    carve_radius: float = 0.0    # metres: the camera walked through this space, so nothing solid is within it of any
                                  # camera position. Gaussians there are floaters: every carve_every steps they are made
                                  # transparent (MCMC moves them to real surfaces) and the export leaves them out. Metric
                                  # scenes only; 0 = off. The church's first-frame preview was black with such haze
@@ -243,8 +249,15 @@ class Config:
         return dataclasses.asdict(self)
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data, stored=False):
+        """Settings over the defaults. stored=True for a job's own config (job.json): a setting added after that job was
+        made takes its LATER_DEFAULTS value, the one the job's hashes were kept for, not today's default (9 Dec: the
+        defaults moved to the plain recipe, and older jobs must not retrain because of it)."""
         cfg = cls()
+        if stored:
+            for (section, key), value in LATER_DEFAULTS.items():
+                if key not in (data or {}).get(section, {}):
+                    setattr(getattr(cfg, section), key, value)
         for section, values in (data or {}).items():
             target = getattr(cfg, section)
             for key, value in values.items():

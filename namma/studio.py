@@ -383,7 +383,7 @@ def _receipts(job):
     church redo showed last night's result as "Finished", link and all, until its depth stage started again)."""
     receipts = {s: read_json(job / "stages" / f"{s}.json") for s in STAGES}
     try:
-        cfg = Config.from_dict(read_json(job / "job.json", {})["config"])
+        cfg = Config.from_dict(read_json(job / "job.json", {})["config"], stored=True)
     except Exception:  # no job.json yet: nothing to compare with
         return receipts
     for stage, receipt in receipts.items():  # the website's receipt adds the viewer build after a "-"

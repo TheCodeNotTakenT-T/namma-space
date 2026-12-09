@@ -169,7 +169,7 @@ def run(job_dir, until=None):
     job = ws.job
     if not job:
         raise RuntimeError(f"{job_dir} has no job.json; create the job first")
-    cfg = Config.from_dict(job["config"])
+    cfg = Config.from_dict(job["config"], stored=True)
     ws.status(state="running", started=time.time(), error=None)
     ws.log(f"Job {job['job_id']} ({'smoke test' if job.get('smoke') else 'full run'})")
     _watch_resources(ws)

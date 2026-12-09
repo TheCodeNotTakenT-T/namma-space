@@ -39,7 +39,7 @@ def check(name, ok, detail=""):
 
 
 # 1. steps and budget
-tc = C.TrainConfig()
+tc = C.TrainConfig(steps_per_frame=45.0)  # the per-frame option (default 0 since 9 Dec: plain recipe)
 check("church: 1,275 training frames -> 57,000 steps", T.effective_steps(tc, 1275) == 57_000, T.effective_steps(tc, 1275))
 check("short walk keeps the minimum 30,000", T.effective_steps(tc, 200) == 30_000)
 check("long walk capped at max_steps", T.effective_steps(tc, 5000) == tc.max_steps)
@@ -153,7 +153,7 @@ rerun = {"982ab27": {"frames": False, "sfm": False, "priors": True, "train": Tru
 for commit, want in rerun.items():
     old = old_config(commit)
     existing = old.Config().to_dict()  # what a job.json made by that commit holds
-    same = {s: C.Config.from_dict(existing).stage_hash(*secs) == old.Config.from_dict(existing).stage_hash(*secs)
+    same = {s: C.Config.from_dict(existing, stored=True).stage_hash(*secs) == old.Config.from_dict(existing).stage_hash(*secs)
             for s, secs in sections.items()}
     # mesh.path_corridor (7 Dec) is deliberately not a LATER_DEFAULT: an older job redoes only its collision mesh.
     check(f"jobs made by {commit}: every stage hash unchanged but the collision mesh's", same == {

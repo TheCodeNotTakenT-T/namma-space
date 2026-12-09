@@ -145,7 +145,7 @@ class Run:
             ws = Workspace(other)
             if other.name == f"{job}-{variant}" or not ws.job:
                 continue
-            cfg = Config.from_dict(ws.job["config"])
+            cfg = Config.from_dict(ws.job["config"], stored=True)
             if all(ws.is_done(stage, cfg.stage_hash(*SECTIONS[stage])) for stage in INPUTS):
                 return ws
         return None

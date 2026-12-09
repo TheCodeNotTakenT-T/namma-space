@@ -235,7 +235,7 @@ def import_scene(data, root, scene, variant, overrides=None):
     marker.touch()
     for folder in ("undistorted/sparse", "undistorted/images"):  # what the cameras stage lists; nothing later reads them
         (ws.sfm / folder).mkdir(parents=True, exist_ok=True)
-    cfg = Config.from_dict(ws.job["config"])
+    cfg = Config.from_dict(ws.job["config"], stored=True)
     started = time.time()
     ws.finish("frames", cfg.stage_hash(*SECTIONS["frames"]), [frames, ws.frames / "frame_metrics.csv"],
               {"selected": len(names), "source": "benchmark photos"}, started)

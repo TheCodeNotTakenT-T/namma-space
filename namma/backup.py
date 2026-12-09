@@ -236,7 +236,7 @@ def _settings_now(ws):
     from namma.config import Config
     from namma.pipeline import SECTIONS
     try:
-        cfg = Config.from_dict(ws.job["config"])
+        cfg = Config.from_dict(ws.job["config"], stored=True)
     except Exception:
         return None
     return {stage: cfg.stage_hash(*sections) for stage, sections in SECTIONS.items()}

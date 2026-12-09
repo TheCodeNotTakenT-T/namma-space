@@ -35,7 +35,7 @@ def compare(job_dirs, names, out_dir, views=8, device="cuda"):
     jobs = [Workspace(d) for d in job_dirs]
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = Config.from_dict(jobs[0].job["config"])
+    cfg = Config.from_dict(jobs[0].job["config"], stored=True)
     frames, _, _ = load_dataset(jobs[0], with_priors=False)
     _, test_ids = split(frames, cfg.train.test_every)
     picks = [test_ids[i] for i in np.linspace(0, len(test_ids) - 1, min(views, len(test_ids))).round().astype(int)] if test_ids else []

@@ -172,7 +172,7 @@ def _carry_on(root, args, record):
     remote = f"{args.remote_root}/{job_id}"
     backup.ensure_folders([args.remote_root, remote], args.fs)
     _restore(root, job, remote, args.fs)
-    if not Workspace(job).is_done("frames", Config.from_dict(job_json["config"]).stage_hash("frames")):
+    if not Workspace(job).is_done("frames", Config.from_dict(job_json["config"], stored=True).stage_hash("frames")):
         return None
     _uploader(str(job), remote, args.fs, REPO)
     return {"job_id": job_id, "job": str(job), "smoke_job": str(root / f"{job_id}-smoke"),

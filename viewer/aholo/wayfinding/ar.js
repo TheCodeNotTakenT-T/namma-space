@@ -24,6 +24,9 @@ const FLOW_SPEED = 0.8;     // metres per second the chevrons flow towards the d
 
 /** 'xr' when the phone runs true AR, 'sensor' when it has a camera and motion sensors, otherwise null. */
 export async function detectAR() {
+  // ?ar=sensor or ?ar=xr forces a mode (demos, and checking the AR screens on a laptop).
+  const forced = new URLSearchParams(window.location.search).get('ar');
+  if (forced === 'sensor' || forced === 'xr') return forced;
   try {
     if (navigator.xr?.isSessionSupported && await navigator.xr.isSessionSupported('immersive-ar')) return 'xr';
   } catch { /* fall through to the sensor check */ }
@@ -77,6 +80,8 @@ export function createAR({ app, toast, onClose = () => {} }) {
     root.hidden = false; root.dataset.mode = which;
     badge.textContent = which === 'xr' ? 'True AR · arrows on the floor' : 'Camera AR · compass arrow';
     showSign(guidance(route.points, route.steps, 0), route.destination);
+    primary.hidden = true;
+    note.textContent = which === 'xr' ? 'Starting AR\u2026' : 'Starting the camera\u2026 allow camera and motion access if the phone asks.';
     try {
       session = which === 'xr' ? await startXR(route) : await startSensor(route);
       return true;
@@ -103,11 +108,17 @@ export function createAR({ app, toast, onClose = () => {} }) {
         throw Error('motion sensors were not allowed');
       }
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-    video.srcObject = stream;
-    await video.play().catch(() => {});
+    // Without the camera (refused, or busy) the arrow still guides, on a dark screen.
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+    } catch {
+      toast('The camera is not available, so the arrow guides on its own.');
+    }
 
-    let bearing = null, smooth = null, calibration = null, travelled = 0, frame = 0, absolute = false;
+    let bearing = null, smooth = null, calibration = null, travelled = 0, frame = 0, absolute = false, arrivedShown = false;
     const counter = createStepCounter();
     const onOrientation = event => {
       let b = null;
@@ -133,7 +144,7 @@ export function createAR({ app, toast, onClose = () => {} }) {
     window.addEventListener('devicemotion', onMotion);
 
     const align = () => {
-      calibration = null; arrow.hidden = true; turnButton.hidden = true; realign.hidden = true; primary.hidden = false;
+      calibration = null; arrivedShown = false; arrow.hidden = true; turnButton.hidden = true; realign.hidden = true; primary.hidden = false;
       note.textContent = 'Stand where the 3D view showed you and face the same way it looked, then tap Start.';
       primary.textContent = 'Start';
     };
@@ -160,7 +171,11 @@ export function createAR({ app, toast, onClose = () => {} }) {
       const targetYaw = g.arrived ? facing : yawOf({ x: g.target.x - here.x, z: g.target.z - here.z });
       const turn = turnTo(targetYaw, facing);
       arrow.style.transform = `translate(-50%, -50%) perspective(700px) rotateX(52deg) rotateZ(${turn}rad)`;
-      arrow.classList.toggle('arrived', g.arrived);
+      if (g.arrived !== arrivedShown) {   // at the destination the arrow and the turn button step aside
+        arrivedShown = g.arrived;
+        arrow.hidden = g.arrived; turnButton.hidden = g.arrived;
+        note.textContent = g.arrived ? `You have arrived at ${route.destination}.` : 'Hold the phone up and walk where the arrow points.';
+      }
     };
     tick();
 
@@ -169,7 +184,7 @@ export function createAR({ app, toast, onClose = () => {} }) {
       window.removeEventListener('deviceorientationabsolute', onOrientation);
       window.removeEventListener('deviceorientation', onOrientation);
       window.removeEventListener('devicemotion', onMotion);
-      for (const track of stream.getTracks()) track.stop();
+      for (const track of stream?.getTracks() ?? []) track.stop();
     };
   }
 

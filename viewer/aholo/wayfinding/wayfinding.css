@@ -340,6 +340,28 @@ select.wf-tool option { background: var(--ink); color: var(--paper); }
   .wf-tools { bottom: 20px; }
   .wf-panel { max-height: calc(100% - 300px); }
 }
+/* Directions in AR: the camera (or WebXR's passthrough) fills the screen; the sign stays on top. */
+.wf-ar { position: fixed; inset: 0; z-index: 60; background: #000; color: var(--paper); font-family: var(--font-ui); }
+.wf-ar[data-mode="xr"] { background: transparent; }
+.wf-ar-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.wf-ar .wf-ar-sign { position: absolute; top: max(14px, env(safe-area-inset-top)); bottom: auto; left: 50%; translate: -50% 0;
+  width: calc(100vw - 28px); min-width: 0; grid-template-columns: auto 1fr; }
+.wf-ar .wf-sign-step { font-size: 26px; }
+.wf-ar-arrow { position: absolute; left: 50%; top: 56%; width: min(46vw, 220px); transform: translate(-50%, -50%);
+  filter: drop-shadow(0 14px 18px rgba(0, 0, 0, 0.55)); transition: transform 0.12s linear; }
+.wf-ar-arrow svg { display: block; width: 100%; fill: var(--signal); stroke: var(--signal-ink); stroke-width: 5; stroke-linejoin: round; }
+.wf-ar-arrow.arrived svg { fill: #ffffff; }
+.wf-ar-bottom { position: absolute; left: 14px; right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.wf-ar-note { margin: 0; padding: 10px 12px; border-radius: var(--plate-radius); background: rgba(17, 19, 22, 0.86); font: 500 15px/1.35 var(--font-ui); }
+.wf-ar-note:empty { display: none; }
+.wf-ar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wf-ar-button { flex: 1 1 auto; height: 46px; padding: 0 16px; border: 0; border-radius: var(--control-radius); background: var(--ink); color: var(--paper);
+  font: 600 15px/1 var(--font-ui); box-shadow: inset 0 0 0 1px var(--ink-line); }
+.wf-ar-button.primary { background: var(--signal); color: var(--signal-ink); box-shadow: none; }
+.wf-ar-badge { align-self: center; font: 600 11px/1 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--paper-soft);
+  padding: 5px 8px; border-radius: 999px; background: rgba(17, 19, 22, 0.7); }
+.wf-sign-button.ar { background: var(--signal-ink); color: var(--signal); }
+
 @media (prefers-reduced-motion: reduce) {
   .wf-fade, .wf-label, .wf-hint, #loading-progress { transition: none; }
 }

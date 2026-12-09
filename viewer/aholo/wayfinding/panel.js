@@ -124,10 +124,16 @@ export function createPanel({ app, actions }) {
     signLeft = h('span', { class: 'wf-sign-left' });
     signName = h('span', {}, place.name);
     walkButton = h('button', { class: 'wf-sign-button', type: 'button', onclick: () => actions.toggleGuide() });
+    // On a phone that can show AR, the route can be followed through the real building as well.
+    const arMode = actions.arMode?.();
+    const arButton = arMode ? h('button', {
+      class: 'wf-sign-button ar', type: 'button', onclick: () => actions.startAR(),
+      title: arMode === 'xr' ? 'Arrows on the real floor (needs ARCore)' : 'Camera view with a compass arrow',
+    }, h('span', { html: icon('route', 14) }), 'AR') : null;
     sign.replaceChildren(
       signArrow,
       h('div', { class: 'wf-sign-text' }, signStep, h('span', { class: 'wf-sign-to' }, h('span', {}, 'to '), signName, h('span', { class: 'wf-sign-dot' }, '·'), signLeft)),
-      h('div', { class: 'wf-sign-actions' }, walkButton,
+      h('div', { class: 'wf-sign-actions' }, arButton, walkButton,
         h('button', { class: 'wf-sign-button plain', type: 'button', title: 'End directions (Esc)', onclick: () => actions.endRoute() }, 'End')),
       h('details', { class: 'wf-sign-steps' }, h('summary', {}, `All ${description.steps.length} step${description.steps.length === 1 ? '' : 's'}`),
         h('ol', {}, ...description.steps.map(step => h('li', {}, h('span', { html: icon(step.type, 16) }), step.text)))));

@@ -19,6 +19,7 @@ import { createPanel } from './panel.js';
 import { createStudio } from './studio.js';
 import { createEffects } from './effects.js';
 import { createDollhouse } from './dollhouse.js';
+import { createAR } from './ar.js';
 import { boundaryEdges } from '../../src/route.js';
 import { dominantAngle, roomBox } from '../../src/room.js';
 import { bestOrder, tourLength } from '../../src/tour.js';
@@ -113,10 +114,29 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       jump: place => jumpTo(place.id),
       endRoute: () => clearSelection(),
       toggleGuide: () => setGuiding(!active?.guiding),
+      arMode: () => arMode,
+      startAR: () => startAR(),
       edit: place => studio.edit(place),
       remove: place => { commit(removePlace(venue, place.id)); clearSelection(); toast(`Deleted ${place.name}`); },
     },
   });
+  // Directions in AR on phones that can show them (true AR with ARCore, otherwise camera + compass).
+  const ar = createAR({ app, toast: message => toast(message, 'error') });
+  let arMode = null;
+  ar.mode.then(mode => { arMode = mode; if (mode && active?.live) panel.showDirections(active.place, active.description); });
+  /** Follow the active route in AR, starting from where the walker stands and the way it faces. */
+  function startAR() {
+    const player = walk.player();
+    if (!active || !player) return;
+    setGuiding(false);
+    const points = walk.navigation().route(player.point, active.target) ?? active.points;
+    const heading = walk.heading();
+    ar.open({
+      points, steps: describeRoute(points, { destination: active.place.name }).steps, destination: active.place.name,
+      startNav: { x: player.point.x, y: player.point.y, z: player.point.z }, startYaw: Math.atan2(heading.x, heading.z),
+    });
+  }
+
   function setupMode() {
     panel.setMode('setup'); panel.show();
     if (setupPanel) { panel.dock(setupPanel); setupPanel.open = true; }

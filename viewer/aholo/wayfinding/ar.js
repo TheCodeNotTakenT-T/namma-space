@@ -214,6 +214,20 @@ export function createAR({ app, toast, onClose = () => {} }) {
     const beacon = new THREE.Group();
     beacon.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 16).translate(0, 1.1, 0), new THREE.MeshBasicMaterial({ color: signal, transparent: true, opacity: 0.75 })));
     beacon.add(new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: signal, side: THREE.DoubleSide })));
+    // The place's name on a small sign above the beacon (a sprite: always faces you), in the sign's style.
+    const label = document.createElement('canvas');
+    label.width = 512; label.height = 128;
+    const pen = label.getContext('2d');
+    pen.fillStyle = '#ffd400'; pen.beginPath(); pen.roundRect(4, 4, 504, 120, 18); pen.fill();
+    pen.fillStyle = '#15140d'; pen.font = '700 64px "Barlow Condensed", "Arial Narrow", sans-serif'; pen.textAlign = 'center'; pen.textBaseline = 'middle';
+    let name = route.destination;
+    while (name.length > 4 && pen.measureText(name).width > 470) name = `${name.slice(0, -2)}…`;
+    pen.fillText(name, 256, 66);
+    const labelTexture = new THREE.CanvasTexture(label);
+    labelTexture.colorSpace = THREE.SRGBColorSpace;
+    const sign3d = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture, depthTest: false }));
+    sign3d.scale.set(0.8, 0.2, 1); sign3d.position.set(0, 2.45, 0);
+    beacon.add(sign3d);
     beacon.visible = false; scene.add(beacon);
 
     const xrSession = await navigator.xr.requestSession('immersive-ar', {
@@ -278,7 +292,7 @@ export function createAR({ app, toast, onClose = () => {} }) {
       if (ended) return; ended = true;
       renderer.setAnimationLoop(null);
       hitSource.cancel?.();
-      renderer.dispose(); chevronGeometry.dispose(); chevronMaterial.dispose();
+      renderer.dispose(); chevronGeometry.dispose(); chevronMaterial.dispose(); labelTexture.dispose();
     };
     xrSession.addEventListener('end', () => { teardown(); if (session) { session = null; close(); } });
     return () => { teardown(); xrSession.end().catch(() => {}); };

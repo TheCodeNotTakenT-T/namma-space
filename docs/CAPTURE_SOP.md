@@ -7,8 +7,11 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
 
 ## Camera settings
 
-- Main 1x lens (not ultra-wide), landscape, standard video. Prefer **4K at 30 fps** (sharper training
-  images); 1080p works. A video filmed with the phone upright is turned the right way automatically.
+- Main 1x lens (not ultra-wide), landscape, standard video, **1080p at 30 fps**. Each video must be under
+  **4 GB** (the cloud GPU rejects bigger files before copying them): 1080p is about 100-130 MB a minute on most
+  phones, so 4 GB is roughly 30 minutes; 4K fills 4 GB in about 10 minutes. A 5.15 GB 4K
+  Auditorium video had to be re-exported. A video filmed with the phone upright is
+  turned the right way automatically.
 - **HDR video off** (iPhone: Settings, Camera, Record Video, HDR Video; Android: HDR10+ off). HDR footage is
   decoded as ordinary video and its colours come out flat; the studio warns when it sees it.
 - Turn off "super steady" or "ultra steady" modes: they crop and warp each frame differently. Normal
@@ -54,8 +57,11 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
   the start of the next; a video that does not overlap its neighbour cannot be joined.
 - Walk slowly through every doorway you pass, in both directions if you can: doorways are where rooms join.
 - If you can, end the last video where the first one started; the loop corrects drift over long distances.
-- One long video (up to about 30 minutes for a whole floor) works as well as several shorter ones; shorter
-  videos are quicker to upload and a bad one is cheaper to redo.
+- **Prefer one continuous video** (up to about 25 minutes and 4 GB) walking from room to room without
+  stopping. In our house test, rooms filmed as separate videos joined badly (hall + kitchen 21.2 dB held-out,
+  the whole house 12.5 dB, against 26.1 dB for the hall alone); a stop-and-restart loses the overlap the
+  camera solve needs. Split into several videos only when one take would pass 4 GB, and then overlap them as
+  above.
 - Use the same phone and settings for every video of one space.
 - One video per room, corridor or staircase, named in walking order the way Techfest asks:
   **`R01_GF_Hall.mp4`, `R02_GF_Kitchen.mp4`, `R03_Stairs.mp4`, `R04_FF_Bedroom.mp4`, ...** (`GF` ground floor,

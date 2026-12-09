@@ -29,7 +29,11 @@ def running(pattern):
 # The Google login, kept next to the studio notebook: molab keeps files there when it resets a sandbox, and it reset
 # them six times on 8 Dec, each time asking for a new Google code. The user chose this (8 Dec): the copy stays in their
 # own private notebook storage, readable only by whoever can open that notebook. Absent folder (a laptop) = not kept.
-KEPT_LOGIN = Path(os.environ.get("NAMMA_KEPT_LOGIN", "/marimo/.namma-drive-login.json"))
+# molab brings back after a session reset only the notebook folder's files it already tracks (ones made or uploaded
+# through its Files panel), with their newest contents; a file a program creates there is lost (9 Dec: the bundle came
+# back updated, the dot-file login and marker files did not). So the kept login is a file made once in the Files
+# panel, and it is rewritten in place, never replaced by a new file.
+KEPT_LOGIN = Path(os.environ.get("NAMMA_KEPT_LOGIN", "/marimo/namma-drive-login.json"))
 
 
 def keep_login(live=None, kept=None):
@@ -45,13 +49,15 @@ def keep_login(live=None, kept=None):
     try:
         if live.exists():
             data = live.read_bytes()
-            if kept.parent.is_dir() and (not kept.exists() or kept.read_bytes() != data):
-                tmp = kept.with_name(kept.name + ".tmp")
-                tmp.write_bytes(data)
-                os.chmod(tmp, 0o600)
-                tmp.replace(kept)
+            if kept.exists() and kept.read_bytes() != data:
+                with open(kept, "r+b") as f:  # same file, so molab keeps tracking it
+                    f.write(data)
+                    f.truncate()
+            elif not kept.exists() and kept.parent.is_dir():
+                kept.write_bytes(data)
+                os.chmod(kept, 0o600)
             return True
-        if kept.exists():
+        if kept.exists() and kept.stat().st_size:  # an empty file is a placeholder made in the Files panel
             live.parent.mkdir(parents=True, exist_ok=True)
             live.write_bytes(kept.read_bytes())
             os.chmod(live, 0o600)

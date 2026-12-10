@@ -82,6 +82,11 @@ The 33-minute house walk (Ghar) reached 23.9 dB held-out. What held it back, and
 - **Shiny floors** (polished stone, tiles) reconstruct as several stacked layers because of reflections. The
   website stage now handles this along the filmed path. To help further, film the floor at a slant rather than
   straight down, and avoid lights reflected in it.
+- **The ceiling: film it, but at an angle.** Do not point straight up at a plain ceiling (nothing to match, and
+  the lights blow out). Once per room, stand near the middle, tilt up slowly from eye level until the line where
+  the walls meet the ceiling fills the upper half of the frame, and turn slowly through a full circle keeping that
+  line in view. Then tilt back down to a familiar view. The flat middle of the ceiling gets filled in from these
+  slanted views. Keep it to about a tenth of the time in each room.
 - **Pause at every doorway** for 2 to 3 seconds and look slowly from one room into the other, then walk through.
 - **Finish where you started**, facing the same way: the loop corrects drift over the whole house.
 - **Test one room first.** Before re-filming a whole house, film one room (3 to 5 minutes) with these rules and

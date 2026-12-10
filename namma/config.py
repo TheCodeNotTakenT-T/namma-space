@@ -107,8 +107,10 @@ class TrainConfig:
     # never clearly better and is unstable on phone footage. Each addition stays available as a setting; existing jobs
     # keep their stored values (LATER_DEFAULTS lists the old ones). Large spaces may look softer at 1M (church, 6 Dec).
     steps: int = 30_000          # at least this many steps per pass
-    steps_per_frame: float = 0.0   # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
-    max_steps: int = 80_000        # 1,330 frames (church, 6 Dec) showed each frame ~22 times and left it soft
+    steps_per_frame: float = 20.0  # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
+    max_steps: int = 80_000        # 1,330 frames (church, 6 Dec) showed each frame ~22 times and left it soft; over 3,803
+                                   # (house walk, 10 Dec) 8 times: 21.5 dB, smeared; 80k steps: 23.9 dB, sharp. Under 1,500
+                                   # training frames (Room, DL3DV store, church) this changes nothing: 30k is more
     strategy: str = "mcmc"       # "mcmc" (Round 1 room); "default" = original 3DGS densification (house walk 10 Dec: 21.5 dB where MCMC collapsed; the train stage falls back to it)
     cap_max: int = 1_000_000     # mcmc only, per model, and at most what the GPU holds (namma.trainer.gpu_cap: ~60k
                                  # Gaussians per GiB). 1M until 6 Dec: the church's 1,060 m2 got 1.83M splats, 7x thinner

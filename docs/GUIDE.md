@@ -152,7 +152,7 @@ bash build_space.sh 01_entrance.mp4 02_hall.mp4 --title "Library"  # or the file
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | The molab notebook page is grey, "Kernel not found", "Something went wrong", cells stay *queued* | molab's page or session is stuck | Reload once ("Try again", then "Take over" if asked). If it keeps happening, **Duplicate** the notebook from *Your notebooks* (⋯ menu) and use the copy. Then shut the old one down (⋯ → Shutdown) so two machines don't compete. |
-| "Failed update value", or a button that does nothing | the same notebook is open in two tabs (or in the editor and the app view at once) | Close the other tabs and reload the app view (`…/app`). |
+| "Failed update value", or a button that does nothing | the same notebook is open in two tabs (or in the editor and the app view at once) | Close the other tabs and reload the app view (`…/app`). If the numbers simply stop moving (a tab left in the background), reload: the build itself carries on. |
 | A fresh session, `/opt` empty | molab reclaimed the machine | Open the notebook, connect Drive: the remembered build resumes. With nobody at the studio, `scripts/molab_recover.sh` does the same. |
 | The machine is reclaimed during the cameras stage | memory: COLMAP's CPU matcher on a GPU-less path | Make sure `sfm.sift_matcher` is `"auto"` or `"gpu"` (the default since 10 Dec). |
 | "Smoke test failed, full run not started" | the first 20 s could not get through the pipeline | Read `logs/` of the `-smoke` job; usually a broken or HDR video, or the engine not ready. |

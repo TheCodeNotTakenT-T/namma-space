@@ -9,6 +9,7 @@
 import hashlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -19,7 +20,9 @@ def write_json(path, data):
     """Atomic JSON write: a reader never sees a half-written file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    # Each writer its own temporary file: two threads (the pipeline's heartbeat and a stage) writing status.json at
+    # once with a shared ".tmp" moved each other's file away (house walk, 10 Dec: the collision mesh stage failed).
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, default=str))
     os.replace(tmp, path)
 

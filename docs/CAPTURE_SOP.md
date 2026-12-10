@@ -68,6 +68,26 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
   `FF` first, `SF` second), each with a row in `capture_log.csv`. Put them in one Google Drive folder; the studio
   joins them in file-name order.
 
+## Lessons from the house walk (10 Dec)
+
+The 33-minute house walk (Ghar) reached 23.9 dB held-out. What held it back, and what to do instead:
+
+- **Hold the phone at eye level for the main pass, and keep it there.** The walking view is placed at the
+  phone's usual height (the median over the walk), because the reconstruction looks best from where it was
+  filmed. In the house walk the phone sat at about 1.1 m and moved up and down by 0.66 m. Hold it steady near
+  your eyes (about 1.5 m) and keep low passes short: they should be well under half the video.
+- **Walk slowly through narrow passages, twice, once in each direction.** Angle the phone so a door frame, a
+  corner or the floor is always in view, never a plain wall filling the frame. Camera posing lost frames in the
+  house's passage: its plain walls give it nothing to match.
+- **Shiny floors** (polished stone, tiles) reconstruct as several stacked layers because of reflections. The
+  website stage now handles this along the filmed path. To help further, film the floor at a slant rather than
+  straight down, and avoid lights reflected in it.
+- **Pause at every doorway** for 2 to 3 seconds and look slowly from one room into the other, then walk through.
+- **Finish where you started**, facing the same way: the loop corrects drift over the whole house.
+- **Test one room first.** Before re-filming a whole house, film one room (3 to 5 minutes) with these rules and
+  build it. Its held-out score shows what the capture changed, within the hour, before you spend 30 minutes
+  filming and several hours building.
+
 ## Before leaving
 
 - Run the capture check on a laptop (next section) and re-film any clip it marks RE-FILM while you are still there.

@@ -138,10 +138,26 @@ cuda_environment() {
         export CUDA_INC_PATH="$cccl"   # torch adds this to both g++ and nvcc include paths
     fi
     export FORCE_CUDA=1
-    # Parallel nvcc jobs: one per CPU, at most one per 4 GiB of available RAM.
-    local ram_jobs
-    ram_jobs="$(awk '/MemAvailable/ {print int($2 / 4194304)}' /proc/meminfo)"
-    export MAX_JOBS="${MAX_JOBS:-$(( ram_jobs < $(nproc) ? (ram_jobs > 0 ? ram_jobs : 1) : $(nproc) ))}"
+    # Parallel nvcc jobs: one per CPU, at most one per 6 GiB of RAM. Inside a container /proc/meminfo and nproc show
+    # the HOST (molab, 11 Dec: a "4 CPU, 32 GiB" sandbox reports ~20 CPUs), so the container's own limits (cgroup v2
+    # memory.max and cpu.max) win when they are set: two molab sandboxes compiling gsplat from source were reclaimed
+    # at this step, presumably for memory, while setups that restored the compiled build from Drive never were.
+    local ram_kib cpus ram_jobs
+    ram_kib="$(awk '/MemAvailable/ {print $2}' /proc/meminfo)"
+    if [[ -r /sys/fs/cgroup/memory.max && "$(cat /sys/fs/cgroup/memory.max)" =~ ^[0-9]+$ ]]; then
+        local limit_kib=$(( $(cat /sys/fs/cgroup/memory.max) / 1024 ))
+        (( limit_kib < ram_kib )) && ram_kib=$limit_kib
+    fi
+    cpus="$(nproc)"
+    if [[ -r /sys/fs/cgroup/cpu.max ]]; then
+        read -r quota period < /sys/fs/cgroup/cpu.max
+        if [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ && $period -gt 0 ]]; then
+            local quota_cpus=$(( (quota + period - 1) / period ))
+            (( quota_cpus < cpus )) && cpus=$quota_cpus
+        fi
+    fi
+    ram_jobs=$(( ram_kib / 6291456 ))
+    export MAX_JOBS="${MAX_JOBS:-$(( ram_jobs < cpus ? (ram_jobs > 0 ? ram_jobs : 1) : cpus ))}"
     if [[ -z "${TORCH_CUDA_ARCH_LIST:-}" ]]; then
         TORCH_CUDA_ARCH_LIST="$("$VENV_PY" -c 'import torch; print("%d.%d" % torch.cuda.get_device_capability())')"
     fi

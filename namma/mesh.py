@@ -331,6 +331,7 @@ def fit_budget(mesh, target, voxel, log=print, decimate=None):
 
 
 HAND_HEIGHT = 1.45  # metres: a phone held while walking (as viewer/scripts/walking-setup.mjs)
+HAND_SWAY = 0.35    # metres: how far the phone moves up and down while filming on a flat floor
 
 
 def turned(c2w, degrees):
@@ -422,7 +423,15 @@ def path_feet(centers, floor, metric, window=9):
     half = len(centers) // 2 if len(centers) < window else window // 2
     foot = np.array([np.median(centers[max(0, i - half):i + half + 1, 1]) for i in range(len(centers))]) + raised
     if floor:
-        foot = np.where(np.abs(foot - floor["y"]) < 0.15 * unit, floor["y"], foot)
+        # Within HAND_SWAY of the floor the feet are on it: people raise and lower the phone to film things (Ghar,
+        # 10 Dec: camera height 5th-95th percentile spread 0.66 m on a flat floor; with a 15 cm snap only half the
+        # walkway lay on the floor and the rest floated up to 0.33 m off it). Beyond, the walkway ramps up to the
+        # camera-derived height by 2 x HAND_SWAY (steps of at most 2 x the slope: still climbable), so stairs and
+        # tiers climb with the walker.
+        dev = foot - floor["y"]
+        sway = HAND_SWAY * unit
+        lifted = np.where(np.abs(dev) < 2 * sway, np.sign(dev) * 2 * np.maximum(np.abs(dev) - sway, 0), dev)
+        foot = floor["y"] + lifted
     return {"foot": foot, "raised": raised, "unit": unit}
 
 

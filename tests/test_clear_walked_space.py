@@ -52,6 +52,7 @@ def main():
         parts.append(("wall beside the path", square(x, -0.8, 0.5, wall=True)))  # 0.5 m to the side
     vertices, faces, labels = build(parts)
     walk[:, 1] += 0.15 * np.sin(np.arange(60))  # the hand bobs 15 cm up and down while walking
+    walk[20:35, 1] -= 0.25  # and holds the phone 25 cm higher for a while (Ghar: 0.66 m spread)
     keep = clear_walked_space(vertices, faces, walk, floor, metric=True)
     for label in ("top layer on the path", "thin noise on the path", "haze by the phone"):
         check(not keep[labels == label].any(), f"{label}: cleared")
@@ -68,8 +69,15 @@ def main():
     parts += [("floater over the steps", square(x, rise(x) - 0.6, 0.0)) for x in np.arange(0.5, 5.6, 0.5)]
     vertices, faces, labels = build(parts)
     keep = clear_walked_space(vertices, faces, stairs, {"y": 0.0}, metric=True)
-    check(keep[labels == "step"].all(), "stairs: the steps stay")
+    steps = np.repeat([rise(x) for x in np.arange(0.5, 5.6, 0.5)], 2)  # two triangles per step
+    # The first steps, within the hand's sway of the floor, look like sway and are cleared: the walkway ramps up
+    # under them instead. Higher steps stay.
+    check(keep[labels == "step"][steps < -0.8].all(), "stairs: the steps above the hand's sway stay")
     check(not keep[labels == "floater over the steps"].any(), "stairs: floaters above them go")
+    v, f, _ = path_corridor(stairs, {"y": 0.0}, metric=True)
+    heights = v.reshape(-1, 4, 3)[:, 0, 1]
+    check(np.abs(np.diff(heights)).max() < 0.3 and heights.min() < -1.6,
+          f"stairs: the walkway climbs to {-heights.min():.2f} m in steps of at most {np.abs(np.diff(heights)).max():.2f} m")
 
     # Gaps between neighbouring frames up to 2 m get walkway; a longer jump does not.
     from namma.mesh import bridge_gaps

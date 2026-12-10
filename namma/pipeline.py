@@ -6,7 +6,9 @@ finishes; a rerun skips stages whose receipt matches the current settings and wh
 training resumes from its newest checkpoint. Finished stages and checkpoints are queued for the Drive
 uploader (namma.backup).
 """
+import copy
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -74,6 +76,18 @@ def prepare(videos, jobs_root, title=None, overrides=None):
     return {"job_id": job_id, "job": str(main.root), "smoke_job": str(smoke.root), "title": title}
 
 
+CLASSIC_FALLBACK = "classic-fallback.json"  # in train/: MCMC did not converge here, this stage trains with classic 3DGS
+
+
+def _classic(cfg):
+    """The same settings with classic 3DGS densification (gsplat's default strategy) in place of MCMC, growing to at
+    most the splat count MCMC was allowed. The stage's settings hash is unchanged: the fallback is part of it."""
+    fallback = copy.deepcopy(cfg)
+    fallback.train.strategy = "default"
+    fallback.train.max_gaussians = min(fallback.train.max_gaussians, fallback.train.cap_max)
+    return fallback
+
+
 def _stage(ws, cfg, name, repair=False):
     from namma import export, frames, mesh, priors, sfm, trainer
     if name == "frames":
@@ -88,7 +102,22 @@ def _stage(ws, cfg, name, repair=False):
 
         def on_saved(path):  # a finished whole-space model or part of a large space, restored into the same folder
             _safe_commit(ws, "train-saved", files=[path], meta={"dest": str(Path(path).parent.relative_to(ws.root))})
-        return trainer.run(ws, cfg, on_checkpoint=on_checkpoint, on_saved=on_saved)
+        marker = ws.train / CLASSIC_FALLBACK
+        if cfg.train.strategy == "mcmc" and marker.exists():  # an earlier run of this stage already fell back
+            return trainer.run(ws, _classic(cfg), on_checkpoint=on_checkpoint, on_saved=on_saved)
+        try:
+            return trainer.run(ws, cfg, on_checkpoint=on_checkpoint, on_saved=on_saved)
+        except RuntimeError as error:
+            if (cfg.train.strategy != "mcmc" or "did not converge" not in str(error)
+                    or (ws.train / "keep-low-score").exists()):
+                raise
+            ws.log(f"WARNING train: MCMC did not converge ({error}); training again with classic 3DGS densification, "
+                   "which held where MCMC collapsed on a 33-minute house walk (10 Dec: 21.5 dB against 15.8)")
+            shutil.rmtree(ws.train, ignore_errors=True)
+            ws.train.mkdir(parents=True)
+            marker.write_text(json.dumps({"reason": str(error)[:500], "time": time.time()}))
+            _safe_commit(ws, "train-fallback", files=[marker])
+            return trainer.run(ws, _classic(cfg), on_checkpoint=on_checkpoint, on_saved=on_saved)
     if name == "mesh":
         return mesh.run(ws, cfg)
     if name == "export":

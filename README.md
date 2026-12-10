@@ -9,8 +9,8 @@ Team ruakpeedkahem (rpk), NIT Goa · Techfest 2026-27, IIT Bombay · Round 3 (Gr
 | --- | --- | --- | --- |
 | Hall (a home's hall) | one 7-min phone video, 10 Dec | **30.2 dB** | https://hall-ew3.pages.dev |
 | Ghar (a whole house) | one 33-min phone walk, 9 Dec | 23.9 dB | https://ghar-52d.pages.dev |
-| Classroom (Round 1 footage, new pipeline) | DSLR, 4:47 | *building* | *added here when online* |
-| Common room (new pipeline) | phone, 4:00 | *building* | *added here when online* |
+| Classroom (Round 1 footage, new pipeline) | DSLR, 4:47 | **22.4 dB** (Round 1: 20.7) | https://classroom-new-pipeline.pages.dev |
+| Common room | one 4-min phone video | 23.8 dB | https://common-room-366.pages.dev |
 | Church (Tanks and Temples public video) | 10:43 | 20.5 dB (published 3DGS: 22.8) | https://church-public-dataset.pages.dev |
 | Classroom, Round 2 submission | DSLR, 4:47 | 20.7 dB | https://namma-space-7ny.pages.dev |
 

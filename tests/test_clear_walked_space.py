@@ -44,19 +44,21 @@ def main():
     parts = []
     for x in np.arange(0.5, 5.6, 0.5):
         parts.append(("top layer on the path", square(x, -0.33, 0.0)))     # noisy layer 0.33 m above the walkway
+        parts.append(("thin noise on the path", square(x, -0.12, 0.0)))    # 12 cm above it (Ghar v3: 0.1-0.25 m)
         parts.append(("haze by the phone", square(x, -1.0, 0.1)))           # a blob 0.09 m below the phone
         parts.append(("walkway level", square(x, 0.0, 0.0)))                # the layer the walkway is laid on
         parts.append(("ceiling", square(x, -2.6, 0.0)))                     # 1.5 m above the phone
         parts.append(("away from the path", square(x, -0.33, 1.5)))         # the same layer 1.5 m to the side
         parts.append(("wall beside the path", square(x, -0.8, 0.5, wall=True)))  # 0.5 m to the side
     vertices, faces, labels = build(parts)
+    walk[:, 1] += 0.15 * np.sin(np.arange(60))  # the hand bobs 15 cm up and down while walking
     keep = clear_walked_space(vertices, faces, walk, floor, metric=True)
-    for label in ("top layer on the path", "haze by the phone"):
+    for label in ("top layer on the path", "thin noise on the path", "haze by the phone"):
         check(not keep[labels == label].any(), f"{label}: cleared")
     for label in ("walkway level", "ceiling", "away from the path", "wall beside the path"):
         check(keep[labels == label].all(), f"{label}: kept")
     _, _, info = path_corridor(walk, floor, metric=True)
-    check(info["phone_height"] == 1.09, "the walkway stays where the phone height puts it")
+    check(abs(info["phone_height"] - 1.09) < 0.1, f"the walkway stays where the phone height puts it ({info['phone_height']} m)")
 
     # Walk on the floor, then up stairs that climb 2 m: the steps under the feet stay, floaters above them go.
     stairs = np.stack([np.linspace(0, 6, 60), np.full(60, -1.45), np.zeros(60)], 1)

@@ -443,9 +443,11 @@ def clear_walked_space(vertices, faces, centers, floor, metric, half_width=0.35,
     centers = bridge_gaps(centers, half_width * feet["unit"] / 3, MAX_BRIDGE * feet["unit"])
     feet = path_feet(centers, floor, metric)
     unit = feet["unit"]
-    # The highest the feet could be under each camera: its smoothed foot, or its own height minus the phone height
-    # (the running median lags a few cameras where stairs start, and a step there must not be taken for clutter).
-    foot = np.minimum(feet["foot"], centers[:, 1] + feet["raised"])  # y points down: higher is smaller
+    # The smoothed feet (running median, snapped to the floor on the flat): a camera's own height bobs 10-25 cm with
+    # the hand (Ghar v3 first try, 10 Dec: clearing above the highest raw foot left the noisy layers 0.1-0.25 m
+    # above the walkway and the walker stood on them). Below, a face is tested against the highest smoothed foot of
+    # the cameras near it, so where stairs start (the median lags) the steps ahead still count as floor.
+    foot = feet["foot"]
     from scipy.spatial import cKDTree
     middle = vertices[faces].mean(1)
     tree = cKDTree(centers[:, [0, 2]])

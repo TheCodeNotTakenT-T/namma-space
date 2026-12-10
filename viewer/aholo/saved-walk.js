@@ -20,7 +20,7 @@ export function validateWalk(saved, scene) {
   demand(vector(saved.floor?.origin, 3) && vector(saved.floor?.quaternion, 4), 'Invalid saved floor.');
   demand(Math.abs(Math.hypot(...saved.floor.quaternion) - 1) < 1e-5, 'Invalid saved floor rotation.');
   demand(Number.isFinite(saved.metresPerUnit) && saved.metresPerUnit > 0 && saved.metresPerUnit < 1e5, 'Invalid saved scale.');
-  demand(Number.isFinite(saved.eyeHeight) && saved.eyeHeight >= 1.2 && saved.eyeHeight <= 1.7, 'Invalid saved eye height.');
+  demand(Number.isFinite(saved.eyeHeight) && saved.eyeHeight >= 0.9 && saved.eyeHeight <= 2.0, 'Invalid saved eye height.');
   demand(vector(saved.entrance, 3) && vector(saved.forward, 3) && Math.hypot(...saved.forward) > .001, 'Invalid saved entrance.');
   demand(saved.reviewed === true, 'Review the walking surfaces before saving.');
   const m = saved.measurement;

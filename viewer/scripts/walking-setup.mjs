@@ -19,6 +19,7 @@ import {WALK_PROFILE, validateWalk} from '../aholo/saved-walk.js';
 
 const HAND_HEIGHT = 1.45;            // metres: a phone held while walking
 const PLAUSIBLE_HEIGHT = [0.9, 2.2]; // metres: depth-based scale outside this is wrong for a handheld capture
+const EYE_RANGE = [0.9, 2.0];        // metres: the walking eye height follows the phone height within this
 
 const median = values => [...values].sort((a, b) => a - b)[values.length >> 1];
 const forwardOf = camera => new Vector3(...camera.rotation.map(row => row[2]));      // camera +Z, OpenCV
@@ -64,7 +65,9 @@ export async function deriveWalkingSetup({root, cameras, scene, up = upOf(camera
     const entrance = entranceNav.clone().applyMatrix4(frame.navToRaw);
     let forward = forwardOf(cameras[start]).addScaledVector(up, -forwardOf(cameras[start]).dot(up));
     forward = forward.lengthSq() > 1e-8 ? forward.normalize() : e1.clone();
-    const eyeHeight = Math.min(1.7, Math.max(1.3, Math.round(raised * metresPerUnit * 20) / 20));
+    // The eye goes where the phone was: the splats look their best from the filmed viewpoints. Until 10 Dec the eye
+    // was at least 1.3 m, and on Ghar (phone 1.09 m up) the view sat well above the filmed path, near the ceiling.
+    const eyeHeight = Math.min(EYE_RANGE[1], Math.max(EYE_RANGE[0], Math.round(raised * metresPerUnit * 20) / 20));
     const setup = validateWalk({
       version: 1, type: 'namma-aholo-walk', profile: WALK_PROFILE, coordinateSpace: 'raw-ply-v1',
       sceneIdentity: `${scene.splatHash}:${scene.collisionHash}`,

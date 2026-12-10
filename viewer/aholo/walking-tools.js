@@ -22,7 +22,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     <button data-action="build" disabled>3. Build walking surfaces</button>
     <label><input data-field="review" type="checkbox"> I reviewed the surfaces and want to test experimental walking</label>
     <button data-action="spawn" disabled>4. Pick a walking start</button>
-    <label>Eye height above floor (metres)<input data-field="eye" type="number" value="1.65" min="1.2" max="1.7" step="0.05"></label>
+    <label>Eye height above floor (metres)<input data-field="eye" type="number" value="1.65" min="0.9" max="2.0" step="0.05"></label>
     <button data-action="level" disabled>Look straight ahead</button>
     <button data-action="pause" disabled>Pause walking</button>
     <button data-action="save" disabled>Save this walking entrance</button>
@@ -133,7 +133,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
   function finish(message){mode=null;picks=[];control.enabled=true;say(message);dirty();}
   button('pause').onclick=()=>{pause();say('Walking paused.');};
   button('level').onclick=()=>{upright(true);dirty();};
-  field('eye').onchange=()=>{const value=Number(field('eye').value);if(!Number.isFinite(value)||value<1.2||value>1.7){field('eye').value=String(eyeHeight);say('Choose an eye height between 1.2 and 1.7 metres. Check measured scale if furniture still looks too large.');return;}eyeHeight=value;placeCamera();if(state)persist();dirty();};
+  field('eye').onchange=()=>{const value=Number(field('eye').value);if(!Number.isFinite(value)||value<0.9||value>2.0){field('eye').value=String(eyeHeight);say('Choose an eye height between 0.9 and 2.0 metres. Check measured scale if furniture still looks too large.');return;}eyeHeight=value;placeCamera();if(state)persist();dirty();};
   // Escape cancels a pick in progress. Walking itself is paused only with its button, so a visitor who
   // presses Escape to close a panel is not dropped out of the room.
   window.addEventListener('keydown',event=>{if(event.key==='Escape'&&mode)finish('Selection cancelled.');});

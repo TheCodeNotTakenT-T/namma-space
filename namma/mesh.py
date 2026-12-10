@@ -281,7 +281,12 @@ def run(ws, cfg, device="cuda"):
     corridor = {}
     if mc.path_corridor > 0:
         centers = np.stack([f.c2w[:3, 3].numpy() for f in frames]).astype(np.float64)
+        clear = clear_walked_space(vertices, faces, centers, floor, metric, mc.path_corridor)
+        if not clear.all():
+            faces = faces[clear]
+            ws.log(f"mesh: cleared {int((~clear).sum()):,} surfaces inside the space the filmer walked through")
         extra_v, extra_f, corridor = path_corridor(centers, floor, metric, mc.path_corridor)
+        corridor["cleared"] = int((~clear).sum())
         if len(extra_f):
             faces = np.concatenate([faces, extra_f + len(vertices)]).astype(np.uint32)
             if colors is not None:
@@ -356,22 +361,12 @@ def path_corridor(centers, floor, metric, half_width=0.35, window=9):
     laying a flat sheet; near the floor estimate they snap to it. World up is -Y; triangles face up.
     centers: [N, 3] camera centres in walking order. Returns (vertices [M, 3], faces [K, 3], info)."""
     empty = (np.zeros((0, 3)), np.zeros((0, 3), np.int64))
-    if len(centers) < 2:
-        return (*empty, {"skipped": "too few cameras"})
-    height = float(np.median(centers[:, 1]))
-    raised = (floor["y"] - height) if floor else None  # y points down: the floor has the larger y
-    if metric:
-        if raised is None or not 0.9 <= raised <= 2.2:
-            raised = HAND_HEIGHT
-        unit = 1.0
-    else:
-        if raised is None or raised <= 0:
-            return (*empty, {"skipped": "no floor and no metric scale"})
-        unit = raised / HAND_HEIGHT  # scene units per metre
-    half = len(centers) // 2 if len(centers) < window else window // 2
-    foot = np.array([np.median(centers[max(0, i - half):i + half + 1, 1]) for i in range(len(centers))]) + raised
-    if floor:
-        foot = np.where(np.abs(foot - floor["y"]) < 0.15 * unit, floor["y"], foot)
+    feet = path_feet(centers, floor, metric, window)
+    if "skipped" in feet:
+        return (*empty, feet)
+    centers = bridge_gaps(centers, half_width * feet["unit"] / 3, MAX_BRIDGE * feet["unit"])
+    feet = path_feet(centers, floor, metric, window)
+    foot, raised, unit = feet["foot"], feet["raised"], feet["unit"]
     r = half_width * unit
     kept, last = [], None
     for i, c in enumerate(centers):
@@ -385,6 +380,85 @@ def path_corridor(centers, floor, metric, half_width=0.35, window=9):
         faces += [(4 * k, 4 * k + 1, 4 * k + 2), (4 * k, 4 * k + 2, 4 * k + 3)]  # normal -Y: facing up
     return (np.array(vertices), np.array(faces, np.int64),
             {"patches": len(kept), "metres_wide": 2 * half_width, "phone_height": round(raised / unit, 2)})
+
+
+MAX_BRIDGE = 2.0  # metres: a longer jump between neighbouring frames is not bridged with walkway
+
+
+def bridge_gaps(centers, spacing, max_gap):
+    """The camera path with points added along every jump between neighbouring frames longer than `spacing` (along
+    the floor) and at most `max_gap`. Training frames are a sample of the video, and the camera solve drops frames
+    where it loses track (plain walls, a narrow passage): 10 Dec, Ghar had 16 jumps of 0.5-1.4 m, holes that cut the
+    walkway into islands. A longer jump is left alone: the path between is unknown."""
+    if len(centers) < 2:
+        return centers
+    out = [centers[:1]]
+    for a, b in zip(centers[:-1], centers[1:]):
+        gap = float(np.hypot(*(b[[0, 2]] - a[[0, 2]])))
+        if spacing < gap <= max_gap:
+            n = int(np.ceil(gap / spacing))
+            out.append(a + (b - a) * (np.arange(1, n)[:, None] / n))
+        out.append(b[None])
+    return np.concatenate(out)
+
+
+def path_feet(centers, floor, metric, window=9):
+    """Where the filmer's feet were under each camera: the camera's height minus the phone height (a running median
+    along the walk, so stairs and tiers climb), snapped to the floor estimate near it. World up is -Y.
+    Returns {"foot": [N] y values, "raised": phone height in scene units, "unit": scene units per metre} or
+    {"skipped": reason}."""
+    if len(centers) < 2:
+        return {"skipped": "too few cameras"}
+    height = float(np.median(centers[:, 1]))
+    raised = (floor["y"] - height) if floor else None  # y points down: the floor has the larger y
+    if metric:
+        if raised is None or not 0.9 <= raised <= 2.2:
+            raised = HAND_HEIGHT
+        unit = 1.0
+    else:
+        if raised is None or raised <= 0:
+            return {"skipped": "no floor and no metric scale"}
+        unit = raised / HAND_HEIGHT  # scene units per metre
+    half = len(centers) // 2 if len(centers) < window else window // 2
+    foot = np.array([np.median(centers[max(0, i - half):i + half + 1, 1]) for i in range(len(centers))]) + raised
+    if floor:
+        foot = np.where(np.abs(foot - floor["y"]) < 0.15 * unit, floor["y"], foot)
+    return {"foot": foot, "raised": raised, "unit": unit}
+
+
+def clear_walked_space(vertices, faces, centers, floor, metric, half_width=0.35, step=0.05, headroom=0.3):
+    """Faces to keep: everything except surfaces inside the space the filmer walked through, from just above their
+    feet (`step`) to just above the phone, within `half_width` of the path. Someone walked there, so nothing solid
+    was there; the walkway laid under the path (path_corridor, which climbs stairs with the walker) is what they
+    walk on. Thin noise a few cm above the walkway would still hide it from the navigation mesh (Recast needs the
+    walker's clearance above a surface), so `step` is small.
+    10 Dec, Ghar: a glossy stone floor reconstructed as a band of noisy layers 0.2-0.35 m thick; the corridor laid at
+    the lowest layer was buried under the others (96% of it had a surface within 1.2 m above), so the house had 7 m²
+    to walk on and the walker stood on the top layer, its eye 0.55 m above where the phone had been. Walls stay: a
+    wall closer than `half_width` to the path is cut only where the filmer's body passed. Returns a bool mask."""
+    keep = np.ones(len(faces), bool)
+    feet = path_feet(centers, floor, metric)
+    if "skipped" in feet or not len(faces):
+        return keep
+    centers = bridge_gaps(centers, half_width * feet["unit"] / 3, MAX_BRIDGE * feet["unit"])
+    feet = path_feet(centers, floor, metric)
+    unit = feet["unit"]
+    # The highest the feet could be under each camera: its smoothed foot, or its own height minus the phone height
+    # (the running median lags a few cameras where stairs start, and a step there must not be taken for clutter).
+    foot = np.minimum(feet["foot"], centers[:, 1] + feet["raised"])  # y points down: higher is smaller
+    from scipy.spatial import cKDTree
+    middle = vertices[faces].mean(1)
+    tree = cKDTree(centers[:, [0, 2]])
+    near = tree.query_ball_point(middle[:, [0, 2]], half_width * unit)
+    for t, cams in enumerate(near):
+        if not cams:
+            continue
+        cams = np.asarray(cams)
+        # Inside: above the highest nearby foot by a step, and below the highest nearby phone plus some headroom.
+        y = middle[t, 1]
+        if foot[cams].min() - step * unit > y > centers[cams, 1].min() - headroom * unit:
+            keep[t] = False
+    return keep
 
 
 def estimate_floor(vertices, faces):

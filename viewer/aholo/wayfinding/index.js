@@ -20,6 +20,7 @@ import { createStudio } from './studio.js';
 import { createEffects } from './effects.js';
 import { createDollhouse } from './dollhouse.js';
 import { createAR } from './ar.js';
+import { h, icon, formatDistance } from './dom.js';
 import { createJoystick } from './joystick.js';
 import { boundaryEdges } from '../../src/route.js';
 import { dominantAngle, roomBox } from '../../src/room.js';
@@ -141,6 +142,56 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       points, steps: describeRoute(points, { destination: active.place.name }).steps, destination: active.place.name,
       startNav: { x: player.point.x, y: player.point.y, z: player.point.z }, startYaw: Math.atan2(heading.x, heading.z),
     });
+  }
+
+  // ---- AR, always on show (user, 10 Dec: "give an ar button so that people at least know the existence of AR") --
+  // One button in view at all times. It opens a sheet that says what this device can do, lists where to go and
+  // starts AR straight to the chosen place; on a laptop it says to open the page on a phone.
+  const AR_TEXT = {
+    xr: ['True AR', 'Yellow arrows are laid on the real floor and stay in place as you walk, with a beacon over the place you are going to.'],
+    sensor: ['Camera AR', 'The live camera with a large arrow that turns with your compass and counts your steps to each turn.'],
+  };
+  const arLaunch = h('button', { class: 'wf-ar-launch', type: 'button', title: 'Directions in AR', onclick: () => openARSheet() },
+    h('span', { class: 'wf-ar-launch-mark' }, 'AR'), h('span', { class: 'wf-ar-launch-text' }, 'Directions in AR'));
+  const arSheet = h('section', { class: 'wf-ar-sheet', hidden: true, role: 'dialog', 'aria-label': 'Directions in AR' });
+  app.append(arLaunch, arSheet);
+  const closeARSheet = () => { arSheet.hidden = true; };
+  let arAfterPick = false;   // the next spot picked on the map starts AR to it
+  async function openARSheet() {
+    const mode = await ar.mode;
+    arAfterPick = false;
+    const header = h('header', { class: 'wf-ar-sheet-head' },
+      h('div', {}, h('span', { class: 'wf-ar-sheet-kicker' }, 'Directions in AR'),
+        h('strong', { class: 'wf-ar-sheet-title' }, mode ? AR_TEXT[mode][0] : 'Open on your phone')),
+      h('button', { class: 'wf-icon-button', type: 'button', title: 'Close', html: icon('close', 16), onclick: closeARSheet }));
+    const about = h('p', { class: 'wf-ar-sheet-about' }, mode ? AR_TEXT[mode][1]
+      : 'AR uses a phone’s camera and motion sensors. Open this page on a phone: Android phones with Google AR show arrows on the real floor, other phones a camera view with a compass arrow.');
+    const parts = [header, about];
+    if (!mode) {
+      const link = location.href.split('#')[0];
+      parts.push(h('div', { class: 'wf-ar-sheet-link' }, h('code', {}, link),
+        h('button', { class: 'wf-ar-button primary', type: 'button', onclick: async event => {
+          try { await navigator.clipboard.writeText(link); event.target.textContent = 'Copied'; } catch { event.target.textContent = 'Copy it from the address bar'; }
+        } }, 'Copy link')));
+    }
+    const places = runtime ? [...runtime.entries.values()].filter(entry => entry.target)
+      .map(entry => ({ entry, distance: distanceTo(entry.place.id) })).sort((a, b) => a.distance - b.distance) : [];
+    parts.push(h('span', { class: 'wf-ar-sheet-kicker' }, mode ? 'Where to?' : 'Places you could be guided to'));
+    parts.push(places.length ? h('ul', { class: 'wf-ar-sheet-list' }, places.map(({ entry, distance }) => h('li', {},
+      h('button', { type: 'button', class: 'wf-ar-sheet-place', disabled: !mode, onclick: () => {
+        closeARSheet();
+        if (startDirections(entry.place.id)) startAR();
+      } }, h('span', { html: icon('pin', 16) }), h('span', { class: 'wf-ar-sheet-name' }, entry.place.name),
+        Number.isFinite(distance) ? h('span', { class: 'wf-ar-sheet-distance' }, formatDistance(distance)) : null))))
+      : h('p', { class: 'wf-ar-sheet-about' }, 'No places are tagged in this space yet: pick any spot on the map instead.'));
+    if (mode) parts.push(h('button', { class: places.length ? 'wf-ar-button' : 'wf-ar-button primary', type: 'button', onclick: () => {
+      closeARSheet(); arAfterPick = true;
+      if (!minimap.isOpen()) minimap.toggleSize();
+      toast('Tap the spot you want to go to on the map.');
+    } }, 'Pick a spot on the map'));
+    if (mode) parts.push(h('p', { class: 'wf-ar-sheet-tip' }, 'Stand where the 3D view shows you and face the same way: that first moment ties the model to the real room.'));
+    arSheet.replaceChildren(...parts);
+    arSheet.hidden = false;
   }
 
   function setupMode() {
@@ -369,6 +420,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     path.show(points); minimap.setRoute(points);
     panel.showDirections(place, active.description);
     setGuiding(true);
+    if (arAfterPick) { arAfterPick = false; startAR(); }   // chosen from the AR sheet's "Pick a spot"
   }
 
   function setGuiding(on) {

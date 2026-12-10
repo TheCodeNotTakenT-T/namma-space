@@ -387,6 +387,40 @@ html.ar-active #viewer-container, html.ar-active .wf-radar, html.ar-active .wf-s
   padding: 5px 8px; border-radius: 999px; background: rgba(17, 19, 22, 0.7); }
 .wf-sign-button.ar { background: var(--signal-ink); color: var(--signal); }
 
+/* The AR button, always in view, and its sheet. */
+.wf-ar-launch { position: absolute; z-index: 26; right: 20px; bottom: 96px; display: flex; align-items: center; gap: 10px; height: 44px;
+  padding: 0 16px 0 6px; border: 0; border-radius: 999px; background: var(--signal); color: var(--signal-ink); cursor: pointer;
+  font: 700 15px/1 var(--font-sign); letter-spacing: 0.04em; box-shadow: var(--shadow); animation: wf-ar-pulse 2.6s ease-out infinite; }
+.wf-ar-launch-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--signal-ink); color: var(--signal);
+  font: 800 13px/1 var(--font-sign); letter-spacing: 0.06em; }
+.wf-ar-launch:hover { background: var(--accent-hover); }
+@keyframes wf-ar-pulse { 0% { box-shadow: var(--shadow), 0 0 0 0 rgba(255, 212, 0, 0.55); } 70%, 100% { box-shadow: var(--shadow), 0 0 0 14px rgba(255, 212, 0, 0); } }
+#app.wf-boot .wf-ar-launch, #app.wf-dollhouse .wf-ar-launch, #app.wf-studio-on .wf-ar-launch, html.ar-active .wf-ar-launch { display: none; }
+.wf-ar-sheet { position: absolute; z-index: 40; right: 20px; bottom: 150px; width: min(380px, calc(100vw - 24px)); max-height: min(70vh, 560px); overflow: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--plate-radius); background: var(--ink); color: var(--paper);
+  box-shadow: 0 0 0 1px var(--ink-line), var(--shadow); font-family: var(--font-ui); }
+.wf-ar-sheet[hidden] { display: none; }
+.wf-ar-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.wf-ar-sheet-kicker { display: block; font: 600 11px/1.2 var(--font-sign); letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-soft); }
+.wf-ar-sheet-title { display: block; margin-top: 4px; font: 700 24px/1.05 var(--font-sign); color: var(--signal); }
+.wf-ar-sheet-about, .wf-ar-sheet-tip { margin: 0; font: 400 14px/1.4 var(--font-ui); color: var(--paper); }
+.wf-ar-sheet-tip { color: var(--paper-soft); font-size: 13px; }
+.wf-ar-sheet-link { display: flex; flex-direction: column; gap: 8px; }
+.wf-ar-sheet-link code { padding: 8px 10px; border-radius: var(--control-radius); background: var(--ink-raised); font: 500 12.5px/1.35 ui-monospace, monospace; word-break: break-all; }
+.wf-ar-sheet-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.wf-ar-sheet-place { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px;
+  border: 0; border-radius: var(--control-radius); background: var(--ink-raised); color: var(--paper); text-align: left; cursor: pointer; font: 600 15px/1.2 var(--font-ui); }
+.wf-ar-sheet-place:hover:not(:disabled) { background: var(--signal); color: var(--signal-ink); }
+.wf-ar-sheet-place:disabled { cursor: default; opacity: 0.7; }
+.wf-ar-sheet-distance { font: 600 13px/1 var(--font-sign); color: var(--paper-soft); font-variant-numeric: tabular-nums; }
+.wf-ar-sheet-place:hover:not(:disabled) .wf-ar-sheet-distance { color: var(--signal-ink); }
+@media (max-width: 600px) {
+  .wf-ar-launch { top: calc(max(10px, env(safe-area-inset-top)) + 96px); right: 12px; bottom: auto; height: 40px; padding-right: 6px; }
+  .wf-ar-launch-text { display: none; }
+  .wf-ar-sheet { left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: auto; max-height: 68vh; }
+}
+@media (prefers-reduced-motion: reduce) { .wf-ar-launch { animation: none; } }
+
 @media (prefers-reduced-motion: reduce) {
   .wf-fade, .wf-label, .wf-hint, #loading-progress { transition: none; }
 }

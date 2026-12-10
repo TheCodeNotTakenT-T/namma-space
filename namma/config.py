@@ -27,6 +27,9 @@ class FramesConfig:
 class SfmConfig:
     features: str = "auto"       # "auto": SIFT (most precise poses), then ALIKED + LightGlue on the GPU if SIFT leaves
                                  # over 10% of the frames unplaced; "aliked": learned first; "sift": SIFT only
+    aliked_first_frames: int = 2500  # "auto" with at least this many frames tries ALIKED first: on long walks SIFT
+                                 # tends to leave frames unplaced, and the second solve then doubles the time (house
+                                 # walk, 9-10 Dec: SIFT 73% then ALIKED 100%, 6.5 h for both). 0 = always SIFT first
     max_keypoints: int = 4096    # ALIKED keypoints per frame
     feature_long_side: int = 1600  # ALIKED runs on the frame scaled to this long side
     match_overlap: int = 12      # GPU matching (ALIKED, or SIFT on the GPU): each frame with this many next frames
@@ -82,7 +85,7 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("train", "erank_lambda"): 0.01, ("train", "carve_radius"): 0.25, ("train", "carve_every"): 500,
                   ("priors", "fallback_model"): "Ruicheng/moge-2-vitl-normal", ("priors", "refine_steps"): 3,
                   ("mesh", "edge_filter"): 0.04, ("mesh", "fill_from_priors"): True, ("mesh", "gpu"): True,
-                  ("sfm", "features"): "auto", ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
+                  ("sfm", "features"): "auto", ("sfm", "aliked_first_frames"): 0, ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,
                   ("sfm", "sift_matcher"): "auto", ("mesh", "large_extent"): 10.0, ("mesh", "large_max_voxel"): 0.06,
                   ("mesh", "large_max_depth"): 6.0, ("mesh", "trunc_metres"): 0.08, ("train", "collapse_drop"): 1.5,

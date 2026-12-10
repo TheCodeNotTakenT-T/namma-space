@@ -341,6 +341,9 @@ def run(ws, cfg):
     # 22.7 dB with ALIKED + LightGlue, whose keypoints are found on a smaller image); the learned features are the
     # rescue when SIFT leaves frames unplaced, as on plain walls and long corridors.
     plan = {"sift": ["sift"], "aliked": ["aliked", "sift"], "auto": ["sift", "aliked"]}[sc.features]
+    if sc.features == "auto" and sc.aliked_first_frames and len(names) >= sc.aliked_first_frames:
+        plan = ["aliked", "sift"]  # a long walk: the learned features first, SIFT only if they leave frames unplaced
+        ws.log(f"{len(names)} frames: trying learned (ALIKED) features first")
     attempts, current = {}, None  # current: whose database and models sit at sfm/database.db, sfm/global, ...
     for kind in plan:
         if attempts and max(a[3]["fraction"] for a in attempts.values()) >= sc.warn_registered:

@@ -157,7 +157,12 @@ cuda_environment() {
         fi
     fi
     ram_jobs=$(( ram_kib / 6291456 ))
-    export MAX_JOBS="${MAX_JOBS:-$(( ram_jobs < cpus ? (ram_jobs > 0 ? ram_jobs : 1) : cpus ))}"
+    local jobs=$(( ram_jobs < cpus ? (ram_jobs > 0 ? ram_jobs : 1) : cpus ))
+    # molab exposes neither cgroup file and shows a large host (11 Dec: MAX_JOBS came out 20 on a 4-CPU sandbox, and
+    # three sandboxes compiling gsplat from source were reclaimed at this step). So at most 4 jobs unless MAX_JOBS is
+    # set: on a 4-CPU quota more jobs only multiply memory, and a big machine can pass MAX_JOBS=16.
+    (( jobs > 4 )) && jobs=4
+    export MAX_JOBS="${MAX_JOBS:-$jobs}"
     if [[ -z "${TORCH_CUDA_ARCH_LIST:-}" ]]; then
         TORCH_CUDA_ARCH_LIST="$("$VENV_PY" -c 'import torch; print("%d.%d" % torch.cuda.get_device_capability())')"
     fi

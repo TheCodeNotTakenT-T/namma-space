@@ -75,8 +75,10 @@ Cloudflare account for the live link.
 
 1. **Film** following [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md): slow, at eye level, exposure locked, loop
    closed. Put the videos in one Drive folder, named in walking order (`01_hall.mp4`, `02_room.mp4`).
-2. **Open the studio:** on molab, *Import notebook* → [`notebooks/namma_space.py`](notebooks/namma_space.py)
-   (or the raw GitHub link to it), and choose a **GPU** machine. It fetches the code from this repository by itself.
+2. **Open the studio:** on molab, *Import notebook* → *From GitHub* →
+   `https://github.com/TheCodeNotTakenT-T/namma-space/blob/round2/notebooks/namma_space.py`. In the notebook's
+   compute menu (top right) pick the **GPU** and *Apply and restart*, then open it as an app (*Run as app*, or `/app`
+   after its address), in one tab only. It fetches the code from this repository by itself.
 3. **01 Engine:** **Connect Google Drive** and paste back the code Google shows. The engine installs itself: about
    10 minutes when an earlier session saved its compiled builds on Drive, about an hour the very first time.
 4. **02 Footage:** type the Drive folder, press **Find videos**, name the space.

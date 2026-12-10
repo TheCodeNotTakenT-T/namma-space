@@ -43,10 +43,15 @@ unjoined clips while you can still film again.
 
 ## 3. Build with the studio on molab
 
-**Start.** On molab: *Import notebook* → `notebooks/namma_space.py` from this repository → open it → choose a
-GPU machine (top right). The notebook's first cell clones this repository's `round2` branch into
+**Start.** On molab: *Import notebook* → *From GitHub* → paste
+`https://github.com/TheCodeNotTakenT-T/namma-space/blob/round2/notebooks/namma_space.py` → *Download*. In the new
+notebook open the compute menu (top right, "4 CPU · 32 GiB"), pick the RTX Pro 6000 GPU and *Apply and restart*.
+If the cells stay grey, reload the page once. The notebook's first cell clones this repository's `round2` branch into
 `/opt/namma-space` (a `namma-space.bundle` uploaded next to the notebook wins, for code not on GitHub yet).
-*Run as app* shows the studio alone, without code.
+**Use the studio as an app:** *Run as app* in the notebook's menu, or add `/app` to its address
+(`https://molab.marimo.io/notebooks/<id>/app`). The app view shows the studio alone and its buttons work reliably;
+in the code editor some buttons do nothing. **Keep the studio open in one browser tab only:** a second tab on the
+same notebook makes the first one read-only, and molab answers clicks there with "Failed update value".
 
 **01 Engine.**
 - Press **Connect Google Drive**, sign in in the tab that opens, paste the code Google shows, press **Connect**.
@@ -147,6 +152,7 @@ bash build_space.sh 01_entrance.mp4 02_hall.mp4 --title "Library"  # or the file
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | The molab notebook page is grey, "Kernel not found", "Something went wrong", cells stay *queued* | molab's page or session is stuck | Reload once ("Try again", then "Take over" if asked). If it keeps happening, **Duplicate** the notebook from *Your notebooks* (⋯ menu) and use the copy. Then shut the old one down (⋯ → Shutdown) so two machines don't compete. |
+| "Failed update value", or a button that does nothing | the same notebook is open in two tabs (or in the editor and the app view at once) | Close the other tabs and reload the app view (`…/app`). |
 | A fresh session, `/opt` empty | molab reclaimed the machine | Open the notebook, connect Drive: the remembered build resumes. With nobody at the studio, `scripts/molab_recover.sh` does the same. |
 | The machine is reclaimed during the cameras stage | memory: COLMAP's CPU matcher on a GPU-less path | Make sure `sfm.sift_matcher` is `"auto"` or `"gpu"` (the default since 10 Dec). |
 | "Smoke test failed, full run not started" | the first 20 s could not get through the pipeline | Read `logs/` of the `-smoke` job; usually a broken or HDR video, or the engine not ready. |

@@ -44,8 +44,10 @@ class SfmConfig:
                                  # loop_detection); "gpu": COLMAP's matching rule (nearest descriptor, ratio 0.8, angle
                                  # 0.7, both ways) on the GPU for match_overlap walk neighbours and `retrieval` DINOv2
                                  # look-alikes, then pycolmap's check with fewer RANSAC trials (namma.matching); "auto":
-                                 # the GPU above incremental_max_frames frames. COLMAP's way, 8,585 frames on molab's
-                                 # 4 CPU cores meant ~300k pairs at 0.6-1.7 s of CPU each (29 Nov)
+                                 # the GPU whenever CUDA is there (10 Dec: COLMAP's CPU matcher passed 50 GB on a 7-min
+                                 # video and molab reclaimed the sandbox), COLMAP's CPU matcher only without a GPU.
+                                 # COLMAP's way, 8,585 frames on molab's 4 CPU cores meant ~300k pairs at 0.6-1.7 s of
+                                 # CPU each (29 Nov)
     vocab_tree_url: str = ("https://github.com/colmap/colmap/releases/download/3.11.1/"
                            "vocab_tree_faiss_flickr100K_words256K.bin")
     mapper: str = "auto"         # auto = global, then incremental if registration is low

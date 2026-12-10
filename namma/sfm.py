@@ -147,7 +147,10 @@ def _sift(ws, sc, db, images, names, videos):
     seconds_features = round(time.time() - started, 1)
 
     from namma import matching as learned
-    gpu = sc.sift_matcher == "gpu" or (sc.sift_matcher == "auto" and len(names) > sc.incremental_max_frames)
+    # "auto" = the GPU whenever there is one: COLMAP's CPU sequential matcher (guided, loop detection) climbed past
+    # 50 GB on a 7-min hall video on molab (10 Dec) and the sandbox was reclaimed three times; the GPU path stayed ~5 GB.
+    gpu = sc.sift_matcher == "gpu" or (sc.sift_matcher == "auto" and (
+        len(names) > sc.incremental_max_frames or learned.cuda_available()))
     if gpu and not learned.cuda_available():
         ws.log("WARNING no CUDA GPU for SIFT matching: COLMAP's CPU matcher instead (hours for a long walk)")
         gpu = False

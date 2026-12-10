@@ -205,7 +205,8 @@ def run(job_dir, until=None):
     try:
         for name in STAGES:
             settings = cfg.stage_hash(*SECTIONS[name])
-            if name == "site":  # a newer web viewer remakes the website
+            if name == "site":  # a newer web viewer (rebuilt here when the code changed) remakes the website
+                site.ensure_viewer(ws)
                 settings += "-" + site.viewer_build()
             if ws.is_done(name, settings) and not _broken_solve(ws, name):
                 ws.log(f"{name}: already done, skipping")

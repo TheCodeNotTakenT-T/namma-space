@@ -20,11 +20,11 @@ VIEWER = REPO / "viewer"
 VENV_BIN = REPO / ".venv" / "bin"  # node and npm come from nodejs-wheel in the GPU venv
 
 
-def _run(ws, *cmd, stdin=None):
+def _run(ws, *cmd, stdin=None, cwd=None):
     """Run one tool with the venv's node on PATH; its output goes to logs/site.log. Returns stdout."""
     env = {**os.environ, "PATH": os.pathsep.join((str(VENV_BIN), os.environ.get("PATH", ""))),
            "NODE_OPTIONS": "--max-old-space-size=16384"}  # a large space's model is a few GB as PLY
-    result = subprocess.run([str(c) for c in cmd], cwd=REPO, env=env, input=stdin, capture_output=True, text=True)
+    result = subprocess.run([str(c) for c in cmd], cwd=cwd or REPO, env=env, input=stdin, capture_output=True, text=True)
     with open(ws.logs / "site.log", "a") as log:
         log.write(f"$ {' '.join(map(str, cmd))}\n{result.stdout}{result.stderr}\n")
     if result.returncode:
@@ -61,7 +61,31 @@ def add_places(ws, venue_text):
     return {"places": pois, "zones": zones, "zip": str(zip_site(ws))}
 
 
+def viewer_source():
+    """The git tree id of viewer/ (as molab_setup.sh stamps it into dist/.namma-source), or None outside git."""
+    result = subprocess.run(["git", "-C", str(REPO), "rev-parse", "-q", "--verify", "HEAD:viewer"],
+                            capture_output=True, text=True)
+    return result.stdout.strip() or None
+
+
+def ensure_viewer(ws):
+    """Rebuild the web viewer when the code changed since it was built. 10 Dec: Ghar v3 went out with a viewer built
+    before the eye-height range was widened, and the live site refused its own walking setup ("Invalid saved eye
+    height"); pulling new code does not rebuild dist/, and this stage only checked that dist/ existed."""
+    stamp, want = VIEWER / "dist" / ".namma-source", viewer_source()
+    built = (VIEWER / "dist" / "aholo" / "index.html").exists()
+    if built and (want is None or (stamp.exists() and stamp.read_text().strip() == want)):
+        return False
+    ws.status(message="Building the web viewer for this code")
+    if not (VIEWER / "node_modules").exists():
+        _run(ws, "npm", "ci", "--no-audit", "--no-fund", cwd=VIEWER)
+    _run(ws, "npm", "run", "build", cwd=VIEWER)
+    stamp.write_text(want or "unknown")
+    return True
+
+
 def run(ws, cfg):
+    ensure_viewer(ws)
     if not (VIEWER / "dist" / "aholo" / "index.html").exists():
         raise RuntimeError("The web viewer is not built: run molab_setup.sh (step 'viewer')")
     # The exported result as the importer takes it: one zip, or its parts manifest when it was split.

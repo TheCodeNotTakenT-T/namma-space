@@ -63,10 +63,18 @@ export function createAR({ app, toast, onClose = () => {} }) {
   root.append(video, arrow, sign, h('div', { class: 'wf-ar-bottom' }, note, h('div', { class: 'wf-ar-actions' }, primary, turnButton, realign, exit), badge));
   app.append(root);
 
+  // Called every frame: touch the DOM only when the sign's text changes (rebuilding it each frame cost a slow phone).
+  let shown = '';
   function showSign(g, destination) {
-    signIcon.innerHTML = icon(g.arrived ? 'arrive' : g.next?.type ?? 'straight', 34);
-    signStep.textContent = g.arrived ? 'You have arrived' : `${stepLabel(g.next)}${g.next && g.next.type !== 'arrive' ? ` in ${formatDistance(g.toNext)}` : ''}`;
-    signLeft.textContent = g.arrived ? destination : `to ${destination} · ${formatDistance(g.remaining)}`;
+    const kind = g.arrived ? 'arrive' : g.next?.type ?? 'straight';
+    const step = g.arrived ? 'You have arrived' : `${stepLabel(g.next)}${g.next && g.next.type !== 'arrive' ? ` in ${formatDistance(g.toNext)}` : ''}`;
+    const left = g.arrived ? destination : `to ${destination} · ${formatDistance(g.remaining)}`;
+    const key = `${kind}|${step}|${left}`;
+    if (key === shown) return;
+    shown = key;
+    signIcon.innerHTML = icon(kind, 34);
+    signStep.textContent = step;
+    signLeft.textContent = left;
   }
 
   /**
@@ -77,7 +85,8 @@ export function createAR({ app, toast, onClose = () => {} }) {
     const which = await mode;
     if (!which) { toast('This device cannot show directions in AR.'); return false; }
     close();
-    root.hidden = false; root.dataset.mode = which;
+    root.hidden = false; root.dataset.mode = which; shown = '';
+    document.documentElement.classList.add('ar-active');   // the viewer stops drawing the scan (index.ts)
     badge.textContent = which === 'xr' ? 'True AR · arrows on the floor' : 'Camera AR · compass arrow';
     showSign(guidance(route.points, route.steps, 0), route.destination);
     primary.hidden = true;
@@ -96,6 +105,7 @@ export function createAR({ app, toast, onClose = () => {} }) {
     const end = session; session = null;
     if (end) end();
     root.hidden = true; arrow.hidden = true; video.srcObject = null;
+    document.documentElement.classList.remove('ar-active');
     turnButton.hidden = true; realign.hidden = true;
     onClose();
   }

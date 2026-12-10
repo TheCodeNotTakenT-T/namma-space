@@ -13,6 +13,9 @@ import { dominantAngle } from '../../src/room.js';
 import { h, icon } from './dom.js';
 
 const RADAR = { width: 248, height: 176, scale: 22, centreY: 0.66 };   // scale: pixels per metre
+// Phones (10 Dec): the full radar plus its strip covered a third of a phone screen and sat under the thumb stick.
+const RADAR_DESKTOP = { width: 248, height: 176, scale: 22 }, RADAR_PHONE = { width: 148, height: 112, scale: 14 };
+const phoneWidth = () => window.innerWidth < 600;
 const OVERVIEW = { width: 760, height: 520 };
 const INK = '#16181c', FLOOR = '#565b64', FLOOR_EDGE = '#9096a1', SIGNAL = '#ffd400', PAPER = '#f4f2ec';
 
@@ -89,6 +92,14 @@ export function createMinimap({ app, onPickPlace, onPickFloor }) {
     ctx.restore();
   }
 
+  /** Radar size for the screen: compact on phones. */
+  function fitRadar() {
+    Object.assign(RADAR, phoneWidth() ? RADAR_PHONE : RADAR_DESKTOP);
+    radar.classList.toggle('compact', phoneWidth());
+    size(radarCanvas, RADAR.width, RADAR.height);
+  }
+  window.addEventListener('resize', () => { if (walkable) { fitRadar(); draw(); } });
+
   function drawRadar() {
     if (!walkable || !player || radar.hidden) return;
     const ctx = radarCanvas.getContext('2d'), { width, height, scale } = RADAR, k = ratio();
@@ -100,9 +111,10 @@ export function createMinimap({ app, onPickPlace, onPickFloor }) {
     ctx.setTransform(k, 0, 0, k, 0, 0);
 
     // Sight cone, then places, then you.
-    const cone = ctx.createRadialGradient(cx, cy, 4, cx, cy, 70);
+    const coneReach = Math.min(70, height * 0.6);
+    const cone = ctx.createRadialGradient(cx, cy, 4, cx, cy, coneReach);
     cone.addColorStop(0, 'rgba(244, 242, 236, 0.22)'); cone.addColorStop(1, 'rgba(244, 242, 236, 0)');
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, 70, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6); ctx.closePath(); ctx.fillStyle = cone; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, coneReach, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6); ctx.closePath(); ctx.fillStyle = cone; ctx.fill();
     for (const poi of pois) {
       const [x, y] = view.toScreen(poi.x, poi.z);
       if (x > -6 && x < width + 6 && y > -6 && y < height + 6) blip(ctx, x, y, { active: poi.id === selected });
@@ -217,7 +229,7 @@ export function createMinimap({ app, onPickPlace, onPickFloor }) {
         floorPath.closePath();
       }
       for (const [ax, az, bx, bz] of edges) { edgePath.moveTo(ax, az); edgePath.lineTo(bx, bz); }
-      size(radarCanvas, RADAR.width, RADAR.height);
+      fitRadar();
       radar.hidden = false; fit = null;
       draw();
     },

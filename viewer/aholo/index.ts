@@ -71,7 +71,11 @@ let wayfinding: ReturnType<typeof createWayfinding>;
 const editKey = new URLSearchParams(location.hash.slice(1)).get('key');
 const studioAllowed = import.meta.env.DEV || new URLSearchParams(location.search).has('studio') || Boolean(editKey);
 const resolutionBudget = new ResolutionBudget();
-let performanceMode = 'native';
+// Phones: splats at the full device pixel ratio (often 3x) made the Ghar scan crawl on a phone browser (10 Dec), so
+// touch devices start in Auto (CSS-pixel resolution, lowered further when frames run late).
+const touchDevice = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+let performanceMode = touchDevice ? 'auto' : 'native';
+if (touchDevice) resolutionBudget.reset(.75);
 const motionSamples: number[] = [];
 const submitSamples: number[] = [];
 function applyResolution() {
@@ -374,6 +378,13 @@ function setupViewer() {
     let frameIntervals: number[] = [];
 
     function renderLoop(now: number) {
+        // While AR directions are open the camera view covers the scan: drawing millions of splats behind it froze a
+        // phone (10 Dec). Skip all scene work until AR closes.
+        if (document.documentElement.classList.contains('ar-active')) {
+            lastTime = now; needsRender = true;
+            requestAnimationFrame(renderLoop);
+            return;
+        }
         const interval = now - lastTime;
         const delta = Math.min(interval / 1000, 0.1);
         lastTime = now;
@@ -458,7 +469,9 @@ function setupUI() {
         const link=document.createElement('a');link.href=url;link.download='namma-performance.json';link.click();
         setTimeout(()=>URL.revokeObjectURL(url),1000);
     });
-    document.getElementById('performance-mode')?.addEventListener('change', (event) => {
+    const modeSelect = document.getElementById('performance-mode') as HTMLSelectElement | null;
+    if (modeSelect) modeSelect.value = performanceMode;   // phones start in Auto
+    modeSelect?.addEventListener('change', (event) => {
         performanceMode = (event.target as HTMLSelectElement).value;
         motionSamples.length=0;submitSamples.length=0;
         resolutionBudget.reset(); applyResolution();

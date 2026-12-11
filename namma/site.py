@@ -116,6 +116,9 @@ def run(ws, cfg):
         walking = None
         warnings.append(f"No walking entrance could be derived ({error}); the site opens for free flight only.")
         ws.log("WARNING " + warnings[-1])
+    found = ws.root / "places" / "venue.json"  # namma.places: packaged as the site's starting places (validated there)
+    if found.exists() and json.loads(found.read_text()).get("pois"):
+        shutil.copy2(found, scene.parent / "venue.json")
     ws.status(message="Writing the website")
     _run(ws, "node", VIEWER / "scripts" / "package-aholo-scene.mjs", "--scene", scene, "--library", work / "scene-library",
          "--output", site, "--output-root", ws.root, *(["--setup", work / "walking-setup.json"] if walking else ["--inspection"]))

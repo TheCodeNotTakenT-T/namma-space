@@ -28,7 +28,7 @@ from namma.workspace import read_json
 REPO = Path(__file__).resolve().parents[1]
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts", ".m2ts", ".3gp"}
 STATIONS = {"frames": "frames", "sfm": "cameras", "priors": "depth", "train": "splats", "mesh": "collision",
-            "export": "result", "site": "website"}
+            "export": "result", "places": "places", "site": "website"}
 TESTED_GPU_GIB = 96  # every full build so far ran on molab's RTX PRO 6000
 POLL = 5.0           # seconds between looks at a running job's status.json
 
@@ -130,7 +130,7 @@ def failed(out, job, headline):
 def summary(out, job, record=None):
     """The finished space: its scores, where the website is, how to look at it, and its live link."""
     job = Path(job)
-    metrics = {s: (read_json(job / "stages" / f"{s}.json") or {}).get("metrics", {}) for s in ("sfm", "train", "mesh", "site")}
+    metrics = {s: (read_json(job / "stages" / f"{s}.json") or {}).get("metrics", {}) for s in ("sfm", "train", "mesh", "places", "site")}
     train, site = metrics["train"], metrics["site"]
     walking = site.get("walking") or {}
     out("")
@@ -145,6 +145,8 @@ def summary(out, job, record=None):
     if coverage:  # namma.mesh.surround_coverage: what the score cannot see
         out(f"  the space fills {coverage.get('on_path', 0):.0%} of views along the filmed path and "
             f"{coverage.get('surround', 0):.0%} of views turned away from it")
+    if metrics["places"].get("places"):
+        out(f"  {metrics['places']['places']} places found automatically (rename or delete them in the editor)")
     if walking:
         out(f"  walkable floor: {walking.get('walkableSquareMetres', 0):,} m² (scale estimated from "
             f"{walking.get('scaleSource', 'the depth model')}; not surveyed)")

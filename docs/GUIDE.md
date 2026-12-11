@@ -120,11 +120,14 @@ bash build_space.sh 01_entrance.mp4 02_hall.mp4 --title "Library"  # or the file
    - does it open at a sensible spot and height;
    - can you walk through doorways;
    - are walls solid?
-4. **Tag places:**
+4. **Check the places found automatically:** the build already labelled what it recognised (doors, boards, stairs,
+   washrooms, water, extinguishers...), each seen in at least 3 frames. In the editor, rename them ("Door 2" →
+   "Room 204"), move or delete them; `places/detections.json` in the job says which frame saw each one best.
+5. **Tag places:**
    - editor link → **Tag places** → click a spot (place) or the corners of an area (zone) → name it → **Save**;
    - visitors see the places within a minute;
    - places drive search, routes and the AR sheet's list of destinations.
-5. **Try it on a phone:** the yellow **AR** button opens a sheet that says what this phone can do (True AR, Camera
+6. **Try it on a phone:** the yellow **AR** button opens a sheet that says what this phone can do (True AR, Camera
    AR, or "open on your phone"), lists the places nearest first, and starts directions.
 
 ## 6. Rebuild, retune, republish
@@ -140,6 +143,7 @@ bash build_space.sh 01_entrance.mp4 02_hall.mp4 --title "Library"  # or the file
   | `{"train": {"appearance": true}}` | footage whose brightness jumps (exposure was not locked) |
   | `{"sfm": {"features": "aliked"}}` | plain walls or long corridors where SIFT leaves frames unplaced |
   | `{"frames": {"start_s": 5, "end_s": 300}}` | trim a single video |
+  | `{"places": {"enabled": false}}` | no automatic places (`places.threshold`, `min_views` tune how strict it is) |
   | `{"mesh": {"path_corridor": 0.5}}` | a narrow passage that should be walkable |
 
 - **New viewer, same model:** rebuilding a finished job reruns only the `site` stage (seconds), because the site's

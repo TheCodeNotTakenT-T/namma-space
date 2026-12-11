@@ -245,12 +245,24 @@ class MeshConfig:
 
 
 @dataclass
+class PlacesConfig:
+    enabled: bool = True         # find places automatically (namma.places): doors, boards, stairs, water, washrooms...
+    model: str = "google/owlv2-base-patch16-ensemble"   # OWLv2 open-vocabulary detector (Apache-2.0)
+    threshold: float = 0.3       # detection score a box needs
+    max_views: int = 300         # frames looked at, evenly along the walk
+    min_views: int = 3           # a place must be seen in this many different frames (one-frame false alarms never count)
+    max_places: int = 40
+    max_distance: float = 8.0    # metres from the camera; farther detections are too uncertain to place
+
+
+@dataclass
 class Config:
     frames: FramesConfig = field(default_factory=FramesConfig)
     sfm: SfmConfig = field(default_factory=SfmConfig)
     priors: PriorsConfig = field(default_factory=PriorsConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     mesh: MeshConfig = field(default_factory=MeshConfig)
+    places: PlacesConfig = field(default_factory=PlacesConfig)
 
     def to_dict(self):
         return dataclasses.asdict(self)
@@ -309,4 +321,5 @@ def smoke_config():
     cfg.mesh.voxel = 0.04
     cfg.mesh.max_views = 60
     cfg.mesh.target_triangles = 50_000
+    cfg.places.max_views = 20
     return cfg

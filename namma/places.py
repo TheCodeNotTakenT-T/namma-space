@@ -1,0 +1,317 @@
+"""Places found automatically: open-vocabulary object detection on the keyframes, lifted to 3D and agreed across views.
+
+1. Up to `places.max_views` frames, evenly along the walk, go through OWLv2 (google/owlv2-base-patch16-ensemble,
+   Apache-2.0, via transformers) with a fixed vocabulary of things people look for indoors: doors and exit signs,
+   boards and screens, stairs and lifts, washrooms, water, fire extinguishers, sofas, desks... (VOCABULARY). Each
+   phrase belongs to one class, and each class to one of the viewer's place kinds (viewer/src/venue.js CATEGORIES).
+2. Each detection becomes a 3D point: the ray through the middle of its box, at the depth MoGe measured there
+   (the frame's metric depth prior, aligned to the camera solve by the priors stage), or where the ray meets the
+   collision mesh when the frame has no prior. Points are in the reconstruction's own coordinates, the ones the
+   website's places use (venue.js COORDINATE_SPACE 'raw-ply-v1'): the exported splats and room.glb share them.
+3. Detections of one class are grouped in 3D (within the class's merge radius). A group becomes a place only when at
+   least `places.min_views` different frames saw it, so a one-frame false alarm never becomes a place. Classes that
+   come in rows (chairs, benches, desks) are kept only when there are few of them; a classroom does not need 40
+   "Bench" labels. Places of the same kind standing in the same spot (a whiteboard seen as a screen) are merged.
+4. The places are written as a venue document (places/venue.json), which the website stage packages. They appear
+   in search, on the map, as labels and in directions straight away; in the editor they can be renamed, moved or
+   deleted like hand-tagged ones (their description says they were found automatically).
+
+Nothing here may fail the build: any error leaves an empty venue and a warning.
+"""
+import json
+import math
+import re
+import time
+import unicodedata
+from dataclasses import dataclass, field
+
+import numpy as np
+
+MODEL = "google/owlv2-base-patch16-ensemble"
+
+# class -> (display name, venue category, merge radius in metres, phrases, comes-in-rows)
+VOCABULARY = {
+    "door": ("Door", "entrance", 0.8, ["a door", "a doorway"], False),
+    "exit-sign": ("Exit sign", "entrance", 0.6, ["an exit sign"], False),
+    "whiteboard": ("Whiteboard", "display", 1.2, ["a whiteboard"], False),
+    "blackboard": ("Blackboard", "display", 1.2, ["a blackboard", "a chalkboard"], False),
+    "screen": ("Projector screen", "display", 1.2, ["a projector screen"], False),
+    "projector": ("Projector", "display", 0.6, ["a ceiling-mounted projector"], False),
+    "tv": ("TV", "display", 0.8, ["a television", "a wall-mounted TV"], False),
+    "notice-board": ("Notice board", "display", 0.8, ["a notice board", "a bulletin board"], False),
+    "clock": ("Clock", "info", 0.5, ["a wall clock"], False),
+    "stairs": ("Stairs", "stairs", 1.5, ["a staircase", "stairs"], False),
+    "lift": ("Lift", "stairs", 1.0, ["an elevator door"], False),
+    "toilet": ("Toilet", "washroom", 0.8, ["a toilet"], False),
+    "sink": ("Sink", "washroom", 0.6, ["a sink", "a wash basin"], False),
+    "water": ("Water cooler", "food", 0.6, ["a water cooler", "a water dispenser"], False),
+    "fridge": ("Fridge", "food", 0.8, ["a refrigerator"], False),
+    "extinguisher": ("Fire extinguisher", "safety", 0.5, ["a fire extinguisher"], False),
+    "first-aid": ("First aid", "safety", 0.5, ["a first aid box"], False),
+    "sofa": ("Sofa", "seating", 1.0, ["a sofa", "a couch"], True),
+    "table-tennis": ("Table tennis table", "info", 1.5, ["a table tennis table", "a ping pong table"], False),
+    "podium": ("Podium", "desk", 0.8, ["a lectern", "a podium"], False),
+    "desk": ("Desk", "desk", 0.9, ["a desk", "a table"], True),
+    "cupboard": ("Cupboard", "item", 0.8, ["a cupboard", "a bookshelf"], True),
+    "printer": ("Printer", "utility", 0.6, ["a printer"], False),
+    "ac": ("Air conditioner", "utility", 0.8, ["an air conditioner"], False),
+    "bin": ("Dustbin", "utility", 0.5, ["a dustbin", "a trash can"], True),
+}
+ROWS_LIMIT = 3          # a comes-in-rows class with more groups than this is left out
+SAME_SPOT = 0.6         # metres: places of the same kind closer than this are one place
+
+
+@dataclass
+class Detection:
+    cls: str
+    score: float
+    frame: int           # index in the frame list (walk order)
+    point: np.ndarray    # [3] reconstruction coordinates
+    box: list = field(default_factory=list)
+
+
+@dataclass
+class Group:
+    cls: str
+    points: list
+    frames: set
+    scores: list
+    first: int
+    best: Detection
+
+    @property
+    def position(self):
+        return np.median(np.array(self.points), axis=0)
+
+    @property
+    def score(self):
+        return float(np.mean(self.scores))
+
+
+def lift(u, v, K, c2w, depth):
+    """The 3D point at pixel (u, v) and z-depth `depth` (OpenCV camera, c2w 4x4)."""
+    ray = np.linalg.solve(np.asarray(K, float), np.array([u, v, 1.0]))
+    return (np.asarray(c2w, float) @ np.append(ray * depth, 1.0))[:3]
+
+
+def ray(u, v, K, c2w):
+    """Origin and unit direction of the ray through pixel (u, v)."""
+    c2w = np.asarray(c2w, float)
+    d = c2w[:3, :3] @ np.linalg.solve(np.asarray(K, float), np.array([u, v, 1.0]))
+    return c2w[:3, 3], d / np.linalg.norm(d)
+
+
+def box_depth(depth, box, width, height, shrink=0.4):
+    """Median valid depth in the middle of a box (pixel box in a width x height image; depth map of any size)."""
+    if depth is None:
+        return None
+    dh, dw = depth.shape[:2]
+    x0, y0, x1, y1 = box
+    cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) * shrink / 2, (y1 - y0) * shrink / 2
+    sx, sy = dw / width, dh / height
+    i0, i1 = int(max(0, (cy - hh) * sy)), int(min(dh, (cy + hh) * sy + 1))
+    j0, j1 = int(max(0, (cx - hw) * sx)), int(min(dw, (cx + hw) * sx + 1))
+    patch = np.asarray(depth[i0:i1, j0:j1], np.float32)
+    patch = patch[np.isfinite(patch) & (patch > 0)]
+    return float(np.median(patch)) if patch.size >= 4 else None
+
+
+def group(detections, min_views):
+    """Detections of each class grouped in 3D (strongest first, within the class's merge radius); groups seen in at
+    least `min_views` different frames."""
+    groups = []
+    for cls in sorted({d.cls for d in detections}):
+        radius = VOCABULARY[cls][2]
+        mine = []
+        for det in sorted((d for d in detections if d.cls == cls), key=lambda d: -d.score):
+            near = [g for g in mine if np.linalg.norm(g.position - det.point) <= radius]
+            if near:
+                g = min(near, key=lambda g: np.linalg.norm(g.position - det.point))
+                g.points.append(det.point); g.frames.add(det.frame); g.scores.append(det.score)
+                g.first = min(g.first, det.frame)
+            else:
+                mine.append(Group(cls, [det.point], {det.frame}, [det.score], det.frame, det))
+        groups += [g for g in mine if len(g.frames) >= min_views]
+    return groups
+
+
+def choose(groups, max_places):
+    """Leave out crowded row classes, merge same-kind places in one spot, keep the best `max_places`."""
+    counts = {}
+    for g in groups:
+        counts[g.cls] = counts.get(g.cls, 0) + 1
+    kept = [g for g in groups if not (VOCABULARY[g.cls][4] and counts[g.cls] > ROWS_LIMIT)]
+    kept.sort(key=lambda g: (-len(g.frames), -g.score))
+    chosen = []
+    for g in kept:
+        category = VOCABULARY[g.cls][1]
+        if any(VOCABULARY[c.cls][1] == category and np.linalg.norm(c.position - g.position) < SAME_SPOT for c in chosen):
+            continue
+        chosen.append(g)
+    chosen = chosen[:max_places]
+    return sorted(chosen, key=lambda g: (np.mean(sorted(g.frames)), g.first))  # walk order: "Door 1" is passed first
+
+
+def slugify(name, taken):
+    base = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    base = re.sub(r"[^a-z0-9]+", "-", base).strip("-")[:48] or "place"
+    slug, n = base, 2
+    while slug in taken:
+        slug, n = f"{base}-{n}", n + 1
+    taken.add(slug)
+    return slug
+
+
+def to_venue(groups, title):
+    """A venue document (viewer/src/venue.js) holding the chosen groups as points of interest."""
+    per_class = {}
+    for g in groups:
+        per_class[g.cls] = per_class.get(g.cls, 0) + 1
+    seen, taken, pois = {}, set(), []
+    for g in groups:
+        label, category, _, phrases, _ = VOCABULARY[g.cls]
+        seen[g.cls] = seen.get(g.cls, 0) + 1
+        name = f"{label} {seen[g.cls]}" if per_class[g.cls] > 1 else label
+        aliases = sorted({re.sub(r"^(a|an) ", "", p) for p in phrases} - {label.lower()})[:8]
+        pois.append({"id": slugify(name, taken), "name": name, "category": category, "level": "L1",
+                     "aliases": aliases, "position": [round(float(x), 4) for x in g.position],
+                     "description": f"Found automatically: seen in {len(g.frames)} frames of the video."})
+    return {"version": 1, "type": "namma-venue", "coordinateSpace": "raw-ply-v1", "name": title,
+            "levels": [{"id": "L1", "name": "Ground floor"}], "zones": [], "pois": pois, "synonyms": {}}
+
+
+class Detector:
+    """OWLv2 on the GPU (or CPU): frames in, (class, score, box) out."""
+
+    def __init__(self, model=MODEL, device=None):
+        import torch
+        from transformers import Owlv2ForObjectDetection, Owlv2Processor
+        self.torch = torch
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.processor = Owlv2Processor.from_pretrained(model)
+        self.model = Owlv2ForObjectDetection.from_pretrained(model).to(self.device).eval()
+        self.phrases, self.classes = [], []
+        for cls, (_, _, _, phrases, _) in VOCABULARY.items():
+            self.phrases += phrases
+            self.classes += [cls] * len(phrases)
+
+    def __call__(self, rgb, threshold):
+        """rgb: [H, W, 3] uint8. Returns [(class, score, [x0, y0, x1, y1])] in its pixels, one box per class and
+        object (overlapping boxes of one class keep the strongest)."""
+        torch = self.torch
+        h, w = rgb.shape[:2]
+        inputs = self.processor(text=[self.phrases], images=rgb, return_tensors="pt").to(self.device)
+        with torch.no_grad():
+            outputs = self.model(**inputs)
+        # OWLv2 pads the image to a square at the bottom right: boxes scaled to the padded side are in its pixels
+        side = max(h, w)
+        result = self.processor.post_process_object_detection(
+            outputs, threshold=threshold, target_sizes=torch.tensor([[side, side]], device=self.device))[0]
+        found = []
+        for score, label, box in zip(result["scores"].tolist(), result["labels"].tolist(), result["boxes"].tolist()):
+            x0, y0, x1, y1 = max(0.0, box[0]), max(0.0, box[1]), min(float(w), box[2]), min(float(h), box[3])
+            if x1 - x0 < 8 or y1 - y0 < 8:
+                continue
+            found.append((self.classes[label], float(score), [x0, y0, x1, y1]))
+        return suppress(found)
+
+
+def iou(a, b):
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def suppress(found, overlap=0.5):
+    """Per class, drop boxes overlapping a stronger one (several phrases of one class find the same object)."""
+    kept = []
+    for cls, score, box in sorted(found, key=lambda f: -f[1]):
+        if not any(k[0] == cls and iou(k[2], box) > overlap for k in kept):
+            kept.append((cls, score, box))
+    return kept
+
+
+def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
+    """The places stage. Returns (metrics, outputs); never raises for a detection problem."""
+    pc = cfg.places
+    out = ws.root / "places"
+    out.mkdir(parents=True, exist_ok=True)
+    venue_path, detail_path = out / "venue.json", out / "detections.json"
+    title = ws.job.get("title") or ws.job.get("job_id", "Namma Space")
+    started = time.time()
+    if not pc.enabled:
+        venue_path.write_text(json.dumps(to_venue([], title), indent=1))
+        return {"enabled": False, "places": 0}, [venue_path]
+    try:
+        if frames is None:
+            from namma import trainer as T
+            frames, _, _ = T.load_dataset(ws, with_priors=True)
+        if mesh_ray is None:
+            mesh_ray = _mesh_ray(ws)
+        picks = np.unique(np.linspace(0, len(frames) - 1, min(pc.max_views, len(frames))).round().astype(int)) \
+            if frames else np.zeros(0, int)
+        ws.status(stage="places", message="Loading the object detector", progress=None)
+        detector = detector or Detector(pc.model)
+        detections, boxes = [], 0
+        for k, i in enumerate(picks):
+            frame = frames[i]
+            ws.status(stage="places", message=f"Looking for places {k + 1}/{len(picks)}", progress=k / max(len(picks), 1))
+            rgb = frame.image.numpy() if hasattr(frame.image, "numpy") else np.asarray(frame.image)
+            found = detector(rgb, pc.threshold)
+            boxes += len(found)
+            depth = frame.depth if frame.has_depth else None
+            depth = depth.float().numpy() if hasattr(depth, "float") else depth
+            K, c2w = np.asarray(frame.K, float), np.asarray(frame.c2w, float)
+            for cls, score, box in found:
+                u, v = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                z = box_depth(depth, box, frame.width, frame.height)
+                if z is not None:
+                    point = lift(u, v, K, c2w, z)
+                else:
+                    hit = mesh_ray(*ray(u, v, K, c2w)) if mesh_ray else None
+                    if hit is None:
+                        continue
+                    point = np.asarray(hit, float)
+                if np.linalg.norm(point - c2w[:3, 3]) > pc.max_distance:
+                    continue
+                detections.append(Detection(cls, score, int(i), point, box))
+        groups = group(detections, pc.min_views)
+        chosen = choose(groups, pc.max_places)
+        venue = to_venue(chosen, title)
+        venue_path.write_text(json.dumps(venue, indent=1))
+        detail_path.write_text(json.dumps([{"name": p["name"], "class": g.cls, "frames": len(g.frames),
+                                            "score": round(g.score, 3), "best_frame": frames[g.best.frame].name,
+                                            "best_box": [round(x) for x in g.best.box]}
+                                           for p, g in zip(venue["pois"], chosen)], indent=1))
+        found_classes = {}
+        for p in venue["pois"]:
+            found_classes[p["category"]] = found_classes.get(p["category"], 0) + 1
+        ws.log(f"places: {len(picks)} frames, {boxes} boxes, {len(detections)} placed in 3D, {len(groups)} seen in "
+               f">= {pc.min_views} frames, {len(chosen)} places: " + ", ".join(p["name"] for p in venue["pois"]))
+        return {"enabled": True, "frames": int(len(picks)), "boxes": boxes, "detections": len(detections),
+                "groups": len(groups), "places": len(chosen), "by_kind": found_classes,
+                "seconds": round(time.time() - started, 1)}, [venue_path, detail_path]
+    except Exception as error:  # a website without automatic places is still a website
+        ws.log(f"WARNING places: automatic places failed ({type(error).__name__}: {error}); none added")
+        venue_path.write_text(json.dumps(to_venue([], title), indent=1))
+        return {"enabled": True, "places": 0, "error": f"{type(error).__name__}: {error}"[:500],
+                "warnings": ["Places could not be found automatically; tag them in the editor."]}, [venue_path]
+
+
+def _mesh_ray(ws):
+    """First hit of a ray on the collision mesh (mesh/room.glb), or None; None when the mesh cannot be read."""
+    try:
+        import trimesh
+        mesh = trimesh.load(ws.root / "mesh" / "room.glb", force="mesh")
+        caster = mesh.ray
+    except Exception:
+        return None
+
+    def cast(origin, direction):
+        locations, index_ray, _ = caster.intersects_location([origin], [direction], multiple_hits=False)
+        if not len(locations):
+            return None
+        return locations[np.argmin(np.linalg.norm(locations - origin, axis=1))]
+    return cast

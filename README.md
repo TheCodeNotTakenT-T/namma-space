@@ -29,8 +29,14 @@ not different spaces. Every link we published, with what changed each time, is i
 - **You can walk it, not just look at it.** A collision surface is built from the trained model. The walkway under
   the path the phone took is always kept clear, the eye height is the height the phone was held at, and the walk
   starts where the first video started.
+- **Places find themselves.** While the space is built, an open-vocabulary detector (OWLv2) looks through the
+  video for what people search for indoors: doors and exits, boards and screens, stairs and lifts, washrooms,
+  water, fire extinguishers. Each find is placed in 3D from the camera pose and the metric depth, and kept only
+  when at least 3 different frames agree. The space goes online already labelled and searchable; the editor can
+  rename, move or delete any of them. ([How](docs/ARCHITECTURE.md#2-inside-one-build-the-eight-stages))
 - **Wayfinding on top:**
-  - places and zones tagged in the browser and saved live (no rebuild);
+  - places and zones tagged in the browser and saved live (no rebuild), by anyone with the editor link (the
+    **Tag places** button explains how);
   - search that forgives typos and understands other words ("toilet", "where can I sit");
   - routes on a navigation mesh that bend around furniture, with turn-by-turn steps;
   - tours of several stops, ordered by an exact solver;
@@ -52,9 +58,10 @@ flowchart LR
     C --> D["priors<br/>metric depth + scale"]
     D --> E["train<br/>Gaussian splats"]
     E --> F["mesh<br/>collision surface"]
-    F --> G["export + site<br/>web viewer package"]
+    F --> P["places<br/>found automatically"]
+    P --> G["export + site<br/>web viewer package"]
     G --> H["Cloudflare Pages<br/>live link + editor link"]
-    B & C & D & E & F & G -. "verified copies" .-> I[("Google Drive")]
+    B & C & D & E & F & P & G -. "verified copies" .-> I[("Google Drive")]
     I -. "resume after a lost session" .-> B
 ```
 
@@ -133,6 +140,7 @@ settings it was created with, so changing a default only affects new jobs. The s
 | train | the published gsplat MCMC recipe: 1M Gaussians, 20 steps per training frame between 30k and 80k, no extra losses | ties our heavier recipe on the Mip-NeRF 360 room (30.92 dB) and the DL3DV store (27.88 dB), and beats it by 2.8 dB on phone footage, where the extras were unstable |
 | train | collapse rollback, then classic 3DGS if MCMC does not converge, and a 16 dB stop | a 33-min multi-room walk collapsed under MCMC at 15.8 dB; classic 3DGS held 21.5, and 80k steps reached 23.9 |
 | mesh | TSDF of rendered depth on a 2 cm grid, 8 cm surface band, a 35 cm walkway kept clear either side of the filmed path | a thinner band broke walls apart; a shiny floor buried the walkway until the filmed path was cleared |
+| places | OWLv2 (open vocabulary) on up to 300 frames, score 0.3; a place needs 3 different frames; rows of chairs, benches and desks are left out | one-frame false alarms never become places; a classroom does not need 40 "Bench" labels |
 
 Every training run reports **PSNR** of the plain render (what the viewer shows), **colour-matched PSNR** (ignores
 exposure differences), **SSIM** and **LPIPS**, on held-out frames.

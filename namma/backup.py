@@ -35,6 +35,7 @@ STAGE_FILES = {  # what each finished stage contributes to a restore (paths rela
     "priors": ["dataset/sparse", "dataset/priors_scales.json"],  # MoGe maps are recomputed (repair mode)
     "mesh": ["mesh/room.glb"],
     "export": ["export/DOWNLOAD_THIS"],
+    "places": ["places"],
     "site": ["site"],  # site.zip goes to Drive as a plain file for downloading, and is remade from site/
 }
 

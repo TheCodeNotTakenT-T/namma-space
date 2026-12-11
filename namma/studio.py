@@ -19,7 +19,7 @@ from namma.workspace import STAGES, read_json
 # (station, label, the job stages it covers)
 STATIONS = (("footage", "Footage", ()), ("check", "Check", ()), ("frames", "Frames", ("frames",)),
             ("sfm", "Cameras", ("sfm",)), ("priors", "Depth", ("priors",)), ("train", "Splats", ("train",)),
-            ("mesh", "Collision", ("mesh",)), ("site", "Website", ("export", "site")))
+            ("mesh", "Collision", ("mesh",)), ("places", "Places", ("places",)), ("site", "Website", ("export", "site")))
 
 ARROW = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9" fill="none" stroke="currentColor" '
          'stroke-width="2.8" stroke-linecap="square"/></svg>')
@@ -371,6 +371,8 @@ def _station_note(key, metrics):
         return f"{parts}{metrics.get('gaussians', 0) / 1e6:.2f} M · {metrics.get('psnr', 0):.1f} dB"
     if key == "mesh":
         return f"{metrics.get('triangles', 0):,} triangles"
+    if key == "places":
+        return f"{metrics.get('places', 0)} found"
     if key == "site":
         walking = metrics.get("walking")
         return f"{walking['walkableSquareMetres']:,} m² walkable" if walking else "free flight"

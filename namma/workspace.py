@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-STAGES = ("frames", "sfm", "priors", "train", "mesh", "export", "site")
+STAGES = ("frames", "sfm", "priors", "train", "mesh", "export", "places", "site")
 
 
 def write_json(path, data):

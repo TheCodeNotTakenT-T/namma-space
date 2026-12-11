@@ -71,12 +71,13 @@ Everything is uploaded with a checksum check and VERIFIED.json, to `NammaSpaceBa
 | train | the published gsplat MCMC recipe (since 9 Dec): 1M Gaussians, L1+SSIM, sparse start, 20 steps per training frame within 30k-80k, no depth/normal losses, colour maps or pose refinement (each is still a setting), frames read from disk as needed, checkpoints every 2,500 steps, PSNR/SSIM/LPIPS on held-out frames; a collapse rolls back to the best checkpoint, and if MCMC does not converge the stage retrains with classic 3DGS; more than 3,000 frames with cameras spanning more than 25 m train in parts, then merged and trained together; a room or hall is always one model | every checkpoint, the whole-space model, each finished part and the joint model, final model |
 | mesh | TSDF fusion of rendered depth (Open3D 0.19; 2 cm grid and 8 cm surface band on the GPU, CPU fallback), depth priors fill faint walls, edge pixels left out, cleanup, ≤200k triangles, GLB | room.glb |
 | export | `DOWNLOAD_THIS/result-<id>/` zip (parts ≤ 90 MiB) in the desktop importer's format | the files themselves |
+| places | OWLv2 open-vocabulary detection on up to 300 frames, each find lifted to 3D with the frame's MoGe depth (or a ray on the collision mesh), kept when 3 frames agree, written as places (`namma/places.py`) | `places/` |
 | site | the website: compressed splats, collision, automatic walking setup, empty places file, viewer, licences; a newer viewer remakes it | the site, and `site.zip` as a plain file |
 | (publish) | not a stage: after a build with a Cloudflare token, the site goes online (`namma/publish.py`) | `publish.json`: address and editor link |
 
 ## Licences (commercial use)
 
-gsplat (Apache-2.0), pycolmap/COLMAP CPU path (BSD-3; GPU SIFT is never used), LightGlue code and weights
+gsplat (Apache-2.0), OWLv2 weights via transformers (Apache-2.0), pycolmap/COLMAP CPU path (BSD-3; GPU SIFT is never used), LightGlue code and weights
 (Apache-2.0), ALIKED (BSD-3), kornia (Apache-2.0), DINOv2 weights via timm (Apache-2.0), MoGe-2 and MoGe-3 code and weights (MIT), FlexGEMM (MIT),
 PyAV (BSD-3), OpenCV (Apache-2.0), Open3D (MIT), trimesh (MIT), PyTorch (BSD), Node.js via nodejs-wheel (MIT),
 wrangler (MIT or Apache-2.0; a publishing tool, not part of the site). wrangler's local emulator pulls in sharp,

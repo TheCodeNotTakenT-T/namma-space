@@ -23,7 +23,9 @@ from namma.workspace import STAGES, Workspace, sha256_file, write_json
 
 SECTIONS = {"frames": ("frames",), "sfm": ("frames", "sfm"), "priors": ("frames", "sfm", "priors"),
             "train": ("frames", "sfm", "priors", "train"), "mesh": ("frames", "sfm", "priors", "train", "mesh"),
-            "export": ("frames", "sfm", "priors", "train", "mesh"), "site": ("frames", "sfm", "priors", "train", "mesh")}
+            "export": ("frames", "sfm", "priors", "train", "mesh"),
+            "places": ("frames", "sfm", "priors", "train", "mesh", "places"),
+            "site": ("frames", "sfm", "priors", "train", "mesh")}
 
 
 def create_job(job_dir, job_id, title, videos, smoke=False, overrides=None):
@@ -89,7 +91,7 @@ def _classic(cfg):
 
 
 def _stage(ws, cfg, name, repair=False):
-    from namma import export, frames, mesh, priors, sfm, trainer
+    from namma import export, frames, mesh, places, priors, sfm, trainer
     if name == "frames":
         return frames.run(ws, cfg, ws.job["videos"]), [ws.frames / "images", ws.frames / "frame_metrics.csv"]
     if name == "sfm":
@@ -122,6 +124,8 @@ def _stage(ws, cfg, name, repair=False):
         return mesh.run(ws, cfg)
     if name == "export":
         return export.run(ws, cfg)
+    if name == "places":
+        return places.run(ws, cfg)
     if name == "site":
         return site.run(ws, cfg)
     raise KeyError(name)

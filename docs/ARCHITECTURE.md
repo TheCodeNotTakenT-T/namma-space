@@ -5,7 +5,8 @@ diagrams are Mermaid, so GitHub draws them; each one has a short table or list u
 and modules.
 
 - [1. The whole system](#1-the-whole-system)
-- [2. Inside one build: the seven stages](#2-inside-one-build-the-seven-stages)
+- [2. Inside one build: the eight stages](#2-inside-one-build-the-eight-stages)
+- [Places found automatically](#places-found-automatically)
 - [3. Surviving a lost session](#3-surviving-a-lost-session)
 - [4. In the visitor's browser](#4-in-the-visitors-browser)
 - [5. Places saved live](#5-places-saved-live)
@@ -52,7 +53,7 @@ There are two ways in, and both run the same pipeline:
 The pipeline itself (`namma/pipeline.py`) knows nothing about molab, Drive or Cloudflare. It reads `job.json`
 and a videos folder, and writes one job folder.
 
-## 2. Inside one build: the seven stages
+## 2. Inside one build: the eight stages
 
 ```mermaid
 flowchart TB
@@ -63,6 +64,7 @@ flowchart TB
     t["<b>train</b> · namma/trainer.py<br/>gsplat MCMC, 1M Gaussians,<br/>30k-80k steps, held-out scores"]
     m["<b>mesh</b> · namma/mesh.py<br/>TSDF of rendered depth → collision,<br/>walkway kept clear under the filmed path"]
     e["<b>export</b> · namma/export.py<br/>DOWNLOAD_THIS/result-&lt;id&gt;/"]
+    pl["<b>places</b> · namma/places.py<br/>OWLv2 open-vocabulary detection,<br/>lifted to 3D, agreed across views"]
     w["<b>site</b> · namma/site.py<br/>compress splats, find floor + entrance,<br/>package the viewer"]
 
     v --> f -->|"frames/images/*.jpg<br/>frame_metrics.csv"| s
@@ -70,9 +72,35 @@ flowchart TB
     p -->|"dataset/images (2880 px)<br/>priors/ depth + normal maps,<br/>dataset/priors_scales.json"| t
     t -->|"train/ckpt/ checkpoints, splats .ply<br/>metrics: PSNR / SSIM / LPIPS"| m
     m -->|"mesh/room.glb<br/>(≤ 200k triangles)"| e
-    e --> w
+    e --> pl
+    pl -->|"places/venue.json<br/>(doors, boards, stairs, water…)"| w
     w -->|"site/ + site.zip:<br/>scene/preview.spz, collision,<br/>walking setup, venue.json, viewer"| out(["publish"])
 ```
+
+### Places found automatically
+
+```mermaid
+flowchart LR
+    K["keyframes<br/>(up to 300, along the walk)"] --> O["OWLv2 detector<br/>fixed indoor vocabulary:<br/>door, exit sign, whiteboard,<br/>screen, stairs, lift, toilet,<br/>water cooler, extinguisher…"]
+    O -->|"box + class + score ≥ 0.3"| L["lift to 3D:<br/>ray through the box centre<br/>× MoGe-3 metric depth<br/>(or the collision mesh)"]
+    L --> G["group per class<br/>within 0.5-1.5 m"]
+    G -->|"seen in ≥ 3 frames"| C["choose:<br/>drop crowded rows (benches),<br/>merge same kind, same spot,<br/>name in walk order"]
+    C --> V["places/venue.json<br/>search, labels, routes, AR"]
+    V --> E["editor link:<br/>rename, move, delete,<br/>add more by hand"]
+```
+
+- **Detection:** OWLv2 (`google/owlv2-base-patch16-ensemble`, Apache-2.0) is an open-vocabulary detector: it is given
+  phrases ("a door", "a fire extinguisher") instead of a fixed class list, so the vocabulary (`namma/places.py`
+  `VOCABULARY`) maps straight onto the viewer's place kinds (`viewer/src/venue.js` `CATEGORIES`).
+- **Placement:** the 3D point is the box centre at the depth MoGe-3 measured there; that depth is metric and aligned
+  to the camera solve, so places land on the real surface. A frame without depth uses the first hit of the ray on
+  the collision mesh, the same surface a person clicks when tagging by hand.
+- **Agreement:** a place must be seen in at least 3 different frames (`places.min_views`), so a one-frame false
+  alarm never becomes a place. Classes that come in rows (chairs, benches, desks) are kept only when there are
+  three or fewer.
+- **Labelling:** names come from the class ("Door 1", "Door 2" in the order the walk passes them); each place also
+  gets its class's other phrases as search aliases, and a note saying it was found automatically.
+- **Failure:** the stage never fails a build: without the detector the site simply has no automatic places.
 
 Rules every stage follows (`namma/workspace.py`, `namma/pipeline.py`):
 
@@ -189,7 +217,7 @@ sequenceDiagram
 | Where | What |
 | --- | --- |
 | `/opt/namma-space` (molab) or this folder | the code; `.venv` is the GPU environment from `molab_setup.sh` |
-| `/opt/namma-jobs/<job>/` or `spaces/<job>/` | one job: `job.json`, `status.json`, `input/`, `frames/`, `sfm/`, `dataset/`, `priors/`, `train/`, `mesh/`, `export/` (DOWNLOAD_THIS), `site/`, `site.zip`, `stages/` (receipts), `logs/`, `outbox/` (waiting for Drive) |
+| `/opt/namma-jobs/<job>/` or `spaces/<job>/` | one job: `job.json`, `status.json`, `input/`, `frames/`, `sfm/`, `dataset/`, `priors/`, `train/`, `mesh/`, `places/` (found places and what each was seen in), `export/` (DOWNLOAD_THIS), `site/`, `site.zip`, `stages/` (receipts), `logs/`, `outbox/` (waiting for Drive) |
 | Drive `NammaSpaceBackups/<job>/` | verified copies of each stage, numbered entries with `VERIFIED.json`, plus `publish.json` |
 | Drive `NammaSpaceBackups/_settings/` | `last-build.json` (the build to resume), the remembered Cloudflare token |
 | Drive `NammaSpaceBackups/_build-cache/` | compiled gsplat, so the next session's setup skips the hour of compiling |

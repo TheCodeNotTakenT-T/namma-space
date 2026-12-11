@@ -24,7 +24,8 @@ SETTINGS = {"sfm": {"train_long_side": 48, "min_registered": 0.4, "loop_detectio
             "priors": {"enabled": False, "image_long_side": 48, "prior_long_side": 48},
             "train": {"steps": 240, "steps_per_frame": 0, "cap_max": 4000, "part_frames": 30, "checkpoint_every": 80, "preview_every": 80, "normal_start": 40,
                       "sh_degree_interval": 40, "test_every": 8, "min_psnr": 0.0},
-            "mesh": {"render_long_side": 48, "max_views": 16, "voxel": 0.05, "target_triangles": 20000}}
+            "mesh": {"render_long_side": 48, "max_views": 16, "voxel": 0.05, "target_triangles": 20000},
+            "places": {"enabled": False}}  # the detector is tested by tests/test_auto_places.py; no 600 MB download here
 
 
 def child(job, until):
@@ -185,7 +186,7 @@ def main(video, work):
     check(info2["job_id"] == info["job_id"], "the same videos give the same job id")
     restored = backup.restore(info2["job"], f"NammaSpaceBackups/{info['job_id']}", f"local:{drive}")
     print(restored)
-    check({"frames", "sfm", "priors", "train", "mesh", "export", "site"} <= set(restored["restored"]), "restore brought every stage back")
+    check({"frames", "sfm", "priors", "train", "mesh", "export", "places", "site"} <= set(restored["restored"]), "restore brought every stage back")
     check(run_child(info2["job"]) == 0, "restored job reruns")
     log2 = (Workspace(info2["job"]).logs / "pipeline.log").read_text()
     check("train: already done" in log2 and "priors: repair mode" not in log2 or "train: already done" in log2,

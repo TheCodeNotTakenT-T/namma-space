@@ -37,12 +37,13 @@ VOCABULARY = {
     # 11 Dec, first GPU run: without it every ceiling fan in an Indian room became a "Projector" (6 in the classroom,
     # 9 in the common room)
     "fan": ("Fan", None, 1.0, ["a ceiling fan"], True),
+    "smoke-detector": ("Smoke detector", None, 0.5, ["a smoke detector"], True),
     "door": ("Door", "entrance", 0.8, ["a door", "a doorway"], False),
     "exit-sign": ("Exit sign", "entrance", 0.6, ["an exit sign"], False),
     "whiteboard": ("Whiteboard", "display", 1.2, ["a whiteboard"], False),
     "blackboard": ("Blackboard", "display", 1.2, ["a blackboard", "a chalkboard"], False),
     "screen": ("Projector screen", "display", 1.2, ["a projector screen"], False),
-    "projector": ("Projector", "display", 0.6, ["a ceiling-mounted projector"], False),
+    "projector": ("Projector", "display", 0.6, ["a projector", "a video projector"], False),
     "tv": ("TV", "display", 0.8, ["a television", "a wall-mounted TV"], False),
     "notice-board": ("Notice board", "display", 0.8, ["a notice board", "a bulletin board"], False),
     "clock": ("Clock", "info", 0.5, ["a wall clock"], False),
@@ -70,9 +71,10 @@ ROWS_LIMIT = 3          # a comes-in-rows class with more groups than this is le
 # Flat bright rectangles: a dim window scored 0.33 as a whiteboard on the classroom clip (11 Dec), so boards and
 # screens need a clearer score than the general threshold.
 STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notice-board": 0.4,
-          # 11 Dec, classroom and common room: real projectors scored 0.64-0.71; a ceiling fan 0.49 and a round ceiling
-          # fixture 0.45 also came out as projectors, and a bag on a desk as a printer at 0.45
-          "projector": 0.55, "printer": 0.5}
+          # 11 Dec, measured on the found boxes: a real projector scored 0.82 as "a projector"; three ceiling fans seen
+          # from below 0.60-0.66 (and 0.65-0.70 as "a ceiling-mounted projector", now gone), while "a ceiling fan" did
+          # not even make their top six phrases. A bag on a desk came out as a printer at 0.45.
+          "projector": 0.72, "printer": 0.5}
 # Within one class, a group seen in fewer than this share of the frames of the class's best-seen group is a ghost of
 # it (11 Dec: one table tennis table seen in 121 frames also left groups of 4 frames 2 m away).
 RELATIVE_SUPPORT = 0.25

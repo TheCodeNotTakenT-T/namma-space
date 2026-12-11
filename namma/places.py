@@ -69,7 +69,10 @@ VOCABULARY = {
 ROWS_LIMIT = 3          # a comes-in-rows class with more groups than this is left out
 # Flat bright rectangles: a dim window scored 0.33 as a whiteboard on the classroom clip (11 Dec), so boards and
 # screens need a clearer score than the general threshold.
-STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notice-board": 0.4, "projector": 0.4}
+STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notice-board": 0.4,
+          # 11 Dec, classroom and common room: real projectors scored 0.64-0.71; a ceiling fan 0.49 and a round ceiling
+          # fixture 0.45 also came out as projectors, and a bag on a desk as a printer at 0.45
+          "projector": 0.55, "printer": 0.5}
 # Within one class, a group seen in fewer than this share of the frames of the class's best-seen group is a ghost of
 # it (11 Dec: one table tennis table seen in 121 frames also left groups of 4 frames 2 m away).
 RELATIVE_SUPPORT = 0.25
@@ -153,6 +156,21 @@ def group(detections, min_views):
                 g.sizes.append(det.size); g.first = min(g.first, det.frame)
             else:
                 mine.append(Group(cls, [det.point], {det.frame}, [det.score], det.frame, det, [det.size]))
+        merged = True
+        while merged:  # groups that started apart can end up within reach of each other as their medians move
+            merged = False
+            for a in range(len(mine)):
+                for b in range(a + 1, len(mine)):
+                    ga, gb = mine[a], mine[b]
+                    if np.linalg.norm(ga.position - gb.position) <= max(radius, min(3.0, 0.5 * max(ga.size, gb.size))):
+                        ga.points += gb.points; ga.frames |= gb.frames; ga.scores += gb.scores; ga.sizes += gb.sizes
+                        ga.first = min(ga.first, gb.first)
+                        ga.best = ga.best if ga.best.score >= gb.best.score else gb.best
+                        del mine[b]
+                        merged = True
+                        break
+                if merged:
+                    break
         if mine:
             best = max(len(g.frames) for g in mine)
             groups += [g for g in mine if len(g.frames) >= max(min_views, RELATIVE_SUPPORT * best)]
@@ -170,6 +188,11 @@ def choose(groups, max_places):
     for g in kept:
         category = VOCABULARY[g.cls][1]
         if any(VOCABULARY[c.cls][1] == category and np.linalg.norm(c.position - g.position) < SAME_SPOT for c in chosen):
+            continue
+        # a weak find sitting on a much better seen object of another kind is a part of it (11 Dec: the edge of a
+        # table tennis table seen in 181 frames came out as a "Bench" seen in 4)
+        if any(len(c.frames) >= 3 * len(g.frames) and np.linalg.norm(c.position - g.position) < max(SAME_SPOT, 0.5 * c.size)
+               for c in chosen):
             continue
         chosen.append(g)
     chosen = chosen[:max_places]
@@ -288,8 +311,12 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
             depth = frame.depth if frame.has_depth else None
             depth = depth.float().numpy() if hasattr(depth, "float") else depth
             K, c2w = np.asarray(frame.K, float), np.asarray(frame.c2w, float)
+            margin = 0.01 * max(frame.width, frame.height)
             for cls, score, box in found:
                 if score < STRICT.get(cls, 0.0):
+                    continue
+                # cut off by the frame edge: its box centre is not the object's centre (a door seen as a sliver)
+                if box[0] < margin or box[1] < margin or box[2] > frame.width - margin or box[3] > frame.height - margin:
                     continue
                 u, v = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
                 z = box_depth(depth, box, frame.width, frame.height)

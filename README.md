@@ -33,7 +33,9 @@ not different spaces. Every link we published, with what changed each time, is i
   video for what people search for indoors: doors and exits, boards and screens, stairs and lifts, washrooms,
   water, fire extinguishers. Each find is placed in 3D from the camera pose and the metric depth, and kept only
   when at least 3 different frames agree. The space goes online already labelled and searchable; the editor can
-  rename, move or delete any of them. ([How](docs/ARCHITECTURE.md#2-inside-one-build-the-eight-stages))
+  rename, move or delete any of them. On the classroom it placed the projector, a door, a chair and a dustbin; on the
+  common room the table-tennis table and a door; every one correct on inspection, while the classroom's blackboard
+  was missed (it favours precision over recall). ([How](docs/ARCHITECTURE.md#2-inside-one-build-the-eight-stages))
 - **Wayfinding on top:**
   - places and zones tagged in the browser and saved live (no rebuild), by anyone with the editor link (the
     **Tag places** button explains how);

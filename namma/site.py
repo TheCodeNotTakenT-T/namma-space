@@ -34,9 +34,14 @@ def _run(ws, *cmd, stdin=None, cwd=None):
 
 
 def viewer_build():
-    """Identity of the built web viewer (its index names the hashed bundles), so a newer viewer remakes the site."""
+    """Identity of the viewer code a site is made with, so newer code remakes the site: the git tree of viewer/ (the
+    page, and the scripts this stage runs: walking-setup.mjs, package-aholo-scene.mjs and the navigation code they
+    import), else the built page's hash (it names the hashed bundles). 12 Dec: the page hash alone missed a change to
+    walking-setup.mjs (the entrance's heading), and finished sites were skipped."""
     index = VIEWER / "dist" / "aholo" / "index.html"
-    return hashlib.sha256(index.read_bytes()).hexdigest()[:10] if index.exists() else "unbuilt"
+    if not index.exists():
+        return "unbuilt"
+    return (viewer_source() or hashlib.sha256(index.read_bytes()).hexdigest())[:10]
 
 
 def zip_site(ws):

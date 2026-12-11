@@ -1,4 +1,4 @@
-"""MCMC that does not converge falls back to classic 3DGS densification in the same train stage (house walk, 10 Dec:
+"""MCMC that does not converge falls back to classic 3DGS densification in the same train stage (33-min multi-room walk, 10 Dec:
 MCMC collapsed at 15.8 dB three ways, classic 3DGS held 21.5 dB). No GPU: the trainer is replaced.
 
     python tests/test_classic_fallback.py

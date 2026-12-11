@@ -71,7 +71,7 @@ let wayfinding: ReturnType<typeof createWayfinding>;
 const editKey = new URLSearchParams(location.hash.slice(1)).get('key');
 const studioAllowed = import.meta.env.DEV || new URLSearchParams(location.search).has('studio') || Boolean(editKey);
 const resolutionBudget = new ResolutionBudget();
-// Phones: splats at the full device pixel ratio (often 3x) made the Ghar scan crawl on a phone browser (10 Dec), so
+// Phones: splats at the full device pixel ratio (often 3x) made a 1.5M-splat scan crawl on a phone browser (10 Dec), so
 // touch devices start in Auto (CSS-pixel resolution, lowered further when frames run late).
 const touchDevice = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 let performanceMode = touchDevice ? 'auto' : 'native';

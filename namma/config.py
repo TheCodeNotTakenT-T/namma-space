@@ -28,7 +28,7 @@ class SfmConfig:
     features: str = "auto"       # "auto": SIFT (most precise poses), then ALIKED + LightGlue on the GPU if SIFT leaves
                                  # over 10% of the frames unplaced; "aliked": learned first; "sift": SIFT only
     aliked_first_frames: int = 2500  # "auto" with at least this many frames tries ALIKED first: on long walks SIFT
-                                 # tends to leave frames unplaced, and the second solve then doubles the time (house
+                                 # tends to leave frames unplaced, and the second solve then doubles the time (a 33-min
                                  # walk, 9-10 Dec: SIFT 73% then ALIKED 100%, 6.5 h for both). 0 = always SIFT first
     max_keypoints: int = 4096    # ALIKED keypoints per frame
     feature_long_side: int = 1600  # ALIKED runs on the frame scaled to this long side
@@ -105,15 +105,15 @@ class TrainConfig:
     # 9 Dec (recipe freeze): new jobs train with the published gsplat MCMC recipe ("plain"): 1M splats, 30k steps, sparse
     # SfM start, no depth/normal priors, needle penalty, carving, colour maps or pose correction. Evidence, plain vs ours:
     # Room photos 30.92 / LPIPS 0.155 vs 30.76 / 0.150 (tie); DL3DV store video 27.88 / 0.114 vs 27.75 / 0.106 (tie);
-    # the user's phone hall + kitchen 21.2 / 0.596 vs 18.45 / 0.648, and ours without depth collapsed to 17.2. Ours is
+    # phone footage of two rooms 21.2 / 0.596 vs 18.45 / 0.648, and ours without depth collapsed to 17.2. Ours is
     # never clearly better and is unstable on phone footage. Each addition stays available as a setting; existing jobs
     # keep their stored values (LATER_DEFAULTS lists the old ones). Large spaces may look softer at 1M (church, 6 Dec).
     steps: int = 30_000          # at least this many steps per pass
     steps_per_frame: float = 20.0  # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
     max_steps: int = 80_000        # 1,330 frames (church, 6 Dec) showed each frame ~22 times and left it soft; over 3,803
-                                   # (house walk, 10 Dec) 8 times: 21.5 dB, smeared; 80k steps: 23.9 dB, sharp. Under 1,500
+                                   # (33-min multi-room walk, 10 Dec) 8 times: 21.5 dB, smeared; 80k steps: 23.9 dB, sharp. Under 1,500
                                    # training frames (Room, DL3DV store, church) this changes nothing: 30k is more
-    strategy: str = "mcmc"       # "mcmc" (Round 1 room); "default" = original 3DGS densification (house walk 10 Dec: 21.5 dB where MCMC collapsed; the train stage falls back to it)
+    strategy: str = "mcmc"       # "mcmc" (Round 1 room); "default" = original 3DGS densification (33-min multi-room walk 10 Dec: 21.5 dB where MCMC collapsed; the train stage falls back to it)
     cap_max: int = 1_000_000     # mcmc only, per model, and at most what the GPU holds (namma.trainer.gpu_cap: ~60k
                                  # Gaussians per GiB). 1M until 6 Dec: the church's 1,060 m2 got 1.83M splats, 7x thinner
                                  # than the classroom's, and blurred up close. (One 3M model collapsed to fog in November,
@@ -151,7 +151,7 @@ class TrainConfig:
     appearance: bool = False     # per-image colour correction (exposure / white balance). Off by default since 9 Dec:
                                  # Room (recipe v3, 39 held-out views) 30.57 dB / LPIPS 0.155 without it, 30.09 / 0.158
                                  # with the affine map, 30.16 / 0.156 with exposure-only (plain gsplat 30.92 / 0.155);
-                                 # DL3DV store: the affine map cost 2.1 dB; the house's hall (26.1 dB) trained without it.
+                                 # DL3DV store: the affine map cost 2.1 dB; a single phone-filmed room (26.1 dB) trained without it.
                                  # Film with exposure locked; turn it on only for footage whose brightness jumps.
     appearance_mode: str = "affine"  # "affine": a 3x3 colour map + offset per frame; "exposure": one brightness gain per
                                      # frame (namma.trainer.exposure_only)
@@ -173,7 +173,7 @@ class TrainConfig:
     means_lr_scale: Optional[float] = None  # position learning rate = 1.6e-4 x this (MCMC's position noise follows it).
                                  # None = the scene scale (1.1 x the farthest camera from the median camera, in units
                                  # where the median camera distance is 1), gsplat's rule for a camera ring around an
-                                 # object. A walk through rooms gets 3-7x (house 3.08, Gyan Mandir 6.6-6.8), and both
+                                 # object. A walk through rooms gets 3-7x (a four-room walk 3.08, Gyan Mandir 6.6-6.8), and both
                                  # collapsed after step 2,500 (6 Dec); parts already use their own extent (30 Nov). The
                                  # church (5.49) trained in two parts on 6 Dec, each at about half the rate, and did not
                                  # collapse; as one model at the full 5.49 (7 Dec) it collapsed to 11.3 dB with 17,858 of

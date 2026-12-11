@@ -1,4 +1,4 @@
-"""Clearing the space the filmer walked through (namma.mesh.clear_walked_space), 10 Dec: on Ghar a glossy floor
+"""Clearing the space the filmer walked through (namma.mesh.clear_walked_space), 10 Dec: on a 33-min walk a glossy floor
 came back as a band of noisy layers and the walkway laid at the lowest one was buried. Surfaces inside the walked
 space go; the walkway level, walls beside the path, the ceiling and everything away from the path stay. No GPU.
 
@@ -44,7 +44,7 @@ def main():
     parts = []
     for x in np.arange(0.5, 5.6, 0.5):
         parts.append(("top layer on the path", square(x, -0.33, 0.0)))     # noisy layer 0.33 m above the walkway
-        parts.append(("thin noise on the path", square(x, -0.12, 0.0)))    # 12 cm above it (Ghar v3: 0.1-0.25 m)
+        parts.append(("thin noise on the path", square(x, -0.12, 0.0)))    # 12 cm above it (0.1-0.25 m seen on that walk)
         parts.append(("haze by the phone", square(x, -1.0, 0.1)))           # a blob 0.09 m below the phone
         parts.append(("walkway level", square(x, 0.0, 0.0)))                # the layer the walkway is laid on
         parts.append(("ceiling", square(x, -2.6, 0.0)))                     # 1.5 m above the phone
@@ -52,7 +52,7 @@ def main():
         parts.append(("wall beside the path", square(x, -0.8, 0.5, wall=True)))  # 0.5 m to the side
     vertices, faces, labels = build(parts)
     walk[:, 1] += 0.15 * np.sin(np.arange(60))  # the hand bobs 15 cm up and down while walking
-    walk[20:35, 1] -= 0.25  # and holds the phone 25 cm higher for a while (Ghar: 0.66 m spread)
+    walk[20:35, 1] -= 0.25  # and holds the phone 25 cm higher for a while (0.66 m spread seen)
     keep = clear_walked_space(vertices, faces, walk, floor, metric=True)
     for label in ("top layer on the path", "thin noise on the path", "haze by the phone"):
         check(not keep[labels == label].any(), f"{label}: cleared")

@@ -1,5 +1,5 @@
 """The website stage rebuilds the web viewer when the code changed since it was built (namma.site.ensure_viewer).
-10 Dec: Ghar v3 was published with a viewer built before the eye-height range changed, and the live site refused
+10 Dec: a rebuilt space was published with a viewer built before the eye-height range changed, and the live site refused
 its own walking setup ("Invalid saved eye height"). No GPU, no Node: the build commands are recorded, not run.
 
     python tests/test_ensure_viewer.py

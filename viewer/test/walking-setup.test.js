@@ -61,7 +61,7 @@ test('the first camera with floor beneath it is the entrance; none at all is an 
   await assert.rejects(deriveWalkingSetup({root: rawDemo(), cameras: [camera(-3, 2)], scene, floor: null}), /No floor/);
 });
 
-test('the walking eye goes where the phone was, even when it was held low (10 Dec, Ghar: 1.09 m)', async () => {
+test('the walking eye goes where the phone was, even when it was held low (10 Dec: 1.09 m)', async () => {
   // Metric units: the demo room in metres (up -Y), a phone held 1.0 m above its floor.
   const metres = new Matrix4().makeScale(1, -1, -1);
   const root = makeDemo(); root.applyMatrix4(metres); root.updateMatrixWorld(true);

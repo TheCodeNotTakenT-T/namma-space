@@ -125,7 +125,7 @@ def main():
 
         # 1. First session: the keyframes reach Drive, then the machine dies during the camera stage.
         first = subprocess.Popen([sys.executable, __file__, "--driver", "--videos", "Footage/01_hall.mp4",
-                                  "Footage/02_kitchen.mp4", "--title", "House", *common], cwd=REPO, env=env,
+                                  "Footage/02_kitchen.mp4", "--title", "Library", *common], cwd=REPO, env=env,
                                  start_new_session=True)
         frames_on_drive = lambda: any(not p.parent.parent.name.endswith("-smoke")  # noqa: E731
                                       for p in drive.glob(f"{remote}/*/*-frames-*/VERIFIED.json"))
@@ -135,7 +135,7 @@ def main():
         kill_uploaders(jobs)
         record = resume.read(remote, fs)
         assert record["state"] == "running" and record["job_id"] and record["job"]["config"], record
-        assert record["videos"] == ["Footage/01_hall.mp4", "Footage/02_kitchen.mp4"] and record["title"] == "House"
+        assert record["videos"] == ["Footage/01_hall.mp4", "Footage/02_kitchen.mp4"] and record["title"] == "Library"
         job_id = record["job_id"]
         first_run = log.read_text().splitlines()  # the whole smoke test, then the job up to the camera stage
         assert first_run == [f"{job_id}-smoke {s}" for s in ["frames"] + LATER] + [f"{job_id} frames", f"{job_id} sfm"], first_run
@@ -182,7 +182,7 @@ def main():
             assert bool(resume.due(fresh, remote, fs)) == expected, change
             assert resume.due(fresh, remote, fs) is None, "asked twice in one session"
         put({"state": "running"}, quiet=1)  # saved a second ago: alive in another session
-        assert resume.due(fresh, remote, fs) is None and resume.elsewhere and resume.elsewhere["title"] == "House"
+        assert resume.due(fresh, remote, fs) is None and resume.elsewhere and resume.elsewhere["title"] == "Library"
         assert resume.due(fresh, remote, fs) is None, "looked again before a heartbeat could have come"
         put({"state": "running"}, quiet=resume.MAX_AGE + 60)
         assert resume.due(fresh, remote, fs) is None and resume.elsewhere is None, "a build from days ago was picked up"

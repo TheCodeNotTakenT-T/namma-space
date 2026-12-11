@@ -389,7 +389,7 @@ MAX_BRIDGE = 2.0  # metres: a longer jump between neighbouring frames is not bri
 def bridge_gaps(centers, spacing, max_gap):
     """The camera path with points added along every jump between neighbouring frames longer than `spacing` (along
     the floor) and at most `max_gap`. Training frames are a sample of the video, and the camera solve drops frames
-    where it loses track (plain walls, a narrow passage): 10 Dec, Ghar had 16 jumps of 0.5-1.4 m, holes that cut the
+    where it loses track (plain walls, a narrow passage): 10 Dec, a 33-min walk had 16 jumps of 0.5-1.4 m, holes that cut the
     walkway into islands. A longer jump is left alone: the path between is unknown."""
     if len(centers) < 2:
         return centers
@@ -423,7 +423,7 @@ def path_feet(centers, floor, metric, window=9):
     half = len(centers) // 2 if len(centers) < window else window // 2
     foot = np.array([np.median(centers[max(0, i - half):i + half + 1, 1]) for i in range(len(centers))]) + raised
     if floor:
-        # Within HAND_SWAY of the floor the feet are on it: people raise and lower the phone to film things (Ghar,
+        # Within HAND_SWAY of the floor the feet are on it: people raise and lower the phone to film things (a 33-min walk,
         # 10 Dec: camera height 5th-95th percentile spread 0.66 m on a flat floor; with a 15 cm snap only half the
         # walkway lay on the floor and the rest floated up to 0.33 m off it). Beyond, the walkway ramps up to the
         # camera-derived height by 2 x HAND_SWAY (steps of at most 2 x the slope: still climbable), so stairs and
@@ -441,8 +441,8 @@ def clear_walked_space(vertices, faces, centers, floor, metric, half_width=0.35,
     was there; the walkway laid under the path (path_corridor, which climbs stairs with the walker) is what they
     walk on. Thin noise a few cm above the walkway would still hide it from the navigation mesh (Recast needs the
     walker's clearance above a surface), so `step` is small.
-    10 Dec, Ghar: a glossy stone floor reconstructed as a band of noisy layers 0.2-0.35 m thick; the corridor laid at
-    the lowest layer was buried under the others (96% of it had a surface within 1.2 m above), so the house had 7 m²
+    10 Dec, a 33-min walk: a glossy stone floor reconstructed as a band of noisy layers 0.2-0.35 m thick; the corridor laid at
+    the lowest layer was buried under the others (96% of it had a surface within 1.2 m above), so the walk had 7 m²
     to walk on and the walker stood on the top layer, its eye 0.55 m above where the phone had been. Walls stay: a
     wall closer than `half_width` to the path is cut only where the filmer's body passed. Returns a bool mask."""
     keep = np.ones(len(faces), bool)
@@ -453,7 +453,7 @@ def clear_walked_space(vertices, faces, centers, floor, metric, half_width=0.35,
     feet = path_feet(centers, floor, metric)
     unit = feet["unit"]
     # The smoothed feet (running median, snapped to the floor on the flat): a camera's own height bobs 10-25 cm with
-    # the hand (Ghar v3 first try, 10 Dec: clearing above the highest raw foot left the noisy layers 0.1-0.25 m
+    # the hand (a 33-min walk v3 first try, 10 Dec: clearing above the highest raw foot left the noisy layers 0.1-0.25 m
     # above the walkway and the walker stood on them). Below, a face is tested against the highest smoothed foot of
     # the cameras near it, so where stairs start (the median lags) the steps ahead still count as floor.
     foot = feet["foot"]

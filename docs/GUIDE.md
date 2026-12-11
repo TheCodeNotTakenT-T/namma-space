@@ -36,7 +36,7 @@ The rules that matter most:
 4. Film rooms, then the passages between them; give plain corridors something textured in view.
 5. Ceiling fans off, people out of the shot, curtains drawn on moving sunlight.
 6. Each video under 4 GB (about 30 minutes at 1080p). Several videos join into one space when each starts where the previous one ended.
-7. **Test one room first.** The 7-minute hall filmed this way scored 30.2 dB; the same house filmed fast in the evening scored 17.9.
+7. **Test one room first.** A 7-minute room filmed this way scored 30.2 dB; the same rooms filmed fast in the evening scored 17.9.
 
 Before uploading, `python -m namma capture-check <folder>` on a laptop flags blurry, too-fast, badly exposed or
 unjoined clips while you can still film again.
@@ -202,8 +202,8 @@ Measured on molab's RTX PRO 6000 (4 CPU cores, 32 GB), with the defaults of 10 D
 
 | Footage | Frames | Cameras | Training | Total |
 | --- | --- | --- | --- | --- |
-| 7-min phone video (Hall) | ~830 keyframes | GPU matching, ~15 min | 30k steps | ~1.5 h |
+| 7-min phone video, one room | ~830 keyframes | GPU matching, ~15 min | 30k steps | ~1.5 h |
 | 4:47 DSLR classroom (Round 1 timings) | 613 | 32 min (CPU matcher then) | 14 min | ~1 h |
-| 33-min phone walk (Ghar) | 3,969 | 6.5 h (two solves; now ALIKED first) | 80k steps | ~10 h |
+| 33-min phone walk, several rooms | 3,969 | 6.5 h (two solves; now ALIKED first) | 80k steps | ~10 h |
 
 Add about 10 minutes for the smoke test, and 10-60 minutes for the engine setup on a fresh machine.

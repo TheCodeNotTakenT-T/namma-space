@@ -20,7 +20,7 @@ with app.setup:
     BRANCH = "round2"
     SOURCE_ROOT = "NammaSpaceBackups"
     REMOTE_ROOT = "NammaQuality"
-    HOUSE_JOB = "01-01-hall-aec9693c6e"          # the evening house build of 6 Dec, whose training collapsed
+    WALK_JOB = "01-01-hall-aec9693c6e"          # the evening multi-room build of 6 Dec, whose training collapsed
     STUDY = ["lr1", "default", "baseline"]       # selected by default, run in this order
 
 
@@ -111,16 +111,16 @@ def _(code):
     mo.md(f"""
     # Why does training fall apart on long walks?
 
-    The house (6 Dec evening) and Gyan Mandir both peaked at training step 2,500 and then got worse, while
-    single rooms trained fine. This trains the house again under a few settings, on the **same frames, camera
+    A multi-room walk (6 Dec evening) and Gyan Mandir both peaked at training step 2,500 and then got worse, while
+    single rooms trained fine. This trains that walk again under a few settings, on the **same frames, camera
     solve and depth maps** (from Google Drive), so the setting is the only difference, and shows each one's
     held-out score (photos never used for training) as it goes. Code: `{code}`.
 
     **Before you start:** GPU runtime, then connect Google Drive (Files panel > *Remote storage* > *Google Drive*,
     and run the cell it adds).
 
-    1. **Find my jobs**, and keep `{HOUSE_JOB}` selected.
-    2. **Start**. It runs by itself: GPU setup (about 15 min), the house's frames, solve and depth maps (about
+    1. **Find my jobs**, and keep `{WALK_JOB}` selected.
+    2. **Start**. It runs by itself: GPU setup (about 15 min), its frames, solve and depth maps (about
        15-25 min, once), then each setting trains for about 20 min (the *default* one longer). About **2 hours**
        in all; the first result appears after about 1 hour.
     3. Watch the score line of each setting. A setting that fixes the problem keeps rising past 2.5k; one that
@@ -217,7 +217,7 @@ def _(find_jobs, session):
 
 @app.cell
 def _(experiment, jobs):
-    _default = HOUSE_JOB if HOUSE_JOB in jobs else (jobs[0] if jobs else None)
+    _default = WALK_JOB if WALK_JOB in jobs else (jobs[0] if jobs else None)
     job = mo.ui.dropdown(options=jobs, value=_default, label="Job whose frames, solve and depth maps to reuse", full_width=True)
     _labels = {f"{k}: {experiment.DESCRIPTIONS.get(k, '')}": k for k in experiment.VARIANTS}
     variants = mo.ui.multiselect(options=_labels, value=[label for label, k in _labels.items() if k in STUDY],

@@ -21,7 +21,7 @@ def write_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Each writer its own temporary file: two threads (the pipeline's heartbeat and a stage) writing status.json at
-    # once with a shared ".tmp" moved each other's file away (house walk, 10 Dec: the collision mesh stage failed).
+    # once with a shared ".tmp" moved each other's file away (a 33-min walk, 10 Dec: the collision mesh stage failed).
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, default=str))
     os.replace(tmp, path)

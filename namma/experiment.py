@@ -34,9 +34,9 @@ UPLOAD_WAIT = 3 * 3600
 VARIANTS = {  # in the order the notebook runs them: the likeliest fix first
     "lr1": {"train": {"means_lr_scale": 1.0}},  # positions (and MCMC's position noise) at gsplat's usual rate
     "default": {"train": {"strategy": "default", "max_gaussians": 3_000_000}},  # 3DGS densification: no MCMC moves
-    "baseline": {},                         # today's trainer: the Round 1 room, and the house that collapsed (6 Dec)
+    "baseline": {},                         # today's trainer: the Round 1 room, and the multi-room walk that collapsed (6 Dec)
     "depth-hold": {"train": {"depth_lambda_end": 0.2}},  # the depth priors keep their full weight to the end
-    "sparse": {"train": {"init": "sparse"}},  # camera-solve points only (the house started 20% above cap_max)
+    "sparse": {"train": {"init": "sparse"}},  # camera-solve points only (that walk started 20% above cap_max)
     "ppisp": {"train": {"ppisp": True}},    # NVIDIA PPISP colour model instead of the per-frame affine fix
 }
 DESCRIPTIONS = {

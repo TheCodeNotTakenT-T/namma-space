@@ -19,7 +19,7 @@ class FS:
 
 
 def main():
-    driver.check_video_sizes({"01_Hall.mp4": 2_200_000_000, "02_kitchen.mp4": 2_700_000_000})  # the house: fine
+    driver.check_video_sizes({"01_Hall.mp4": 2_200_000_000, "02_kitchen.mp4": 2_700_000_000})  # fine
     try:
         driver.check_video_sizes({"01_lobby.mp4": 1_000_000_000, "Copy of Auditorium.mp4": 5_154_648_275})
     except RuntimeError as error:

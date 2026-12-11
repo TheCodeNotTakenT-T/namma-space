@@ -1085,7 +1085,7 @@ def optimise(trainer, ws, label, done, passes, later_steps, on_checkpoint=None):
 
 def collapsing(falls, drop, threshold):
     """A pass is collapsing when the held-out score stays more than `threshold` dB under its best at two checks in a
-    row, or falls twice that far at once (the house, 6 Dec: 17.9 dB at step 2,500, then 10-13 dB to the end; the
+    row, or falls twice that far at once (a multi-room walk, 6 Dec: 17.9 dB at step 2,500, then 10-13 dB to the end; the
     church as one model, 7 Dec: 15.9 dB best, 11.3 dB at the end)."""
     return falls >= 2 or drop > 2 * threshold
 
@@ -1100,7 +1100,7 @@ def _saved(path, trainer):
 
 def _joint_pass(trainer, ws, history, passes):
     """The pass with all parts together. False when it ran out of GPU memory: the space then keeps the parts as they
-    were trained (the house, 8 Dec: four parts trained, then the joint pass asked for 17.8 GiB more with 90 GiB in use
+    were trained (a multi-room walk, 8 Dec: four parts trained, then the joint pass asked for 17.8 GiB more with 90 GiB in use
     and the whole build failed after 2.5 hours)."""
     try:
         history += optimise(trainer, ws, "all parts together", passes - 1, passes, 0)[0]

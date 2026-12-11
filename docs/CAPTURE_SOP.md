@@ -26,10 +26,10 @@ gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
   panes confuse the reconstruction; film past them, not at them. Patches of direct sunlight move during the
   capture; draw the curtain on them or film that part first.
 - Light decides blur. In dim evening light a phone stretches its exposure and every turn smears: in our
-  house test 13-18% of each evening clip was blurred, and 4.5-11% of the same rooms filmed the next morning.
+  multi-room test 13-18% of each evening clip was blurred, and 4.5-11% of the same rooms filmed the next morning.
 - Once exposure is locked, do not tap the screen again while recording: on most phones a tap elsewhere
-  releases the lock. In our daylight house clips the kitchen's brightness jumped four times (the phone
-  re-exposed for a window); the hall and bedroom had no jumps.
+  releases the lock. In our daylight test clips one room's brightness jumped four times (the phone
+  re-exposed for a window); the other rooms had no jumps.
 
 ## Route through a room
 
@@ -58,8 +58,8 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
 - Walk slowly through every doorway you pass, in both directions if you can: doorways are where rooms join.
 - If you can, end the last video where the first one started; the loop corrects drift over long distances.
 - **Prefer one continuous video** (up to about 25 minutes and 4 GB) walking from room to room without
-  stopping. In our house test, rooms filmed as separate videos joined badly (hall + kitchen 21.2 dB held-out,
-  the whole house 12.5 dB, against 26.1 dB for the hall alone); a stop-and-restart loses the overlap the
+  stopping. In our multi-room test, rooms filmed as separate videos joined badly (two rooms 21.2 dB held-out,
+  four rooms 12.5 dB, against 26.1 dB for one room alone); a stop-and-restart loses the overlap the
   camera solve needs. Split into several videos only when one take would pass 4 GB, and then overlap them as
   above.
 - Use the same phone and settings for every video of one space.
@@ -68,17 +68,17 @@ seconds and pan slowly into the room. Keep about a metre from the walls.
   `FF` first, `SF` second), each with a row in `capture_log.csv`. Put them in one Google Drive folder; the studio
   joins them in file-name order.
 
-## Lessons from the house walk (10 Dec)
+## Lessons from a 33-minute multi-room walk (10 Dec)
 
-The 33-minute house walk (Ghar) reached 23.9 dB held-out. What held it back, and what to do instead:
+A 33-minute walk through several rooms reached 23.9 dB held-out. What held it back, and what to do instead:
 
 - **Hold the phone at eye level for the main pass, and keep it there.** The walking view is placed at the
   phone's usual height (the median over the walk), because the reconstruction looks best from where it was
-  filmed. In the house walk the phone sat at about 1.1 m and moved up and down by 0.66 m. Hold it steady near
+  filmed. In that walk the phone sat at about 1.1 m and moved up and down by 0.66 m. Hold it steady near
   your eyes (about 1.5 m) and keep low passes short: they should be well under half the video.
 - **Walk slowly through narrow passages, twice, once in each direction.** Angle the phone so a door frame, a
-  corner or the floor is always in view, never a plain wall filling the frame. Camera posing lost frames in the
-  house's passage: its plain walls give it nothing to match.
+  corner or the floor is always in view, never a plain wall filling the frame. Camera posing lost frames in a
+  narrow passage: its plain walls give it nothing to match.
 - **Shiny floors** (polished stone, tiles) reconstruct as several stacked layers because of reflections. The
   website stage now handles this along the filmed path. To help further, film the floor at a slant rather than
   straight down, and avoid lights reflected in it.
@@ -88,8 +88,8 @@ The 33-minute house walk (Ghar) reached 23.9 dB held-out. What held it back, and
   line in view. Then tilt back down to a familiar view. The flat middle of the ceiling gets filled in from these
   slanted views. Keep it to about a tenth of the time in each room.
 - **Pause at every doorway** for 2 to 3 seconds and look slowly from one room into the other, then walk through.
-- **Finish where you started**, facing the same way: the loop corrects drift over the whole house.
-- **Test one room first.** Before re-filming a whole house, film one room (3 to 5 minutes) with these rules and
+- **Finish where you started**, facing the same way: the loop corrects drift over the whole walk.
+- **Test one room first.** Before filming a whole building, film one room (3 to 5 minutes) with these rules and
   build it. Its held-out score shows what the capture changed, within the hour, before you spend 30 minutes
   filming and several hours building.
 

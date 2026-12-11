@@ -69,7 +69,7 @@ def viewer_source():
 
 
 def ensure_viewer(ws):
-    """Rebuild the web viewer when the code changed since it was built. 10 Dec: Ghar v3 went out with a viewer built
+    """Rebuild the web viewer when the code changed since it was built. 10 Dec: a rebuilt space went out with a viewer built
     before the eye-height range was widened, and the live site refused its own walking setup ("Invalid saved eye
     height"); pulling new code does not rebuild dist/, and this stage only checked that dist/ existed."""
     stamp, want = VIEWER / "dist" / ".namma-source", viewer_source()

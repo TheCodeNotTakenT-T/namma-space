@@ -7,8 +7,6 @@ Team ruakpeedkahem (rpk), NIT Goa · Techfest 2026-27, IIT Bombay · Round 3 (Gr
 
 | Space | Footage | Held-out PSNR | Live link |
 | --- | --- | --- | --- |
-| Hall (a home's hall) | one 7-min phone video, 10 Dec | **30.2 dB** | https://hall-ew3.pages.dev |
-| Ghar (a whole house) | one 33-min phone walk, 9 Dec | 23.9 dB | https://ghar-52d.pages.dev |
 | Classroom (Round 1 footage, new pipeline) | DSLR, 4:47 | **22.4 dB** (Round 1: 20.7) | https://classroom-new-pipeline.pages.dev |
 | Common room | one 4-min phone video | 23.8 dB | https://common-room-366.pages.dev |
 | Church (Tanks and Temples public video) | 10:43 | 20.5 dB (published 3DGS: 22.8) | https://church-public-dataset.pages.dev |
@@ -128,13 +126,13 @@ settings it was created with, so changing a default only affects new jobs. The s
 | Stage | Default | Why |
 | --- | --- | --- |
 | frames | ≥ 2 sharp frames per second, sharpest in a 0.2 s window | a walk forward barely moves the image; a motion-only trigger left about one frame per metre |
-| sfm | SIFT first; ALIKED + LightGlue on the GPU when SIFT leaves over 10% unplaced (walks of 2,500+ frames try ALIKED first) | SIFT poses were more precise on our classroom (23.4 vs 22.7 dB colour-matched); learned features placed all 3,969 frames of the house walk |
+| sfm | SIFT first; ALIKED + LightGlue on the GPU when SIFT leaves over 10% unplaced (walks of 2,500+ frames try ALIKED first) | SIFT poses were more precise on our classroom (23.4 vs 22.7 dB colour-matched); learned features placed all 3,969 frames of a 33-min multi-room walk |
 | sfm | SIFT matched on the GPU whenever there is one | COLMAP's CPU matcher used 50+ GB on a 7-minute video and crashed molab three times (10 Dec); the GPU path uses ~5 GB |
 | sfm | GLOMAP global solve + re-triangulation + bundle adjustment; incremental only when that fails | 1.63 → 1.03 px in 17 s on the classroom; the incremental mapper took 210 s for 0.92 px |
 | priors | MoGe-3 metric depth + normals, aligned to the SfM points | gives the scene real metres (eye height, walking speed) and fills plain walls in the collision mesh |
 | train | the published gsplat MCMC recipe: 1M Gaussians, 20 steps per training frame between 30k and 80k, no extra losses | ties our heavier recipe on the Mip-NeRF 360 room (30.92 dB) and the DL3DV store (27.88 dB), and beats it by 2.8 dB on phone footage, where the extras were unstable |
-| train | collapse rollback, then classic 3DGS if MCMC does not converge, and a 16 dB stop | the 33-min house walk collapsed under MCMC at 15.8 dB; classic 3DGS held 21.5, and 80k steps reached 23.9 |
-| mesh | TSDF of rendered depth on a 2 cm grid, 8 cm surface band, a 35 cm walkway kept clear either side of the filmed path | a thinner band broke walls apart; the shiny house floor buried the walkway until the filmed path was cleared |
+| train | collapse rollback, then classic 3DGS if MCMC does not converge, and a 16 dB stop | a 33-min multi-room walk collapsed under MCMC at 15.8 dB; classic 3DGS held 21.5, and 80k steps reached 23.9 |
+| mesh | TSDF of rendered depth on a 2 cm grid, 8 cm surface band, a 35 cm walkway kept clear either side of the filmed path | a thinner band broke walls apart; a shiny floor buried the walkway until the filmed path was cleared |
 
 Every training run reports **PSNR** of the plain render (what the viewer shows), **colour-matched PSNR** (ignores
 exposure differences), **SSIM** and **LPIPS**, on held-out frames.
@@ -163,7 +161,7 @@ run on every push ([.github/workflows/checks.yml](.github/workflows/checks.yml))
   tag [`round2-submission`](https://github.com/TheCodeNotTakenT-T/namma-space/tree/round2-submission).
 - **Round 3 preparation (Dec):**
   - long multi-room walks: learned features, GPU matching, the classic-3DGS fallback, steps per frame;
-  - the walking fixes for real homes;
+  - the walking fixes for real buildings (shiny floors, a phone held low);
   - the recipe freeze to plain gsplat MCMC after benchmark calibration;
   - the phone layout and AR.
 

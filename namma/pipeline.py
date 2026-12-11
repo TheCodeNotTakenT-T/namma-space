@@ -112,7 +112,7 @@ def _stage(ws, cfg, name, repair=False):
                     or (ws.train / "keep-low-score").exists()):
                 raise
             ws.log(f"WARNING train: MCMC did not converge ({error}); training again with classic 3DGS densification, "
-                   "which held where MCMC collapsed on a 33-minute house walk (10 Dec: 21.5 dB against 15.8)")
+                   "which held where MCMC collapsed on a 33-minute multi-room walk (10 Dec: 21.5 dB against 15.8)")
             shutil.rmtree(ws.train, ignore_errors=True)
             ws.train.mkdir(parents=True)
             marker.write_text(json.dumps({"reason": str(error)[:500], "time": time.time()}))

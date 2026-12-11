@@ -128,6 +128,12 @@ def main():
             raise RuntimeError("no GPU")
         metrics4, _ = places.run(ws, cfg, detector=broken, frames=frames, mesh_ray=mesh_ray)
         assert metrics4["places"] == 0 and "no GPU" in metrics4["error"]
+        # The collision-mesh ray without any ray library: a square wall at z=5 in front of a triangle at z=9
+        V = np.array([[-1, -1, 5], [1, -1, 5], [1, 1, 5], [-1, 1, 5], [-1, -1, 9], [1, -1, 9], [1, 1, 9]], float)
+        Fc = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6]])
+        assert np.allclose(places.ray_hit_numpy(V, Fc, np.zeros(3), np.array([0, 0, 1.0])), [0, 0, 5])
+        assert places.ray_hit_numpy(V, Fc, np.zeros(3), np.array([0, 1.0, 0])) is None
+        assert np.allclose(places.ray_hit_numpy(V, Fc, np.array([0.5, -0.5, 6]), np.array([0, 0, 1.0])), [0.5, -0.5, 9])
         print("test_auto_places: OK")
     finally:
         shutil.rmtree(root, ignore_errors=True)

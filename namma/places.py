@@ -281,7 +281,11 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
                 if z is not None:
                     point = lift(u, v, K, c2w, z)
                 else:
-                    hit = mesh_ray(*ray(u, v, K, c2w)) if mesh_ray else None
+                    try:
+                        hit = mesh_ray(*ray(u, v, K, c2w)) if mesh_ray else None
+                    except Exception as error:  # one bad ray must not lose the others
+                        ws.log(f"WARNING places: collision-mesh ray failed ({type(error).__name__}: {error})")
+                        mesh_ray, hit = None, None
                     if hit is None:
                         continue
                     point = np.asarray(hit, float)
@@ -311,18 +315,46 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
                 "warnings": ["Places could not be found automatically; tag them in the editor."]}, [venue_path]
 
 
+def ray_hit_numpy(vertices, faces, origin, direction):
+    """Nearest hit of one ray on a triangle mesh (Moller-Trumbore over every triangle at once), or None."""
+    v0, v1, v2 = vertices[faces[:, 0]], vertices[faces[:, 1]], vertices[faces[:, 2]]
+    e1, e2 = v1 - v0, v2 - v0
+    p = np.cross(direction, e2)
+    det = np.einsum("ij,ij->i", e1, p)
+    ok = np.abs(det) > 1e-12
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    s = origin - v0
+    u = np.einsum("ij,ij->i", s, p) * inv
+    q = np.cross(s, e1)
+    v = (q @ direction) * inv
+    t = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-6)
+    if not hit.any():
+        return None
+    return origin + direction * float(t[hit].min())
+
+
 def _mesh_ray(ws):
-    """First hit of a ray on the collision mesh (mesh/room.glb), or None; None when the mesh cannot be read."""
+    """First hit of a ray on the collision mesh (mesh/room.glb), or None; None when the mesh cannot be read.
+    Open3D's raycaster when it is there (the GPU environment has it), plain numpy otherwise. (11 Dec: trimesh's own
+    ray casting needs rtree, which the environment does not have.)"""
     try:
         import trimesh
         mesh = trimesh.load(ws.root / "mesh" / "room.glb", force="mesh")
-        caster = mesh.ray
+        vertices, faces = np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces, np.int64)
     except Exception:
         return None
+    if not len(faces):
+        return None
+    try:
+        import open3d as o3d
+        scene = o3d.t.geometry.RaycastingScene()
+        scene.add_triangles(o3d.core.Tensor(vertices.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32)))
 
-    def cast(origin, direction):
-        locations, index_ray, _ = caster.intersects_location([origin], [direction], multiple_hits=False)
-        if not len(locations):
-            return None
-        return locations[np.argmin(np.linalg.norm(locations - origin, axis=1))]
-    return cast
+        def cast(origin, direction):
+            rays = o3d.core.Tensor(np.concatenate([origin, direction])[None].astype(np.float32))
+            t = float(scene.cast_rays(rays)["t_hit"].numpy()[0])
+            return origin + direction * t if np.isfinite(t) else None
+        return cast
+    except Exception:
+        return lambda origin, direction: ray_hit_numpy(vertices, faces, np.asarray(origin, float), np.asarray(direction, float))

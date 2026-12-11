@@ -253,6 +253,8 @@ class PlacesConfig:
     min_views: int = 3           # a place must be seen in this many different frames (one-frame false alarms never count)
     max_places: int = 40
     max_distance: float = 8.0    # metres from the camera; farther detections are too uncertain to place
+    revision: int = 2            # raised when the places code changes, so finished spaces find their places again
+                                 # (2: 11 Dec, collision-mesh rays without rtree; revision 1 found nothing)
 
 
 @dataclass

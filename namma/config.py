@@ -253,10 +253,11 @@ class PlacesConfig:
     min_views: int = 3           # a place must be seen in this many different frames (one-frame false alarms never count)
     max_places: int = 40
     max_distance: float = 8.0    # metres from the camera; farther detections are too uncertain to place
-    revision: int = 4            # raised when the places code changes, so finished spaces find their places again
+    revision: int = 5            # raised when the places code changes, so finished spaces find their places again
                                  # (2: 11 Dec, collision-mesh rays without rtree; revision 1 found nothing. 3: ceiling
                                  # fans as a distractor, size-aware merging, weak same-class ghosts dropped.
-                                 # 4: final merge pass, edge-cut boxes skipped, parts of bigger objects dropped)
+                                 # 4: final merge pass, edge-cut boxes skipped, parts of bigger objects dropped.
+                                 # 5: every phrase scored per box, ambiguous boxes left to distractors; only side cuts)
 
 
 @dataclass

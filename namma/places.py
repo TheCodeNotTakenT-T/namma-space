@@ -76,6 +76,8 @@ STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notic
 # Within one class, a group seen in fewer than this share of the frames of the class's best-seen group is a ghost of
 # it (11 Dec: one table tennis table seen in 121 frames also left groups of 4 frames 2 m away).
 RELATIVE_SUPPORT = 0.25
+# A box whose best distractor scores at least this share of its best real class is left to the distractor.
+AMBIGUOUS = 0.8
 SAME_SPOT = 0.6         # metres: places of the same kind closer than this are one place
 
 
@@ -244,22 +246,34 @@ class Detector:
 
     def __call__(self, rgb, threshold):
         """rgb: [H, W, 3] uint8. Returns [(class, score, [x0, y0, x1, y1])] in its pixels, one box per class and
-        object (overlapping boxes of one class keep the strongest)."""
+        object (overlapping boxes of one class keep the strongest).
+
+        Every box is scored against every phrase; a class's score is its best phrase. A box goes to its best class,
+        but not when a distractor scores nearly as well on it (11 Dec: ceiling fans scored 0.6 as "a projector" and
+        almost as much as "a ceiling fan"; a real projector stood well clear of the fan phrase)."""
         torch = self.torch
         h, w = rgb.shape[:2]
         inputs = self.processor(text=[self.phrases], images=rgb, return_tensors="pt").to(self.device)
         with torch.no_grad():
             outputs = self.model(**inputs)
-        # OWLv2 pads the image to a square at the bottom right: boxes scaled to the padded side are in its pixels
-        side = max(h, w)
-        result = self.processor.post_process_object_detection(
-            outputs, threshold=threshold, target_sizes=torch.tensor([[side, side]], device=self.device))[0]
+        probs = torch.sigmoid(outputs.logits[0].float()).cpu().numpy()       # [boxes, phrases]
+        cxcywh = outputs.pred_boxes[0].float().cpu().numpy()                # [boxes, 4], 0-1 of the padded square
+        side = max(h, w)  # OWLv2 pads the image to a square at the bottom right
+        names = list(VOCABULARY)
+        column = {cls: [k for k, c in enumerate(self.classes) if c == cls] for cls in names}
+        per_class = np.stack([probs[:, column[cls]].max(axis=1) for cls in names], axis=1)  # [boxes, classes]
+        distractor = np.array([VOCABULARY[cls][1] is None for cls in names])
         found = []
-        for score, label, box in zip(result["scores"].tolist(), result["labels"].tolist(), result["boxes"].tolist()):
-            x0, y0, x1, y1 = max(0.0, box[0]), max(0.0, box[1]), min(float(w), box[2]), min(float(h), box[3])
+        for b in np.nonzero(per_class.max(axis=1) >= threshold)[0]:
+            best = int(per_class[b].argmax())
+            score = float(per_class[b, best])
+            if distractor[best] or per_class[b, distractor].max() >= AMBIGUOUS * score:
+                continue
+            cx, cy, bw, bh = cxcywh[b] * side
+            x0, y0, x1, y1 = max(0.0, cx - bw / 2), max(0.0, cy - bh / 2), min(float(w), cx + bw / 2), min(float(h), cy + bh / 2)
             if x1 - x0 < 8 or y1 - y0 < 8:
                 continue
-            found.append((self.classes[label], float(score), [x0, y0, x1, y1]))
+            found.append((names[best], score, [float(x0), float(y0), float(x1), float(y1)]))
         return suppress(found)
 
 
@@ -315,8 +329,9 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
             for cls, score, box in found:
                 if score < STRICT.get(cls, 0.0):
                     continue
-                # cut off by the frame edge: its box centre is not the object's centre (a door seen as a sliver)
-                if box[0] < margin or box[1] < margin or box[2] > frame.width - margin or box[3] > frame.height - margin:
+                # cut off at the left or right edge: its centre is not the object's centre (a door seen as a sliver).
+                # Top and bottom cuts are kept: doors are tall, and their centre still lies on the door.
+                if box[0] < margin or box[2] > frame.width - margin:
                     continue
                 u, v = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
                 z = box_depth(depth, box, frame.width, frame.height)

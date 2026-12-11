@@ -55,13 +55,42 @@ def moge_version(name):
     return 3 if "moge-3" in name.lower() else 2
 
 
-def _load_moge(pc, log):
-    """priors.model, else priors.fallback_model (MoGe-3 needs FlexGEMM and Triton). Returns (model, torch, name), or
-    (None, None, None) when no MoGe loads."""
-    names = [n for n in dict.fromkeys((pc.model, pc.fallback_model)) if n]
+DEPTH_ANYTHING = "depth-anything/Depth-Anything-V2-Small-hf"   # Apache-2.0 (the Base/Large sizes are non-commercial)
+
+
+def is_relative(name):
+    return "depth-anything" in (name or "").lower()
+
+
+class _DepthAnything:
+    """Depth Anything V2 through transformers: relative (affine-invariant) inverse depth, larger = nearer."""
+
+    def __init__(self, name):
+        import torch
+        from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+        self.torch = torch
+        self.processor = AutoImageProcessor.from_pretrained(name)
+        self.model = AutoModelForDepthEstimation.from_pretrained(name).to("cuda" if torch.cuda.is_available() else "cpu").eval()
+
+    def infer(self, rgb):
+        torch = self.torch
+        inputs = self.processor(images=rgb, return_tensors="pt").to(self.model.device)
+        with torch.no_grad():
+            out = self.model(**inputs).predicted_depth          # [1, h, w]
+        out = torch.nn.functional.interpolate(out[:, None].float(), size=rgb.shape[:2], mode="bicubic", align_corners=False)
+        return out[0, 0].clamp_min(0).cpu().numpy()
+
+
+def _load_depth_model(pc, log):
+    """priors.model, then priors.fallback_model, then Depth Anything V2 Small. Returns (model, torch, name), or
+    (None, None, None). 11 Dec 2026: the MoGe weights left their Ruicheng/ repositories (moved to microsoft/, now
+    CC BY-NC-SA, non-commercial), so jobs made before that fall back to Depth Anything V2 Small (Apache-2.0)."""
+    names = [n for n in dict.fromkeys((pc.model, pc.fallback_model, DEPTH_ANYTHING)) if n]
     for k, name in enumerate(names):
         try:
             import torch
+            if is_relative(name):
+                return _DepthAnything(name), torch, name
             if moge_version(name) == 3:
                 from moge.model.v3 import MoGeModel
             else:
@@ -69,8 +98,99 @@ def _load_moge(pc, log):
             return MoGeModel.from_pretrained(name).to("cuda").eval(), torch, name
         except Exception as error:
             later = f"; using {names[k + 1]} instead" if k + 1 < len(names) else "; training without depth/normal priors"
-            log(f"WARNING MoGe model {name} unavailable ({type(error).__name__}: {error}){later}")
+            log(f"WARNING depth model {name} unavailable ({type(error).__name__}: {error}){later}")
     return None, None, None
+
+
+def fit_inverse_depth(disparity, ui, vi, z, w, min_points, inlier=0.07):
+    """Depth in camera-solve units from a relative disparity map: 1/z = a * disparity + b, fitted to the frame's own
+    triangulated points (robust: iteratively reweighted, residuals in log depth). Returns (depth, mask, fit info)."""
+    info = {"points": int(len(z))}
+    if len(z) < min_points:
+        return np.zeros_like(disparity), np.zeros(disparity.shape, bool), {**info, "reliable": False}
+    d = disparity[vi, ui].astype(np.float64)
+    target = 1.0 / z
+    weights = w.astype(np.float64).copy()
+    a = b = 0.0
+    for _ in range(6):
+        A = np.stack([d, np.ones_like(d)], 1) * np.sqrt(weights)[:, None]
+        a, b = np.linalg.lstsq(A, target * np.sqrt(weights), rcond=None)[0]
+        pred = a * d + b
+        good = pred > 0
+        r = np.full_like(z, np.inf)
+        r[good] = np.abs(np.log(1.0 / pred[good]) - np.log(z[good]))
+        weights = w * (r < 4 * inlier) / (1.0 + (r / inlier) ** 2)   # Cauchy-like, hard cut at 4x
+        if weights.sum() <= 0:
+            break
+    inliers = r < 2 * inlier
+    frac = float(inliers.mean()) if len(r) else 0.0
+    if a <= 0:  # disparity must grow as things get nearer
+        return np.zeros_like(disparity), np.zeros(disparity.shape, bool), {**info, "reliable": False, "a": float(a)}
+    inv = a * disparity.astype(np.float64) + b
+    far = 8.0 * float(np.median(z))           # beyond what this frame's points support is extrapolation
+    with np.errstate(divide="ignore"):
+        depth = np.where(inv > 0, 1.0 / inv, 0.0)
+    mask = (inv > 0) & np.isfinite(depth) & (depth > 0) & (depth < far)
+    reliable = int(inliers.sum()) >= min_points and frac >= 0.5
+    return depth.astype(np.float32), mask, {**info, "inliers": int(inliers.sum()), "inlier_fraction": frac,
+                                            "a": float(a), "b": float(b), "reliable": reliable}
+
+
+def normals_from_depth(depth, fx, fy, cx, cy):
+    """[H, W, 3] unit normals (camera frame) from a z-depth map, via its back-projected points."""
+    import torch
+    H, W = depth.shape
+    u, v = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
+    points = np.stack([(u - cx) / fx * depth, (v - cy) / fy * depth, depth], -1)
+    return normals_from_points(torch.from_numpy(points.astype(np.float32))).numpy()
+
+
+def phone_height_scale(rec, phone_height_m, min_floor_points=200):
+    """Camera-solve units per metre from the height the phone was held above the floor. "Down" is the cameras' mean
+    image-down axis (a phone held upright in landscape or portrait, rolled at most a little, points it at the ground);
+    the floor is the densest level of triangulated points below the cameras. None when no floor is found."""
+    centres, downs = [], []
+    for img in rec.images.values():
+        if not img.has_pose:
+            continue
+        pose = cam_from_world(img)
+        R, t = np.asarray(pose.rotation.matrix()), np.asarray(pose.translation)
+        centres.append(-R.T @ t)
+        downs.append(R.T @ np.array([0.0, 1.0, 0.0]))
+    if len(centres) < 10:
+        return None
+    centres, down = np.array(centres), np.mean(downs, axis=0)
+    if np.linalg.norm(down) < 0.5:          # the cameras disagree about which way is down (rolled or portrait mixes)
+        return None
+    down /= np.linalg.norm(down)
+    cam_level = np.median(centres @ down)
+    spread = float(np.median(np.abs(centres @ down - cam_level))) or 1e-6
+    middle = np.median(centres, axis=0)
+    reach = 3.0 * float(np.percentile(np.linalg.norm(centres - middle, axis=1), 90)) + 1e-6
+    pts = np.array([p.xyz for p in rec.points3D.values() if p.track.length() >= 3 and p.error < 2.0])
+    if len(pts) < min_floor_points:
+        return None
+    pts = pts[np.linalg.norm(pts - middle, axis=1) < reach]
+    below = pts @ down - cam_level
+    below = below[below > 4 * spread]                      # clearly lower than the cameras
+    if len(below) < min_floor_points:
+        return None
+    hist, edges = np.histogram(below, bins=200)
+    smooth = np.convolve(hist, np.ones(3) / 3, mode="same")
+    # Horizontal surfaces are sharp peaks of this histogram. The floor is the LOWEST distinct layer, not the densest:
+    # a classroom's bench tops (or a bed, a table) can hold more points than the floor under them. A layer must still
+    # hold a fair share (15% of the densest), so scattered points and sparse reflections in shiny floors are ignored.
+    peaks = [i for i in range(len(smooth)) if smooth[i] >= 0.15 * smooth.max() and smooth[i] >= min_floor_points / 40
+             and smooth[i] == smooth[max(0, i - 2):i + 3].max()]
+    if not peaks:
+        return None
+    k = int(max(peaks))
+    level = below[(below >= edges[max(0, k - 1)]) & (below <= edges[min(len(edges) - 1, k + 2)])]
+    if len(level) < min_floor_points // 4:
+        return None
+    height = float(np.median(level))
+    return {"units_per_metre": height / phone_height_m, "camera_height_units": height,
+            "floor_points": int(len(level)), "camera_height_spread_units": spread}
 
 
 def normals_from_points(points):
@@ -109,20 +229,21 @@ def run(ws, cfg, repair=False):
         if stored.get("log_k") is None:  # first session had no priors: nothing to recompute
             return {**stored.get("metrics", {}), "priors": False, "metric_scale": False, "repaired": True}
 
-    model, torch, model_name = _load_moge(pc, ws.log) if cfg.priors.enabled else (None, None, None)
+    model, torch, model_name = _load_depth_model(pc, ws.log) if cfg.priors.enabled else (None, None, None)
     if model is None:
         if stored is None:
             rec.write(_sparse_dir(ws))
             write_json(scales_path, {"log_k": None, "scales": {}})
         return {"priors": False, "metric_scale": False, "frames": len(names),
                 "warnings": ["No depth/normal priors: geometry is learned from photos only and the scale is arbitrary."]}
+    relative = is_relative(model_name)  # Depth Anything: shape only; each frame is fitted to its camera-solve points
 
     point_ids = set(rec.points3D.keys())
     by_name = {img.name: img for img in rec.images.values()}
     scales, rows = {}, []
+    label = "Depth Anything V2" if relative else f"MoGe-{moge_version(model_name)}"
     for k, name in enumerate(names):
-        ws.status(stage="priors", message=f"MoGe-{moge_version(model_name)} depth/normals {k + 1}/{len(names)}",
-                  progress=k / len(names))
+        ws.status(stage="priors", message=f"{label} depth/normals {k + 1}/{len(names)}", progress=k / len(names))
         image = by_name[name]
         camera = rec.cameras[image.camera_id]
         rgb = cv2.cvtColor(cv2.imread(str(out_images / name)), cv2.COLOR_BGR2RGB)
@@ -132,19 +253,40 @@ def run(ws, cfg, repair=False):
         H, W = rgb.shape[:2]
         fx, fy, cx, cy = camera.params[:4] if camera.model_name == "PINHOLE" else (camera.params[0],) * 2 + tuple(camera.params[1:3])
         fx, fy, cx, cy = fx * W / camera.width, fy * H / camera.height, cx * W / camera.width, cy * H / camera.height
-        extra = {"refine_steps": pc.refine_steps} if moge_version(model_name) == 3 else {}
-        with torch.no_grad():
-            out = model.infer(torch.from_numpy(rgb).cuda().permute(2, 0, 1).float() / 255,
-                              fov_x=math.degrees(2 * math.atan(W / (2 * fx))), resolution_level=cfg.priors.resolution_level,
-                              **extra)
-        depth = out["depth"].float().cpu().numpy()
-        mask = out["mask"].cpu().numpy().astype(bool) & np.isfinite(depth) & (depth > 0)
-        if "normal" in out:
-            normal = out["normal"].float().cpu().numpy()
-        elif "points" in out:  # a model without a normal head: normals from its point map
-            normal = normals_from_points(out["points"]).cpu().numpy()
+        uv, z, w = _observed_depths(rec, image, point_ids)
+        uv = uv * [W / camera.width, H / camera.height]
+        ui = np.clip(uv[:, 0].astype(int), 0, W - 1) if len(uv) else np.zeros(0, int)
+        vi = np.clip(uv[:, 1].astype(int), 0, H - 1) if len(uv) else np.zeros(0, int)
+        row = {"name": name}
+
+        if relative:
+            disparity = model.infer(rgb)                                  # [H, W], larger = nearer, affine-invariant
+            depth, mask, fit = fit_inverse_depth(disparity, ui, vi, z, w, pc.min_points)
+            row.update(fit)
+            if fit.get("reliable"):
+                scales[name] = 0.0     # already in camera-solve units: the global scale alone converts it to metres
+            normal = normals_from_depth(depth, fx, fy, cx, cy) if mask.any() else None
         else:
-            normal = None
+            extra = {"refine_steps": pc.refine_steps} if moge_version(model_name) == 3 else {}
+            with torch.no_grad():
+                out = model.infer(torch.from_numpy(rgb).cuda().permute(2, 0, 1).float() / 255,
+                                  fov_x=math.degrees(2 * math.atan(W / (2 * fx))), resolution_level=cfg.priors.resolution_level,
+                                  **extra)
+            depth = out["depth"].float().cpu().numpy()
+            mask = out["mask"].cpu().numpy().astype(bool) & np.isfinite(depth) & (depth > 0)
+            if "normal" in out:
+                normal = out["normal"].float().cpu().numpy()
+            elif "points" in out:  # a model without a normal head: normals from its point map
+                normal = normals_from_points(out["points"]).cpu().numpy()
+            else:
+                normal = None
+            ok = mask[vi, ui] if len(uv) else np.zeros(0, bool)
+            row["points"] = int(ok.sum())
+            if ok.sum() >= cfg.priors.min_points:
+                log_s, n_in, frac = robust_log_scale(z[ok], depth[vi[ok], ui[ok]], w[ok])
+                if n_in >= cfg.priors.min_points and frac >= 0.5:
+                    scales[name] = log_s
+                row.update(log_scale=log_s, inliers=n_in, inlier_fraction=frac)
         if normal is not None:
             # Orient normals towards the camera (OpenCV camera frame: x right, y down, z forward).
             u, v = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
@@ -153,26 +295,18 @@ def run(ws, cfg, repair=False):
             length = np.linalg.norm(normal, axis=-1, keepdims=True)
             normal /= np.maximum(length, 1e-6)
             mask &= np.isfinite(normal).all(-1) & (length[..., 0] > 1e-6)
-
-        uv, z, w = _observed_depths(rec, image, point_ids)
-        uv = uv * [W / camera.width, H / camera.height]
-        ui =np.clip(uv[:, 0].astype(int), 0, W - 1) if len(uv) else np.zeros(0, int)
-        vi = np.clip(uv[:, 1].astype(int), 0, H - 1) if len(uv) else np.zeros(0, int)
-        ok = mask[vi, ui] if len(uv) else np.zeros(0, bool)
-        row = {"name": name, "points": int(ok.sum())}
-        if ok.sum() >= cfg.priors.min_points:
-            log_s, n_in, frac = robust_log_scale(z[ok], depth[vi[ok], ui[ok]], w[ok])
-            if n_in >= cfg.priors.min_points and frac >= 0.5:
-                scales[name] = log_s
-            row.update(log_scale=log_s, inliers=n_in, inlier_fraction=frac)
         rows.append(row)
         np.savez(ws.priors / f"{name}.npz", depth=np.where(mask, depth, 0).astype(np.float16), mask=mask,
                  **({"normal": np.where(mask[..., None], normal, 0).astype(np.float16)} if normal is not None else {}))
 
     if stored is not None and stored.get("log_k") is not None:
-        scales, log_k = stored["scales"], stored["log_k"]
+        # The model trained in the first session keeps its scale: the stored global scale is reused. A relative model
+        # (or a MoGe model that is no longer downloadable, replaced by one) brings its own per-frame fits.
+        log_k = stored["log_k"]
+        if not relative:
+            scales = stored["scales"]
         _apply_corrections(ws, names, scales, log_k)
-        return {**stored.get("metrics", {}), "repaired": True}
+        return {**stored.get("metrics", {}), "repaired": True, "repair_model": model_name}
     if len(scales) < max(5, 0.2 * len(names)):
         ws.log(f"WARNING only {len(scales)} frames had a reliable depth scale; priors disabled")
         shutil.rmtree(ws.priors, ignore_errors=True)
@@ -182,15 +316,30 @@ def run(ws, cfg, repair=False):
         return {"priors": False, "metric_scale": False, "frames": len(names), "per_frame": rows,
                 "warnings": ["Depth priors could not be aligned to the camera reconstruction; trained without them."]}
 
-    log_values = np.array(list(scales.values()))
-    log_k = float(np.median(log_values))
-    mad = float(np.median(np.abs(log_values - log_k)))
+    extra_metrics, warnings = {}, []
+    if relative:
+        # Relative depth carries no metres: the scale comes from how high the phone was held above the floor
+        found = phone_height_scale(rec, pc.phone_height_m)
+        if found is None:
+            log_k, metric = 0.0, False
+            warnings.append("The floor could not be found under the walk: the scale is arbitrary (walking still works; "
+                            "the website estimates its own scale from the phone height).")
+        else:
+            log_k, metric = math.log(found["units_per_metre"]), True
+            extra_metrics = {"scale_source": f"phone held {pc.phone_height_m:.2f} m above the floor (assumed)", **found}
+            ws.log(f"priors: floor found {found['camera_height_units']:.3f} units below the cameras "
+                   f"({found['floor_points']} floor points); {pc.phone_height_m:.2f} m phone height -> "
+                   f"{1 / found['units_per_metre']:.4f} m per unit")
+    else:
+        log_values = np.array(list(scales.values()))
+        log_k, metric = float(np.median(log_values)), True
+        extra_metrics = {"scale_source": "metric depth model", "scale_spread_mad_log": float(np.median(np.abs(log_values - log_k)))}
     _apply_corrections(ws, names, scales, log_k)
     rec.transform(pycolmap.Sim3d(math.exp(-log_k), pycolmap.Rotation3d(), np.zeros(3)))
     rec.write(_sparse_dir(ws))
-    metrics = {"priors": True, "metric_scale": True, "model": model_name, "metres_per_original_unit": math.exp(-log_k),
-               "scale_spread_mad_log": mad, "frames": len(names), "frames_with_reliable_scale": len(scales),
-               "per_frame": rows}
+    metrics = {"priors": True, "metric_scale": metric, "model": model_name, "metres_per_original_unit": math.exp(-log_k),
+               "frames": len(names), "frames_with_reliable_scale": len(scales), "per_frame": rows, **extra_metrics,
+               **({"warnings": warnings} if warnings else {})}
     write_json(scales_path, {"log_k": log_k, "scales": scales, "metrics": metrics})
     return metrics
 

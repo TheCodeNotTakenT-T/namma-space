@@ -64,9 +64,12 @@ class SfmConfig:
 @dataclass
 class PriorsConfig:
     enabled: bool = True
-    model: str = "Ruicheng/moge-3-vitl"  # MoGe-3 (Aug 2026, MIT code and weights): finer point-map detail than MoGe-2.
-                                         # Needs FlexGEMM (Triton); without it the stage falls back to fallback_model
-    fallback_model: str = "Ruicheng/moge-2-vitl-normal"   # MIT code and weights
+    # 11 Dec 2026: MoGe's weights left Ruicheng/ for microsoft/ and became CC BY-NC-SA (non-commercial). The default is
+    # now Depth Anything V2 Small (Apache-2.0): relative depth, fitted to each frame's camera-solve points, with the metric
+    # scale from the phone's height above the floor. "microsoft/moge-3-vitl" still works here for non-commercial use.
+    model: str = "depth-anything/Depth-Anything-V2-Small-hf"
+    fallback_model: str = ""
+    phone_height_m: float = 1.45  # how high the phone was held (eye level); sets the metric scale with a relative model
     refine_steps: int = 3        # MoGe-3's sparse 3D refinement steps (its default)
     resolution_level: int = 9
     min_points: int = 30         # sparse points needed to trust a frame's depth scale
@@ -86,6 +89,7 @@ LATER_DEFAULTS = {("train", "ppisp"): False, ("train", "part_frames"): 700, ("tr
                   ("train", "means_lr_scale"): None, ("train", "steps_per_frame"): 45.0, ("train", "max_steps"): 80_000,
                   ("train", "erank_lambda"): 0.01, ("train", "carve_radius"): 0.25, ("train", "carve_every"): 500,
                   ("priors", "fallback_model"): "Ruicheng/moge-2-vitl-normal", ("priors", "refine_steps"): 3,
+                  ("priors", "phone_height_m"): 1.45,
                   ("mesh", "edge_filter"): 0.04, ("mesh", "fill_from_priors"): True, ("mesh", "gpu"): True,
                   ("sfm", "features"): "auto", ("sfm", "aliked_first_frames"): 0, ("sfm", "max_keypoints"): 4096, ("sfm", "feature_long_side"): 1600,
                   ("sfm", "match_overlap"): 12, ("sfm", "retrieval"): 10, ("sfm", "incremental_max_frames"): 1500,

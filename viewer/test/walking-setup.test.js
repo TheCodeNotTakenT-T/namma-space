@@ -71,3 +71,22 @@ test('the walking eye goes where the phone was, even when it was held low (10 De
   assert.equal(setup.eyeHeight, 1.0);
   assert.ok(Math.abs(summary.phoneHeight - 1.0) < 1e-9);
 });
+
+test('a first frame facing a wall close up opens facing the room instead (12 Dec: both rebuilt sites)', async () => {
+  // 0.7 m from the left wall, the phone looking straight at it (-X); the room is open behind.
+  const atWall = {...camera(-4.2, 2), rotation: [[0, 0, -1], [0, -1, 0], [-1, 0, 0]].map(([a, b, c], row) => [a, b, c].map((v, col) => v * [1, -1, -1][row]))};
+  const {setup, summary} = await deriveWalkingSetup({root: rawDemo(), cameras: [atWall, camera(-3, 2)], scene, floor: {y: 0}});
+  assert.equal(summary.entranceCamera, 0);
+  assert.equal(summary.turnedFromFilmed, true);
+  assert.ok(summary.filmedView < 1, `filmed view ${summary.filmedView} m`);
+  assert.ok(summary.openView >= 2.5, `open view ${summary.openView} m`);
+  const alignment = {origin: new Vector3(...setup.floor.origin), quaternion: new Quaternion().fromArray(setup.floor.quaternion)};
+  const frame = walkingFrame(rawDemo(), alignment, setup.metresPerUnit);
+  const forward = new Vector3(...setup.forward).transformDirection(frame.rawToNav);
+  const nav = p => new Vector3(...p).applyMatrix4(frame.rawToNav);
+  const wall = nav(new Vector3(-5, 1.5, 2).applyMatrix4(toRaw).toArray()).sub(nav(atWall.position)).setY(0).normalize();
+  assert.ok(Math.abs(forward.y) < 1e-6 && forward.dot(wall) < 0, 'level, facing away from the wall');
+  // A filmed view that is clear enough is kept (the first test: along the room).
+  const {summary: kept} = await deriveWalkingSetup({root: rawDemo(), cameras: [camera(-3, 2)], scene, floor: {y: 0}});
+  assert.equal(kept.turnedFromFilmed, false);
+});

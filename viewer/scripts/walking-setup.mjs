@@ -7,11 +7,12 @@
 // The floor comes from the pipeline's collision-mesh estimate; the scale from the monocular depth priors
 // when they agree with how high the phone was held (a phone held while walking is ~1.45 m up), otherwise
 // from that height. The entrance is the walkable spot under the first camera that has one, facing the way
-// that camera looked. Physical scale stays an estimate (metricVerified is false).
+// that camera looked, unless that view is blocked within a few metres (a video often starts pointed at a wall): then
+// towards the most open view from there. Physical scale stays an estimate (metricVerified is false).
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Vector3} from 'three';
+import {DoubleSide, Raycaster, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {buildNavigation} from '../src/navigation.js';
 import {floorAlignment, walkingFrame} from '../src/scene-alignment.js';
@@ -20,9 +21,41 @@ import {WALK_PROFILE, validateWalk} from '../aholo/saved-walk.js';
 const HAND_HEIGHT = 1.45;            // metres: a phone held while walking
 const PLAUSIBLE_HEIGHT = [0.9, 2.2]; // metres: depth-based scale outside this is wrong for a handheld capture
 const EYE_RANGE = [0.9, 2.0];        // metres: the walking eye height follows the phone height within this
+const OPEN_ENOUGH = 2.5;             // metres of clear view that keep the filmed heading at the entrance. Both rebuilt
+                                     // sites (12 Dec) opened pressed against a wall or a fan: the first frame of a video
+const VIEW_LIMIT = 12;               // metres: farther counts as this (so a doorway does not outvote a room)
 
 const median = values => [...values].sort((a, b) => a - b)[values.length >> 1];
 const forwardOf = camera => new Vector3(...camera.rotation.map(row => row[2]));      // camera +Z, OpenCV
+/**
+ * The heading to open on. The view along a heading is the median clear distance of three level rays 12 degrees
+ * apart at eye height, so a post or a gap does not decide it. The filmed heading stays when its view is at least
+ * OPEN_ENOUGH; otherwise the most open of `steps` headings around the entrance wins.
+ * @param target   the collision surface in walking coordinates (metres, +Y up, floor at 0)
+ * @param eye      Vector3 in walking coordinates
+ * @param heading  level unit Vector3: the filmed heading
+ */
+export function openHeading(target, eye, heading, steps = 36) {
+  const sides = [];
+  target.traverse(o => { for (const m of [o.material].flat()) if (m && m.side !== DoubleSide) { sides.push([m, m.side]); m.side = DoubleSide; } });
+  try {
+    const ray = new Raycaster(); ray.near = 0.05; ray.far = VIEW_LIMIT;
+    const along = angle => new Vector3(Math.cos(angle), 0, Math.sin(angle));
+    const clear = angle => { ray.set(eye, along(angle)); return ray.intersectObject(target, true)[0]?.distance ?? VIEW_LIMIT; };
+    const view = angle => [-0.21, 0, 0.21].map(o => clear(angle + o)).sort((a, b) => a - b)[1];
+    const base = Math.atan2(heading.z, heading.x), filmed = view(base);
+    if (filmed >= OPEN_ENOUGH) return {heading: heading.clone(), view: filmed, filmedView: filmed, turned: false};
+    let best = {angle: base, view: filmed};
+    for (let i = 1; i < steps; i++) {
+      const angle = base + i * 2 * Math.PI / steps, v = view(angle);
+      if (v > best.view + 1e-6) best = {angle, view: v};
+    }
+    return {heading: along(best.angle), view: best.view, filmedView: filmed, turned: best.angle !== base};
+  } finally {
+    for (const [m, side] of sides) m.side = side;
+  }
+}
+
 export const upOf = cameras => cameras.reduce((sum, c) => sum.sub(new Vector3(...c.rotation.map(row => row[1]))), new Vector3()).normalize();
 
 /**
@@ -68,6 +101,10 @@ export async function deriveWalkingSetup({root, cameras, scene, up = upOf(camera
     // The eye goes where the phone was: the splats look their best from the filmed viewpoints. Until 10 Dec the eye
     // was at least 1.3 m, and on a 33-min walk (phone 1.09 m up) the view sat well above the filmed path, near the ceiling.
     const eyeHeight = Math.min(EYE_RANGE[1], Math.max(EYE_RANGE[0], Math.round(raised * metresPerUnit * 20) / 20));
+    const level = forward.clone().transformDirection(frame.rawToNav).setY(0);
+    const opening = openHeading(frame.aligned, entranceNav.clone().setY(entranceNav.y + eyeHeight),
+      level.lengthSq() > 1e-8 ? level.normalize() : new Vector3(1, 0, 0));
+    if (opening.turned) forward = opening.heading.clone().transformDirection(frame.navToRaw);
     const setup = validateWalk({
       version: 1, type: 'namma-aholo-walk', profile: WALK_PROFILE, coordinateSpace: 'raw-ply-v1',
       sceneIdentity: `${scene.splatHash}:${scene.collisionHash}`,
@@ -84,7 +121,8 @@ export async function deriveWalkingSetup({root, cameras, scene, up = upOf(camera
     }
     const size = frame.bounds.getSize(new Vector3());
     return {setup, summary: {scaleSource, metresPerUnit, phoneHeight: raised * metresPerUnit, eyeHeight,
-      entranceCamera: start, walkableSquareMetres: Math.round(area), extentMetres: [size.x, size.z].map(v => Math.round(v * 10) / 10)}};
+      entranceCamera: start, openView: Math.round(opening.view * 10) / 10, filmedView: Math.round(opening.filmedView * 10) / 10,
+      turnedFromFilmed: opening.turned, walkableSquareMetres: Math.round(area), extentMetres: [size.x, size.z].map(v => Math.round(v * 10) / 10)}};
   } finally {
     navigation.dispose();
   }

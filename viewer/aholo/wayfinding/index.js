@@ -69,7 +69,13 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     tools.append(button);
     return button;
   };
-  const tagButton = studioAllowed ? toolButton('Tag places', 'Add and edit places and zones, and set up walking', () => api.setStudio(!studioMode), 'tag') : null;
+  // Always offered, so visitors know places can be tagged. Without the editor key it first explains how saving works
+  // (openTagSheet), and can still let them try the tools in this browser.
+  let tryTagging = false;
+  const tagButton = toolButton('Tag places', 'Add and edit places and zones', () => {
+    if (studioAllowed || tryTagging || studioMode) api.setStudio(!studioMode);
+    else openTagSheet();
+  }, 'tag');
   // Display settings and the tagging plate share the right side: opening one closes the other.
   const sidebar = document.getElementById('sidebar');
   const displayButton = toolButton('Display', 'Display quality and view settings', () => {
@@ -158,6 +164,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   const closeARSheet = () => { arSheet.hidden = true; };
   let arAfterPick = false;   // the next spot picked on the map starts AR to it
   async function openARSheet() {
+    tagSheet.hidden = true;
     const mode = await ar.mode;
     arAfterPick = false;
     const header = h('header', { class: 'wf-ar-sheet-head' },
@@ -192,6 +199,46 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     if (mode) parts.push(h('p', { class: 'wf-ar-sheet-tip' }, 'Stand where the 3D view shows you and face the same way: that first moment ties the model to the real room.'));
     arSheet.replaceChildren(...parts);
     arSheet.hidden = false;
+  }
+
+  // The tagging sheet for visitors: what places are for, how to unlock saving, or a try in this browser only.
+  const tagSheet = h('section', { class: 'wf-ar-sheet wf-tag-sheet', hidden: true, role: 'dialog', 'aria-label': 'Tag places' });
+  app.append(tagSheet);
+  const closeTagSheet = () => { tagSheet.hidden = true; };
+  function editorKey(text) {  // the key from a pasted editor link (…#key=…) or the key itself
+    const value = text.trim();
+    const match = value.match(/[#&]key=([^&\s]+)/);
+    return match ? decodeURIComponent(match[1]) : (/^[\w-]{8,}$/.test(value) ? value : null);
+  }
+  function openTagSheet() {
+    closeARSheet();
+    const field = h('input', { class: 'wf-tag-sheet-input', type: 'password', autocomplete: 'off', spellcheck: 'false',
+      placeholder: 'Paste the editor link or its key', 'aria-label': 'Editor link or key' });
+    const problem = h('p', { class: 'wf-ar-sheet-tip', role: 'status' });
+    const unlock = () => {
+      const key = editorKey(field.value);
+      if (!key) { problem.textContent = 'That is not an editor link: it ends in #key= followed by the key.'; return; }
+      location.hash = `key=${encodeURIComponent(key)}`;   // after #: never sent to a server or kept in its logs
+      location.reload();
+    };
+    field.addEventListener('keydown', event => { if (event.key === 'Enter') unlock(); });
+    tagSheet.replaceChildren(
+      h('header', { class: 'wf-ar-sheet-head' },
+        h('div', {}, h('span', { class: 'wf-ar-sheet-kicker' }, 'Tag places'),
+          h('strong', { class: 'wf-ar-sheet-title' }, 'Points of interest')),
+        h('button', { class: 'wf-icon-button', type: 'button', title: 'Close', html: icon('close', 16), onclick: closeTagSheet })),
+      h('p', { class: 'wf-ar-sheet-about' }, 'Tagged places appear in search, on the map, as labels in the room, and in walking and AR directions. Click a spot to add a place, or the corners of an area for a zone.'),
+      h('span', { class: 'wf-ar-sheet-kicker' }, 'Save them for every visitor'),
+      h('p', { class: 'wf-ar-sheet-tip' }, 'Saving needs this space’s editor link, which the studio gives with the live link.'),
+      h('div', { class: 'wf-ar-sheet-link' }, field,
+        h('button', { class: 'wf-ar-button primary', type: 'button', onclick: unlock }, 'Unlock tagging')),
+      problem,
+      h('button', { class: 'wf-ar-button', type: 'button', onclick: () => {
+        closeTagSheet(); tryTagging = true; api.setStudio(true);
+        toast('Tagging in this browser only: Export downloads the places as venue.json.');
+      } }, 'Try it in this browser'));
+    tagSheet.hidden = false;
+    field.focus();
   }
 
   function setupMode() {

@@ -414,10 +414,17 @@ html.ar-active #viewer-container, html.ar-active .wf-radar, html.ar-active .wf-s
 .wf-ar-sheet-place:disabled { cursor: default; opacity: 0.7; }
 .wf-ar-sheet-distance { font: 600 13px/1 var(--font-sign); color: var(--paper-soft); font-variant-numeric: tabular-nums; }
 .wf-ar-sheet-place:hover:not(:disabled) .wf-ar-sheet-distance { color: var(--signal-ink); }
+/* The tagging sheet for visitors shares the AR sheet's look, opened from the corner tools at the top right. */
+.wf-tag-sheet { top: 72px; bottom: auto; }
+.wf-tag-sheet-input { height: 44px; padding: 0 12px; border: 1px solid var(--line, rgba(255,255,255,0.14)); border-radius: var(--control-radius);
+  background: var(--ink-raised); color: var(--paper); font: 500 14px/1 var(--font-ui); }
+.wf-tag-sheet-input:focus { outline: 2px solid var(--signal); outline-offset: 1px; }
+#app.wf-boot .wf-tag-sheet, #app.wf-dollhouse .wf-tag-sheet, #app.wf-studio-on .wf-tag-sheet, html.ar-active .wf-tag-sheet { display: none; }
 @media (max-width: 600px) {
   .wf-ar-launch { top: calc(max(10px, env(safe-area-inset-top)) + 96px); right: 12px; bottom: auto; height: 40px; padding-right: 6px; }
   .wf-ar-launch-text { display: none; }
   .wf-ar-sheet { left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: auto; max-height: 68vh; }
+  .wf-tag-sheet { top: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .wf-ar-launch { animation: none; } }
 

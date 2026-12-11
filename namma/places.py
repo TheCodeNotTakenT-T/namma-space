@@ -34,6 +34,9 @@ MODEL = "google/owlv2-base-patch16-ensemble"
 VOCABULARY = {
     "window": ("Window", None, 1.0, ["a window"], True),
     "light": ("Light", None, 1.0, ["a ceiling light", "a tube light"], True),
+    # 11 Dec, first GPU run: without it every ceiling fan in an Indian room became a "Projector" (6 in the classroom,
+    # 9 in the common room)
+    "fan": ("Fan", None, 1.0, ["a ceiling fan"], True),
     "door": ("Door", "entrance", 0.8, ["a door", "a doorway"], False),
     "exit-sign": ("Exit sign", "entrance", 0.6, ["an exit sign"], False),
     "whiteboard": ("Whiteboard", "display", 1.2, ["a whiteboard"], False),
@@ -66,7 +69,10 @@ VOCABULARY = {
 ROWS_LIMIT = 3          # a comes-in-rows class with more groups than this is left out
 # Flat bright rectangles: a dim window scored 0.33 as a whiteboard on the classroom clip (11 Dec), so boards and
 # screens need a clearer score than the general threshold.
-STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notice-board": 0.4}
+STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notice-board": 0.4, "projector": 0.4}
+# Within one class, a group seen in fewer than this share of the frames of the class's best-seen group is a ghost of
+# it (11 Dec: one table tennis table seen in 121 frames also left groups of 4 frames 2 m away).
+RELATIVE_SUPPORT = 0.25
 SAME_SPOT = 0.6         # metres: places of the same kind closer than this are one place
 
 
@@ -77,6 +83,7 @@ class Detection:
     frame: int           # index in the frame list (walk order)
     point: np.ndarray    # [3] reconstruction coordinates
     box: list = field(default_factory=list)
+    size: float = 0.0    # metres: the box's width at the object's distance (a big table merges over its own length)
 
 
 @dataclass
@@ -87,6 +94,7 @@ class Group:
     scores: list
     first: int
     best: Detection
+    sizes: list = field(default_factory=list)
 
     @property
     def position(self):
@@ -95,6 +103,10 @@ class Group:
     @property
     def score(self):
         return float(np.mean(self.scores))
+
+    @property
+    def size(self):
+        return float(np.median(self.sizes)) if self.sizes else 0.0
 
 
 def lift(u, v, K, c2w, depth):
@@ -133,14 +145,17 @@ def group(detections, min_views):
         radius = VOCABULARY[cls][2]
         mine = []
         for det in sorted((d for d in detections if d.cls == cls), key=lambda d: -d.score):
-            near = [g for g in mine if np.linalg.norm(g.position - det.point) <= radius]
+            reach = lambda g: max(radius, min(3.0, 0.5 * max(g.size, det.size)))  # noqa: E731
+            near = [g for g in mine if np.linalg.norm(g.position - det.point) <= reach(g)]
             if near:
                 g = min(near, key=lambda g: np.linalg.norm(g.position - det.point))
                 g.points.append(det.point); g.frames.add(det.frame); g.scores.append(det.score)
-                g.first = min(g.first, det.frame)
+                g.sizes.append(det.size); g.first = min(g.first, det.frame)
             else:
-                mine.append(Group(cls, [det.point], {det.frame}, [det.score], det.frame, det))
-        groups += [g for g in mine if len(g.frames) >= min_views]
+                mine.append(Group(cls, [det.point], {det.frame}, [det.score], det.frame, det, [det.size]))
+        if mine:
+            best = max(len(g.frames) for g in mine)
+            groups += [g for g in mine if len(g.frames) >= max(min_views, RELATIVE_SUPPORT * best)]
     return groups
 
 
@@ -280,6 +295,7 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
                 z = box_depth(depth, box, frame.width, frame.height)
                 if z is not None:
                     point = lift(u, v, K, c2w, z)
+                    distance = z
                 else:
                     try:
                         hit = mesh_ray(*ray(u, v, K, c2w)) if mesh_ray else None
@@ -289,9 +305,10 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
                     if hit is None:
                         continue
                     point = np.asarray(hit, float)
+                    distance = float(np.linalg.norm(point - c2w[:3, 3]))
                 if np.linalg.norm(point - c2w[:3, 3]) > pc.max_distance:
                     continue
-                detections.append(Detection(cls, score, int(i), point, box))
+                detections.append(Detection(cls, score, int(i), point, box, (box[2] - box[0]) * distance / K[0, 0]))
         groups = group(detections, pc.min_views)
         chosen = choose(groups, pc.max_places)
         venue = to_venue(chosen, title)

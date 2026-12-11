@@ -107,6 +107,14 @@ def main():
         venue2 = json.loads((root / "places" / "venue.json").read_text())
         assert [p["name"] for p in venue2["pois"]] == names, venue2["pois"]
 
+        # Without priors but with depth rendered from the splats (here: the true depth), places land on the objects
+        # even when the mesh ray would miss
+        places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=lambda o, d: None, rendered=lambda f: f.depth)
+        venue3 = json.loads((root / "places" / "venue.json").read_text())
+        where3 = {p["name"]: np.array(p["position"]) for p in venue3["pois"]}
+        assert [p["name"] for p in venue3["pois"]] == names, venue3["pois"]
+        assert np.linalg.norm(where3["Whiteboard"] - OBJECTS["board"][1]) < 0.05
+
         # The venue passes the viewer's own validation (viewer/src/venue.js), when Node.js is here
         node = shutil.which("node")
         if node:

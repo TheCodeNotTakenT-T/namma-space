@@ -296,7 +296,7 @@ def suppress(found, overlap=0.5):
     return kept
 
 
-def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
+def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
     """The places stage. Returns (metrics, outputs); never raises for a detection problem."""
     pc = cfg.places
     out = ws.root / "places"
@@ -313,6 +313,8 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
             frames, _, _ = T.load_dataset(ws, with_priors=True)
         if mesh_ray is None:
             mesh_ray = _mesh_ray(ws)
+        if rendered is None:
+            rendered = _rendered_depth(ws)
         picks = np.unique(np.linspace(0, len(frames) - 1, min(pc.max_views, len(frames))).round().astype(int)) \
             if frames else np.zeros(0, int)
         ws.status(stage="places", message="Loading the object detector", progress=None)
@@ -326,6 +328,15 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
             boxes += len(found)
             depth = frame.depth if frame.has_depth else None
             depth = depth.float().numpy() if hasattr(depth, "float") else depth
+            if depth is None and rendered is not None and found:
+                # 11 Dec: a restored job had no depth priors (MoGe could not be downloaded), and rays on the collision
+                # mesh pass through chairs and bins to the wall behind; the trained splats' own depth puts the place on
+                # the surface the visitor sees
+                try:
+                    depth = rendered(frame)
+                except Exception as error:
+                    ws.log(f"WARNING places: rendering depth failed ({type(error).__name__}: {error}); using the mesh")
+                    rendered = None
             K, c2w = np.asarray(frame.K, float), np.asarray(frame.c2w, float)
             margin = 0.01 * max(frame.width, frame.height)
             for cls, score, box in found:
@@ -393,6 +404,28 @@ def ray_hit_numpy(vertices, faces, origin, direction):
     if not hit.any():
         return None
     return origin + direction * float(t[hit].min())
+
+
+def _rendered_depth(ws, long_side=960, min_alpha=0.5):
+    """frame -> z-depth map [h, w] rendered from the trained splats (0 where they are too faint), or None when the model
+    or the GPU renderer is not there."""
+    try:
+        import torch
+        from namma import trainer as T
+        from namma.mesh import load_splats, scaled
+        if not torch.cuda.is_available() or not (ws.train / "final.pt").exists():
+            return None
+        splats, sh_degree = load_splats(ws, "cuda")
+    except Exception:
+        return None
+
+    def depth(frame):
+        small = scaled(frame, long_side)
+        with torch.no_grad():
+            renders, alphas, _ = T.render(splats, small, sh_degree, "cuda")
+        z = renders[0, ..., 3].float().cpu().numpy()
+        return np.where(alphas[0, ..., 0].float().cpu().numpy() > min_alpha, z, 0.0)
+    return depth
 
 
 def _mesh_ray(ws):

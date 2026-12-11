@@ -890,14 +890,29 @@ class Trainer:
         """Scores on held-out frames. psnr/ssim compare the plain render, which is what the web viewer shows;
         cc_psnr/cc_ssim compare it after the best colour map onto the photo, so exposure differences between
         frames do not count; isp_psnr (PPISP runs) applies the colour corrections PPISP predicts for a new view;
-        lpips (final scores only, AlexNet, lower is better) is the perceptual distance papers report."""
+        lpips (final scores only, AlexNet, lower is better) is the perceptual distance papers report.
+        depth_err / depth_bad (frames with a depth prior): median |log(rendered depth / prior depth)| and the share of
+        pixels more than 25% off. Held-out frames sit on the filmed path, so colour scores miss the haze and floaters
+        seen when walking elsewhere (11 Dec: the plain recipe raised the classroom's PSNR and looked worse off the
+        path); misplaced splats show up in depth even where the colours match."""
         ids = self.test_ids or self.train_ids[:: max(1, len(self.train_ids) // 20)]
-        scores = {key: [] for key in ("psnr", "ssim", "cc_psnr", "cc_ssim", "isp_psnr", "lpips")}
+        scores = {key: [] for key in ("psnr", "ssim", "cc_psnr", "cc_ssim", "isp_psnr", "lpips", "depth_err", "depth_bad")}
         perceptual = _lpips_model(self.device) if lpips else None
         for i in ids:
             frame = self.frames[i]
-            renders, _, _ = self.draw(frame, self.tc.sh_degree, mode="RGB", c2w=self.camera(i))
+            renders, alphas, _ = self.draw(frame, self.tc.sh_degree, mode="RGB+ED", c2w=self.camera(i))
             raw = renders[..., :3]
+            prior = frame.depth if frame.has_depth else None
+            if prior is not None:
+                h, w = prior.shape
+                rendered = torch.nn.functional.interpolate(renders[..., 3][None].float(), size=(h, w), mode="area")[0, 0]
+                solid = torch.nn.functional.interpolate(alphas[..., 0][None].float(), size=(h, w), mode="area")[0, 0] > 0.5
+                ref = prior.to(self.device).float()
+                valid = solid & (ref > 0) & (rendered > 0)
+                if valid.sum() > 100:
+                    err = torch.abs(torch.log(rendered[valid] / ref[valid]))
+                    scores["depth_err"].append(float(err.median()))
+                    scores["depth_bad"].append(float((err > np.log(1.25)).float().mean()))
             rgb = raw.clamp(0, 1)
             gt = frame.image.to(self.device).float()[None] / 255.0
             scores["psnr"].append(psnr_value(rgb, gt))

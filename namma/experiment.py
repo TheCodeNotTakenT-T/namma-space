@@ -38,6 +38,11 @@ VARIANTS = {  # in the order the notebook runs them: the likeliest fix first
     "depth-hold": {"train": {"depth_lambda_end": 0.2}},  # the depth priors keep their full weight to the end
     "sparse": {"train": {"init": "sparse"}},  # camera-solve points only (that walk started 20% above cap_max)
     "ppisp": {"train": {"ppisp": True}},    # NVIDIA PPISP colour model instead of the per-frame affine fix
+    # 11 Dec: the plain recipe (no priors) raised held-out PSNR but looked hazier off the filmed path than Round 2,
+    # which trained with these. Judge them by depth_err / depth_bad as well as PSNR.
+    "geometry": {"train": {"depth_lambda": 0.2, "depth_lambda_end": 0.02, "normal_lambda": 0.05, "init": "dense"}},
+    "geometry-clean": {"train": {"depth_lambda": 0.2, "depth_lambda_end": 0.02, "normal_lambda": 0.05, "init": "dense",
+                                 "erank_lambda": 0.01, "carve_radius": 0.25}},
 }
 DESCRIPTIONS = {
     "lr1": "Positions learn at gsplat's usual rate, not 3-7x it (the long-walk suspect)",
@@ -46,6 +51,8 @@ DESCRIPTIONS = {
     "depth-hold": "Depth priors keep their full weight to the end instead of fading to a tenth",
     "sparse": "Start from the camera-solve points only (no extra depth points)",
     "ppisp": "PPISP colour model: exposure, vignetting, colour and response per frame",
+    "geometry": "Round 2's geometry: depth and normal priors and a dense start from them",
+    "geometry-clean": "Geometry priors plus the needle penalty and floaters cleared from the walked path",
 }
 # Every variant: no score gate (a poor variant must still report its scores).
 EXPERIMENT_SETTINGS = {"train": {"min_psnr": 0.0}}

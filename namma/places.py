@@ -29,8 +29,12 @@ import numpy as np
 
 MODEL = "google/owlv2-base-patch16-ensemble"
 
-# class -> (display name, venue category, merge radius in metres, phrases, comes-in-rows)
+# class -> (display name, venue category, merge radius in metres, phrases, comes-in-rows). A category of None marks a
+# distractor: OWLv2 gives each box to its best-matching phrase, so without "a window" a bright window is called a
+# whiteboard (seen on the classroom clip, 11 Dec); distractors take those boxes and never become places.
 VOCABULARY = {
+    "window": ("Window", None, 1.0, ["a window"], True),
+    "light": ("Light", None, 1.0, ["a ceiling light", "a tube light"], True),
     "door": ("Door", "entrance", 0.8, ["a door", "a doorway"], False),
     "exit-sign": ("Exit sign", "entrance", 0.6, ["an exit sign"], False),
     "whiteboard": ("Whiteboard", "display", 1.2, ["a whiteboard"], False),
@@ -56,8 +60,14 @@ VOCABULARY = {
     "printer": ("Printer", "utility", 0.6, ["a printer"], False),
     "ac": ("Air conditioner", "utility", 0.8, ["an air conditioner"], False),
     "bin": ("Dustbin", "utility", 0.5, ["a dustbin", "a trash can"], True),
+    "socket": ("Power socket", "utility", 0.4, ["a wall power socket"], True),
+    "bench": ("Bench", "seating", 0.9, ["a bench"], True),
+    "chair": ("Chair", "seating", 0.6, ["a chair"], True),
 }
 ROWS_LIMIT = 3          # a comes-in-rows class with more groups than this is left out
+# Flat bright rectangles: a dim window scored 0.33 as a whiteboard on the classroom clip (11 Dec), so boards and
+# screens need a clearer score than the general threshold.
+STRICT = {"whiteboard": 0.4, "blackboard": 0.4, "screen": 0.4, "tv": 0.4, "notice-board": 0.4}
 SAME_SPOT = 0.6         # metres: places of the same kind closer than this are one place
 
 
@@ -140,7 +150,7 @@ def choose(groups, max_places):
     counts = {}
     for g in groups:
         counts[g.cls] = counts.get(g.cls, 0) + 1
-    kept = [g for g in groups if not (VOCABULARY[g.cls][4] and counts[g.cls] > ROWS_LIMIT)]
+    kept = [g for g in groups if VOCABULARY[g.cls][1] is not None and not (VOCABULARY[g.cls][4] and counts[g.cls] > ROWS_LIMIT)]
     kept.sort(key=lambda g: (-len(g.frames), -g.score))
     chosen = []
     for g in kept:
@@ -265,6 +275,8 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None):
             depth = depth.float().numpy() if hasattr(depth, "float") else depth
             K, c2w = np.asarray(frame.K, float), np.asarray(frame.c2w, float)
             for cls, score, box in found:
+                if score < STRICT.get(cls, 0.0):
+                    continue
                 u, v = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
                 z = box_depth(depth, box, frame.width, frame.height)
                 if z is not None:

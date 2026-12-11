@@ -119,7 +119,7 @@ and keeps the places.
 | --- | --- |
 | [`notebooks/namma_space.py`](notebooks/namma_space.py) | **Namma Space Studio**, the marimo notebook you open on molab |
 | [`build_space.sh`](build_space.sh), [`namma/local.py`](namma/local.py) | the one-command build on your own GPU |
-| [`molab_setup.sh`](molab_setup.sh), [`env/`](env/) | the pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, MoGe, COLMAP (pycolmap), Open3D, Node.js |
+| [`molab_setup.sh`](molab_setup.sh), [`env/`](env/) | the pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, Depth Anything V2 (transformers), COLMAP (pycolmap), Open3D, Node.js |
 | [`namma/`](namma/) | the pipeline: `frames`, `sfm` + `matching`, `priors`, `trainer`, `mesh`, `export`, `site` (run by `pipeline`); `driver`, `resume`, `backup`, `session`, `studio`, `drive_login` for the studio; `publish` (Cloudflare); `capture_check`, `diagnose`, `experiment`, `compare`, `benchmark` |
 | [`viewer/`](viewer/) | the web viewer: splat rendering, walking, places, search, routes, map, AR; the site packager; the live-places function ([viewer/README.md](viewer/README.md)) |
 | [`scripts/molab_recover.sh`](scripts/molab_recover.sh) | after a molab reset, with nobody at the studio: code, login, setup, resume |
@@ -138,8 +138,8 @@ settings it was created with, so changing a default only affects new jobs. The s
 | sfm | SIFT first; ALIKED + LightGlue on the GPU when SIFT leaves over 10% unplaced (walks of 2,500+ frames try ALIKED first) | SIFT poses were more precise on our classroom (23.4 vs 22.7 dB colour-matched); learned features placed all 3,969 frames of a 33-min multi-room walk |
 | sfm | SIFT matched on the GPU whenever there is one | COLMAP's CPU matcher used 50+ GB on a 7-minute video and crashed molab three times (10 Dec); the GPU path uses ~5 GB |
 | sfm | GLOMAP global solve + re-triangulation + bundle adjustment; incremental only when that fails | 1.63 → 1.03 px in 17 s on the classroom; the incremental mapper took 210 s for 0.92 px |
-| priors | MoGe-3 metric depth + normals, aligned to the SfM points | gives the scene real metres (eye height, walking speed) and fills plain walls in the collision mesh |
-| train | the published gsplat MCMC recipe: 1M Gaussians, 20 steps per training frame between 30k and 80k, no extra losses | ties our heavier recipe on the Mip-NeRF 360 room (30.92 dB) and the DL3DV store (27.88 dB), and beats it by 2.8 dB on phone footage, where the extras were unstable |
+| priors | Depth Anything V2 Small (Apache-2.0) per frame, fitted to the SfM points; metric scale from the phone's height above the floor (1.45 m) | agrees with the camera solve to 2.5-3.1% (median); gives the scene real metres, guides training, fills plain walls in the collision mesh and puts places on the right surface |
+| train | gsplat MCMC, 1M Gaussians, 20 steps per training frame between 30k and 80k, plus depth (0.2 → 0.02) and normal (0.05) losses against the priors, a dense start from them, a needle penalty and floaters cleared from the walked path | Round 1 classroom, same inputs: 24.33 dB / LPIPS 0.276 with rendered depth 15% off the priors (median), against 23.20 dB / 0.310 / 46% off without them; without priors training also collapsed to 18.0 dB once |
 | train | collapse rollback, then classic 3DGS if MCMC does not converge, and a 16 dB stop | a 33-min multi-room walk collapsed under MCMC at 15.8 dB; classic 3DGS held 21.5, and 80k steps reached 23.9 |
 | mesh | TSDF of rendered depth on a 2 cm grid, 8 cm surface band, a 35 cm walkway kept clear either side of the filmed path | a thinner band broke walls apart; a shiny floor buried the walkway until the filmed path was cleared |
 | places | OWLv2 (open vocabulary) on up to 300 frames, score 0.3; a place needs 3 different frames; rows of chairs, benches and desks are left out | one-frame false alarms never become places; a classroom does not need 40 "Bench" labels |
@@ -172,7 +172,8 @@ run on every push ([.github/workflows/checks.yml](.github/workflows/checks.yml))
 - **Round 3 preparation (Dec):**
   - long multi-room walks: learned features, GPU matching, the classic-3DGS fallback, steps per frame;
   - the walking fixes for real buildings (shiny floors, a phone held low);
-  - the recipe freeze to plain gsplat MCMC after benchmark calibration;
+  - the recipe freeze to plain gsplat MCMC after benchmark calibration, then depth and normal priors back on once
+    off-path haze could be measured (12 Dec);
   - the phone layout and AR.
 
 ## Licences

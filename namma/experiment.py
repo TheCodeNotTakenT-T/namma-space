@@ -35,6 +35,8 @@ VARIANTS = {  # in the order the notebook runs them: the likeliest fix first
     "lr1": {"train": {"means_lr_scale": 1.0}},  # positions (and MCMC's position noise) at gsplat's usual rate
     "default": {"train": {"strategy": "default", "max_gaussians": 3_000_000}},  # 3DGS densification: no MCMC moves
     "baseline": {},                         # today's trainer: the Round 1 room, and the multi-room walk that collapsed (6 Dec)
+    "plain": {"train": {"depth_lambda": 0.0, "depth_lambda_end": 0.0, "normal_lambda": 0.0, "init": "sparse",
+                        "erank_lambda": 0.0, "carve_radius": 0.0}},  # the 9-11 Dec recipe: no priors, needle penalty or carving
     "depth-hold": {"train": {"depth_lambda_end": 0.2}},  # the depth priors keep their full weight to the end
     "sparse": {"train": {"init": "sparse"}},  # camera-solve points only (that walk started 20% above cap_max)
     "ppisp": {"train": {"ppisp": True}},    # NVIDIA PPISP colour model instead of the per-frame affine fix
@@ -51,6 +53,7 @@ DESCRIPTIONS = {
     "depth-hold": "Depth priors keep their full weight to the end instead of fading to a tenth",
     "sparse": "Start from the camera-solve points only (no extra depth points)",
     "ppisp": "PPISP colour model: exposure, vignetting, colour and response per frame",
+    "plain": "The 9-11 Dec plain recipe: no depth or normal priors, sparse start, no needle penalty or carving",
     "geometry": "Round 2's geometry: depth and normal priors and a dense start from them",
     "geometry-clean": "Geometry priors plus the needle penalty and floaters cleared from the walked path",
 }

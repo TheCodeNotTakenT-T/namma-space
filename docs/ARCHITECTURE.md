@@ -60,7 +60,7 @@ flowchart TB
     v["input/v01_*.mp4, v02_*.mp4 …<br/>(job copies, deleted after frames)"]
     f["<b>frames</b> · namma/frames.py<br/>sharp keyframes, ≥ 2 per second,<br/>upright, HDR → SDR"]
     s["<b>sfm</b> · namma/sfm.py + matching.py<br/>SIFT (ALIKED + LightGlue rescue),<br/>matched on the GPU, GLOMAP + refinement"]
-    p["<b>priors</b> · namma/priors.py<br/>undistort at 2880 px,<br/>MoGe-3 depth + normals, metric scale"]
+    p["<b>priors</b> · namma/priors.py<br/>undistort at 2880 px,<br/>Depth Anything V2 depth + normals,<br/>metric scale from the phone height"]
     t["<b>train</b> · namma/trainer.py<br/>gsplat MCMC, 1M Gaussians,<br/>30k-80k steps, held-out scores"]
     m["<b>mesh</b> · namma/mesh.py<br/>TSDF of rendered depth → collision,<br/>walkway kept clear under the filmed path"]
     e["<b>export</b> · namma/export.py<br/>DOWNLOAD_THIS/result-&lt;id&gt;/"]
@@ -82,7 +82,7 @@ flowchart TB
 ```mermaid
 flowchart LR
     K["keyframes<br/>(up to 300, along the walk)"] --> O["OWLv2 detector<br/>fixed indoor vocabulary:<br/>door, exit sign, whiteboard,<br/>screen, stairs, lift, toilet,<br/>water cooler, extinguisher…"]
-    O -->|"box + class + score ≥ 0.3"| L["lift to 3D:<br/>ray through the box centre<br/>× MoGe-3 metric depth<br/>(or the collision mesh)"]
+    O -->|"box + class + score ≥ 0.3"| L["lift to 3D:<br/>ray through the box centre<br/>× metric depth prior<br/>(or the collision mesh)"]
     L --> G["group per class<br/>within 0.5-1.5 m"]
     G -->|"seen in ≥ 3 frames"| C["choose:<br/>drop crowded rows (benches),<br/>merge same kind, same spot,<br/>name in walk order"]
     C --> V["places/venue.json<br/>search, labels, routes, AR"]
@@ -92,7 +92,7 @@ flowchart LR
 - **Detection:** OWLv2 (`google/owlv2-base-patch16-ensemble`, Apache-2.0) is an open-vocabulary detector: it is given
   phrases ("a door", "a fire extinguisher") instead of a fixed class list, so the vocabulary (`namma/places.py`
   `VOCABULARY`) maps straight onto the viewer's place kinds (`viewer/src/venue.js` `CATEGORIES`).
-- **Placement:** the 3D point is the box centre at the depth MoGe-3 measured there; that depth is metric and aligned
+- **Placement:** the 3D point is the box centre at the depth prior's value there (Depth Anything V2, fitted to the camera solve); that depth is metric and aligned
   to the camera solve, so places land on the real surface. A frame without depth uses the first hit of the ray on
   the collision mesh, the same surface a person clicks when tagging by hand.
 - **Agreement:** a place must be seen in at least 3 different frames (`places.min_views`), so a one-frame false

@@ -112,6 +112,12 @@ class TrainConfig:
     # phone footage of two rooms 21.2 / 0.596 vs 18.45 / 0.648, and ours without depth collapsed to 17.2. Ours is
     # never clearly better and is unstable on phone footage. Each addition stays available as a setting; existing jobs
     # keep their stored values (LATER_DEFAULTS lists the old ones). Large spaces may look softer at 1M (church, 6 Dec).
+    # 12 Dec (geometry back on): with Depth Anything priors, the plain recipe's off-path haze was measured as depth_err
+    # (median |log(rendered depth / prior)| on held-out frames). Round 1 classroom, same frames, solve and priors:
+    # plain 23.20 dB / LPIPS 0.310 / depth_err 0.376 (61% of pixels >25% off), and plain collapsed to 18.0 dB on a
+    # second run; depth 0.2->0.02 + normals 0.05 + dense start 24.30 / 0.268 / 0.158 (22%); the same plus the needle
+    # penalty and carving 24.33 / 0.276 / 0.138 (18%). New jobs train with the last. All of it is skipped on a space
+    # without priors (dense start, depth/normal losses) or without metric scale (carving).
     steps: int = 30_000          # at least this many steps per pass
     steps_per_frame: float = 20.0  # and this many per training frame (0 = steps only), at most max_steps. 30k steps over
     max_steps: int = 80_000        # 1,330 frames (church, 6 Dec) showed each frame ~22 times and left it soft; over 3,803
@@ -148,9 +154,9 @@ class TrainConfig:
     scale_reg: Optional[float] = None
     init_opacity: Optional[float] = None
     init_scale: Optional[float] = None
-    depth_lambda: float = 0.0    # log-depth L1 against aligned priors, decays to depth_lambda_end
-    depth_lambda_end: float = 0.0
-    normal_lambda: float = 0.0   # 1 - cos against prior normals, from normal_start
+    depth_lambda: float = 0.2    # log-depth L1 against aligned priors, decays to depth_lambda_end
+    depth_lambda_end: float = 0.02
+    normal_lambda: float = 0.05  # 1 - cos against prior normals, from normal_start
     normal_start: int = 3000
     appearance: bool = False     # per-image colour correction (exposure / white balance). Off by default since 9 Dec:
                                  # Room (recipe v3, 39 held-out views) 30.57 dB / LPIPS 0.155 without it, 30.09 / 0.158
@@ -166,7 +172,7 @@ class TrainConfig:
                                  # 0.155). Existing jobs keep their stored value (LATER_DEFAULTS still lists True).
     pose_opt_lr: float = 1e-5
     pose_opt_reg: float = 1e-6
-    init: str = "sparse"         # "dense": SfM points + depth-prior points that neighbouring frames agree on, starting
+    init: str = "dense"          # "dense": SfM points + depth-prior points that neighbouring frames agree on, starting
                                  # faint; "sparse": SfM points only. Classroom test (6,000 steps): LPIPS 0.267 vs 0.296,
                                  # SSIM 0.858 vs 0.854, PSNR 20.17 vs 20.23 dB
     init_voxel: float = 0.03     # metres: at most one depth point per voxel
@@ -182,10 +188,10 @@ class TrainConfig:
                                  # church (5.49) trained in two parts on 6 Dec, each at about half the rate, and did not
                                  # collapse; as one model at the full 5.49 (7 Dec) it collapsed to 11.3 dB with 17,858 of
                                  # 5M splats left. The classroom (2.02) trains fine. Under test: 1.0 for the church
-    erank_lambda: float = 0.0    # penalises needle-shaped Gaussians (effective rank below 2: one long axis), which look
+    erank_lambda: float = 0.01   # penalises needle-shaped Gaussians (effective rank below 2: one long axis), which look
                                  # right from the training views and streak from anywhere else (Hyung et al., NeurIPS 2024,
                                  # arXiv 2406.11672). 0 = off
-    carve_radius: float = 0.0    # metres: the camera walked through this space, so nothing solid is within it of any
+    carve_radius: float = 0.25   # metres: the camera walked through this space, so nothing solid is within it of any
                                  # camera position. Gaussians there are floaters: every carve_every steps they are made
                                  # transparent (MCMC moves them to real surfaces) and the export leaves them out. Metric
                                  # scenes only; 0 = off. The church's first-frame preview was black with such haze

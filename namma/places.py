@@ -19,7 +19,6 @@
 Nothing here may fail the build: any error leaves an empty venue and a warning.
 """
 import json
-import math
 import re
 import time
 import unicodedata

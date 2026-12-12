@@ -260,6 +260,12 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     const o=camera.position;
     return surface.blocked(from ?? [o.x,o.y,o.z],raw,margin/scale);
   }
+  function canSee(foot,anchor){
+    if(!surface||!scale)return false;
+    const eye=new THREE.Vector3(foot.x,foot.y+eyeHeight,foot.z).applyMatrix4(navToRaw);
+    const end=new THREE.Vector3().copy(anchor).applyMatrix4(navToRaw);
+    return !surface.blocked(eye.toArray(),end.toArray(),0.15/scale);
+  }
   /** Put the walker on the walkable spot nearest to a point and, optionally, face another point. */
   function teleport(point,toward=null){
     if(!state)return false;
@@ -279,13 +285,16 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     const v=new THREE.Vector3(d.x,d.y,d.z).transformDirection(rawToNav);const n=Math.hypot(v.x,v.z)||1;
     return{x:v.x/n,z:v.z/n};
   }
-  /** Turn to face a floor direction, keeping the horizon level. `blend` below 1 turns part of the way. */
+  /** Face a floor direction or, with y supplied, a point above or below eye level. */
   function setHeading(direction,blend=1){
     if(!state||Math.hypot(direction.x,direction.z)<1e-6)return;
     const now=heading(),from=Math.atan2(now.x,now.z),to=Math.atan2(direction.x,direction.z);
     let turn=to-from;while(turn>Math.PI)turn-=2*Math.PI;while(turn<-Math.PI)turn+=2*Math.PI;
     const angle=from+turn*Math.min(1,Math.max(0,blend));
-    const forward=new THREE.Vector3(Math.sin(angle),0,Math.cos(angle)).transformDirection(navToRaw);
+    const current=camera.getWorldDirection(new ViewVector3());
+    const pitch=Math.asin(THREE.MathUtils.clamp(new THREE.Vector3().copy(current).transformDirection(rawToNav).y,-0.996,0.996));
+    const tilt=Math.atan2(direction.y ?? 0,Math.hypot(direction.x,direction.z));
+    const forward=new THREE.Vector3(Math.sin(angle),Math.tan(pitch+(tilt-pitch)*blend),Math.cos(angle)).transformDirection(navToRaw);
     const up=new THREE.Vector3(0,1,0).transformDirection(navToRaw);camera.up.set(up.x,up.y,up.z);
     camera.lookAt(new ViewVector3(camera.position.x+forward.x,camera.position.y+forward.y,camera.position.z+forward.z));dirty();
   }
@@ -299,7 +308,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     toRaw:point=>new THREE.Vector3(point.x,point.y,point.z).applyMatrix4(navToRaw).toArray(),
     upRaw:()=>new THREE.Vector3(0,1,0).transformDirection(navToRaw).toArray(),
     metresPerUnit:()=>scale,eyeHeight:()=>eyeHeight,hasSurfaces:()=>drawables.length>0,
-    pickSurface,occluded,teleport,advance,heading,setHeading,
+    pickSurface,occluded,canSee,teleport,advance,heading,setHeading,
   };
   function drawMap(){ctx.clearRect(0,0,240,180);if(!bounds)return;const size=bounds.getSize(new THREE.Vector3());const k=Math.min(220/Math.max(size.x,.1),160/Math.max(size.z,.1));
     const xy=p=>[10+(p.x-bounds.min.x)*k,10+(p.z-bounds.min.z)*k];

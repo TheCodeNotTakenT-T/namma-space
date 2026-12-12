@@ -25,6 +25,7 @@ import { createJoystick } from './joystick.js';
 import { boundaryEdges } from '../../src/route.js';
 import { dominantAngle, roomBox } from '../../src/room.js';
 import { bestOrder, tourLength } from '../../src/tour.js';
+import { approach, arrivalView, canStandBeside } from '../../src/approach.js';
 
 const OFF_ROUTE = 1.2;      // metres off the line before the route is recalculated
 const ARRIVED = 0.75;       // metres from the destination that count as arriving
@@ -279,7 +280,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   // ---- venue state ---------------------------------------------------------------------------------
 
   const storageKey = () => (scene?.identity ? `namma:venue:v1:${scene.identity}` : null);
-  const strip = ({ kind, zoneName, levelName, reachable, ...place }) => place;
+  const strip = ({ kind, zoneName, levelName, reachable, beside, ...place }) => place;
   const attempt = action => { try { action(); return null; } catch (error) { return error.message; } };
 
   /** Adopt a changed venue: keep a draft in this browser, rebuild the indexes and refresh every view. */
@@ -364,7 +365,10 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     }
     for (const entry of entries.values()) {
       entry.place.levelName = venue.levels.length > 1 ? levelName.get(entry.place.level) : undefined;
-      entry.target = navigation.target(entry.nav);
+      const allowBeside = canStandBeside(entry.place);
+      const route = allowBeside && approach(navigation, walk.player().point, entry.nav, { canSee: walk.canSee, allowBeside });
+      entry.target = route?.target ?? navigation.target(entry.nav);
+      entry.place.beside = Boolean(route?.beside);
       entry.place.reachable = Boolean(entry.target);       // some walkable floor lies beside the place
     }
 
@@ -426,7 +430,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     labels.select(id); minimap.select(id);
     const shown = startRoute(id, { panel: false });
     if (!dollhouse.isFlying()) pingFrom(entry.target?.point ?? entry.nav, 6);
-    panel.showPlace(entry.place, { distance: shown ? active.description.length : Infinity, studio: studioMode, inVisit: visit.includes(id) });
+    panel.showPlace(entry.place, { distance: shown ? active.description.length : Infinity, blocked: active?.view?.blocked, studio: studioMode, inVisit: visit.includes(id) });
     dirty();
   }
 
@@ -456,6 +460,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     if (!points) { path.clear(); minimap.setRoute(null); active = null; return false; }
     const description = describeRoute(points, { destination: entry.place.name });
     active = { place: entry.place, target: entry.target.point, points, description, travelled: 0, guiding: active?.guiding && active.place.id === id, arrived: false, live: openPanel || Boolean(active?.live && active.place.id === id) };
+    if (entry.place.kind === 'poi' && !entry.place.beside) active.view = arrivalView(points, entry.nav, walk.canSee);
     path.show(points);
     minimap.setRoute(points);
     if (openPanel) panel.showDirections(entry.place, description);
@@ -533,16 +538,20 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       if (active.guiding) { active.dwell = DWELL; active.dwellAt = stop.nav; }
     }
 
-    if (!active.arrived && progress.remaining < ARRIVED && progress.offRoute < OFF_ROUTE) {
+    const atView = active.guiding && active.view && progress.remaining <= active.view.distance
+      && progress.offRoute < 0.3 && walk.canSee(player.point, runtime.entries.get(active.place.id).nav);
+    if (!active.arrived && (atView || (progress.remaining < ARRIVED && progress.offRoute < OFF_ROUTE))) {
+      const guided = active.guiding;
       active.arrived = true; active.guiding = false;
       const name = visiting ? visiting.stops.at(-1).place.name : active.place.name;
       toast(visiting ? `Visit complete: ${name} was the last stop` : `You have arrived at ${name}`);
       const place = visiting ? visiting.stops.at(-1) : runtime?.entries.get(active.place.id);
+      if (guided && place?.place.kind === 'poi') active.faceTime = 0.7;
       if (place) spotlight(place.nav);
       path.clear();                                       // the beacon would fill the view at arrival
     }
     const goal = visiting ? visiting.stops[visiting.next].place.name : active.place.name;
-    minimap.setStatus(`${goal} \u00b7 ${Math.max(1, Math.round(progress.remaining))} m`);
+    minimap.setStatus(`${goal} \u00b7 ${active.arrived ? 'here' : Math.max(1, Math.round(progress.remaining)) + ' m'}`);
     // Instructions for a stop already reached are behind you, even if its exact point is a few steps ahead.
     const reached = visiting && visiting.next > 0 ? visiting.ends[visiting.next - 1] + 0.01 : -Infinity;
     const step = active.description.steps.find(candidate => candidate.at > Math.max(progress.travelled + 0.3, reached)) ?? active.description.steps.at(-1);
@@ -571,7 +580,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   function toggleVisit(id) {
     setVisit(visit.includes(id) ? visit.filter(other => other !== id) : [...visit, id]);
     const entry = selected === id && runtime?.entries.get(id);
-    if (entry && !active?.live) panel.showPlace(entry.place, { distance: active?.place.id === id ? active.description.length : distanceTo(id), studio: studioMode, inVisit: visit.includes(id) });
+    if (entry && !active?.live) panel.showPlace(entry.place, { distance: active?.place.id === id ? active.description.length : distanceTo(id), blocked: active?.view?.blocked, studio: studioMode, inVisit: visit.includes(id) });
   }
 
   /**
@@ -707,7 +716,19 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
         if (gap > 1e-4 && step > 0) walk.advance({ x: dx / gap * step, z: dz / gap * step });
         const ahead = pointAt(active.points, progress.travelled + LOOK_AHEAD);
         const look = progress.remaining > 0.6 ? { x: ahead.point.x - player.point.x, z: ahead.point.z - player.point.z } : ahead.direction;
-        walk.setHeading(look, 1 - Math.exp(-seconds * 5));
+        if (active?.guiding) walk.setHeading(look, 1 - Math.exp(-seconds * 5));
+        redraw = true;
+      }
+    }
+    if (active?.faceTime > 0) {
+      const { moving, interacting } = control.getState();
+      if (moving || interacting || dollhouse.isActive()) active.faceTime = 0;
+      else {
+        const here = walk.player().point;
+        const target = active.visit?.stops.at(-1).nav ?? runtime.entries.get(active.place.id).nav;
+        walk.setHeading({ x: target.x - here.x, y: target.y - here.y - walk.eyeHeight(), z: target.z - here.z },
+          Math.min(1, 4 * seconds / active.faceTime));
+        active.faceTime -= seconds;
         redraw = true;
       }
     }

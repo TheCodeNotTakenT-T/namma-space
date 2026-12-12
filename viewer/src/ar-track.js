@@ -1,6 +1,18 @@
 import {Vector3} from 'three';
 import {alignYaw, dot, multiply, subtract, transpose} from './ar-camera.js';
 
+// A hand-held camera can be well below the eye height of the virtual walker.
+// Probe vertically only, with the usual tight horizontal snap. Avoid tabletops.
+export function cameraFloor(navigation,eye,eyeHeight) {
+  for(const height of [eyeHeight,1.25,1.75]) {
+    const floor=navigation.nearest({...eye,y:eye.y-height});
+    if(!floor) continue;
+    const drop=eye.y-floor.point.y;
+    if(drop>=Math.min(1,eyeHeight-.1) && drop<=2.1) return floor;
+  }
+  return null;
+}
+
 // Orientation is sampled at exposure time. Correct for turns during the
 // worker's solve as well as turns between fixes. Absolute north isn't needed.
 export function followTurn(pose, sensor) {
@@ -46,7 +58,7 @@ export function createTracker({startNav,startYaw,eyeHeight,navigation}) {
       if (!fix || !sensor || time-fix.time<180 || (!fix.manual && time-fix.time>1200)) return;
       const [x,,z]=followTurn(fix,sensor)[2], d=Math.hypot(x,z);
       if (d<.35) return;
-      const foot=navigation.nearest({x:fix.position[0],y:fix.position[1]-eyeHeight,z:fix.position[2]});
+      const foot=cameraFloor(navigation,{x:fix.position[0],y:fix.position[1],z:fix.position[2]},eyeHeight);
       if (!foot) return;
       const oldY=foot.point.y;
       navigation.move(foot,new Vector3(.68*x/d,0,.68*z/d));

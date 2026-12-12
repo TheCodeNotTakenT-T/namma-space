@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {orientation} from '../src/ar-camera.js';
-import {createTracker} from '../src/ar-track.js';
+import {cameraFloor,createTracker} from '../src/ar-track.js';
 
 const upright=orientation(0,90,0);
 const fix=(time,x=0)=>({rotation:upright,position:[x,1.5,0],inliers:24,rms:1,time,focal:402,width:448,height:252,sensor:upright});
 const init=()=>createTracker({startNav:{x:0,y:0,z:0},startYaw:Math.PI,eyeHeight:1.5});
+
+test('a phone held at chest height snaps to the aisle, not a raised table',()=>{
+  const eye={x:2,y:1.12,z:1};
+  const nav={nearest: p=>Math.abs(p.y)<.35?{point:{...p,y:0}}:null};
+  assert.equal(nav.nearest({...eye,y:eye.y-1.65}),null);
+  assert.equal(cameraFloor(nav,eye,1.65).point.y,0);
+  assert.equal(cameraFloor({nearest:()=>({point:{y:.78}})},eye,1.65),null);
+});
 
 test('wait for agreement, reject a jump and expire stale labels',()=>{
   const tracker=init();

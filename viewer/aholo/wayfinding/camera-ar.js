@@ -1,7 +1,8 @@
 import {cameraProjector, floorArrow, orientation} from '../../src/ar-camera.js';
-import {createTracker} from '../../src/ar-track.js';
+import {cameraFloor,createTracker} from '../../src/ar-track.js';
+import {approach,canStandBeside,floorMarkers} from '../../src/approach.js';
 import {createStepCounter, turnTo, yawOf} from '../../src/ar-guide.js';
-import {markersAlong, pathLength, pointAt} from '../../src/route.js';
+import {pathLength, pointAt} from '../../src/route.js';
 import {h, formatDistance, icon} from './dom.js';
 import './camera-ar.css';
 
@@ -34,6 +35,7 @@ export function cameraAR(root, route, close) {
   let done=false, stream, worker, frame, sensor=null, latestSensor=0, sample=null, ready=false;
   let lastSample=-Infinity, lastDraw=-Infinity, lastRoute=-Infinity, lastVideo=-1;
   let goal=route.goal, path=null, height=0, width=0, visual=Boolean(map), started=0, manual=false;
+  let destination=null, onFloor=false, markers=[];
   const counter=createStepCounter();
   const sampling=document.createElement('canvas');
   const pixels=sampling.getContext('2d',{willReadFrequently:true});
@@ -45,7 +47,7 @@ export function cameraAR(root, route, close) {
     input.blur();
     results.hidden=true;
     sign.hidden=!goal;
-    lastRoute=-Infinity; path=null;
+    lastRoute=-Infinity; path=destination=null;
   }
   function select(entry) {
     choose({id:entry.place.id,name:entry.place.name,point:entry.target?.point});
@@ -169,13 +171,23 @@ export function cameraAR(root, route, close) {
 
   function drawRoute(pose,project,eye,origin,now) {
     if(!goal) return;
+    const entry=entries.get(goal.id);
     if(now-lastRoute>250) {
       lastRoute=now;
-      const foot=navigation.nearest({...eye,y:eye.y-eyeHeight});
-      path=foot && goal.point && navigation.route(foot.point,goal.point);
+      const foot=cameraFloor(navigation,eye,eyeHeight);
+      onFloor=Boolean(foot);
+      if(foot && entry && canStandBeside(entry.place) && !destination) {
+        // The physical visitor can start on a different side from the 3D entrance.
+        const plan=approach(navigation,foot.point,entry.nav,{allowBeside:true,canSee:walk.canSee});
+        if(plan) destination=plan.target.point;
+      }
+      const endPoint=destination ?? goal.point;
+      path=foot && endPoint && navigation.route(foot.point,endPoint);
+      markers=path ? floorMarkers(navigation,path) : [];
+      if(!path) destination=null;
     }
     turn.hidden=!path;
-    if(!path) {label(distance,goal.name); label(instruction,'No connected path here'); return;}
+    if(!path) {label(distance,goal.name); label(instruction,onFloor?'No connected path here':'Move to a mapped aisle'); return;}
     const remaining=pathLength(path);
     const next=pointAt(path,Math.min(1,remaining)).point;
     const target=yawOf({x:next.x-eye.x,z:next.z-eye.z});
@@ -184,12 +196,12 @@ export function cameraAR(root, route, close) {
     const arrived=remaining<.75;
     turn.hidden=arrived;
     const cue=Math.abs(angle)>2.55?'Turn around':Math.abs(angle)>.55?(angle>0?'Turn right':'Turn left'):'Follow the arrows';
-    label(instruction,arrived?'Near destination':cue);
+    const blocked=arrived && entry && walk.occluded(entry.raw,.25,origin);
+    label(instruction,arrived?(blocked?'Nearby · view blocked':'Near destination'):cue);
     label(distance,goal.name+(arrived?'':` · ${formatDistance(remaining)}`));
     if(arrived) return;
     let drawn=0;
-    for(const marker of markersAlong(path,{spacing:.62,phase:.42})) {
-      if(marker.distance>9) break;
+    for(const marker of markers) {
       const polygon=floorArrow(marker,project);
       if(!polygon || !polygon.some(p=>p.visible && p.y>header.offsetHeight+12 && p.y<height-footer.offsetHeight-12)
         || walk.occluded(walk.toRaw(marker.point),.18,origin)) continue;
@@ -205,7 +217,7 @@ export function cameraAR(root, route, close) {
   function clearPosition() {
     if(sample) sample.invalid=true;
     tracker.reset();
-    manual=false; lastRoute=-Infinity;
+    manual=false; lastRoute=-Infinity; destination=null;
     pins.hidden=sign.hidden=true;
     context.clearRect(0,0,width,height);
   }

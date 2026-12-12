@@ -91,7 +91,7 @@ export function createPanel({ app, actions }) {
   }
 
   /** Show one place: what it is, how far, and what you can do with it. */
-  function showPlace(place, { distance, studio, inVisit = false } = {}) {
+  function showPlace(place, { distance, blocked, studio, inVisit = false } = {}) {
     const kind = categoryOf(place.category);
     const reachable = Number.isFinite(distance), here = reachable && distance < 1.2;
     const meta = [kind.label, place.zoneName, place.levelName].filter(Boolean).join(' · ');
@@ -101,13 +101,14 @@ export function createPanel({ app, actions }) {
         h('div', { class: 'wf-card-title' }, h('h2', {}, place.name), h('p', {}, meta)),
         h('button', { class: 'wf-icon-button', type: 'button', title: 'Close (Esc)', html: icon('close', 16), onclick: () => actions.clearSelection() })),
       place.description ? h('p', { class: 'wf-card-description' }, place.description) : null,
+      blocked ? h('p', { class: 'wf-card-description' }, 'The view is blocked on approach. Check this label before relying on it.') : null,
       h('dl', { class: 'wf-facts' },
-        h('div', {}, h('dt', {}, 'Distance'), h('dd', {}, here ? 'You are here' : reachable ? formatDistance(distance) : 'No route')),
+        h('div', {}, h('dt', {}, place.beside ? 'To viewing spot' : 'Distance'), h('dd', {}, here ? 'You are here' : reachable ? formatDistance(distance) : 'No route')),
         h('div', {}, h('dt', {}, 'On foot'), h('dd', {}, here || !reachable ? '–' : formatDuration(distance / 1.3)))),
       h('div', { class: 'wf-actions' },
         h('button', { class: 'wf-button primary', type: 'button', disabled: !reachable || here, onclick: () => actions.directions(place) }, h('span', { html: icon('route', 17) }), 'Directions'),
         h('button', { class: 'wf-button', type: 'button', disabled: !place.reachable, title: 'Skip the walk and stand in front of it', onclick: () => actions.jump(place) }, h('span', { html: icon('jump', 16) }), 'Jump there')),
-      h('button', { class: `wf-button quiet wide${inVisit ? ' added' : ''}`, type: 'button', disabled: !place.reachable && !inVisit, onclick: () => actions.toggleVisit(place) },
+      h('button', { class: `wf-button quiet wide${inVisit ? ' added' : ''}`, type: 'button', disabled: !reachable && !inVisit, onclick: () => actions.toggleVisit(place) },
         h('span', { html: icon(inVisit ? 'check' : 'plus', 15) }), inVisit ? 'In your visit · remove' : 'Add to a visit with several stops'),
       studio ? h('div', { class: 'wf-actions quiet' },
         h('button', { class: 'wf-button quiet', type: 'button', onclick: () => actions.edit(place) }, h('span', { html: icon('edit', 15) }), 'Edit'),

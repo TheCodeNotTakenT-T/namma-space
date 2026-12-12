@@ -28,3 +28,9 @@ First checkpoint. Added a camera projection for both landscape and portrait, inc
 ## Set aside
 
 The interrupted experiments on approaches to furniture, Capture recovery and the training loss are saved in `codex/before-ar` at `24e0221`. They need more verification before use.
+
+## Finding the camera in a new build
+
+The website stage now turns up to 128 views into a camera map. Each landmark carries a 3D position from the reconstruction and 192 light/dark comparisons. The map for the public Room test was 2,766,175 bytes. Visual matching estimates the camera's position, direction and focal length and rejects matches that cluster in one patch. The old sensor path had no way to estimate the starting pose from the picture.
+
+First replay, using `tests/ar_views.py` then `viewer/scripts/ar-replay.mjs`. Of 311 public Room images, every eighth image was kept out of the reference map. The matcher returned a pose on 38 of 39 queries. For test points across those views, median angular error was 0.076° in both the centre and lower part of the image. This is a same-camera test, with geometry shared through the original camera solve. It is not phone accuracy. The previous phone viewer projected no landmarks so its angular error is undefined. Real-phone checks and the effective coverage after confidence checks follow below.

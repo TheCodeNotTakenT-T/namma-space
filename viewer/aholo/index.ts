@@ -630,6 +630,7 @@ async function loadRoomManifest(url: URL, {library = false} = {}) {
     // accepts saves made with its edit key.
     const venueUrl = library || manifest.venue ? new URL('venue.json', url).href : undefined;
     await wayfinding.setScene({identity: sceneIdentity(pairing), title: manifest.title, venueUrl,
+        arMap: manifest.arMap ? {url: new URL(manifest.arMap.file, url).href, sha256:manifest.arMap.sha256} : null,
         saveUrl: library || editKey ? venueUrl : undefined, saveKey: library ? undefined : editKey ?? undefined,
         drafts: studioAllowed});
     // A scene with a saved walking setup opens straight into the walk: no setup panel, no extra click.

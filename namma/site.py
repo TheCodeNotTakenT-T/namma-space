@@ -127,7 +127,25 @@ def run(ws, cfg):
     ws.status(message="Writing the website")
     _run(ws, "node", VIEWER / "scripts" / "package-aholo-scene.mjs", "--scene", scene, "--library", work / "scene-library",
          "--output", site, "--output-root", ws.root, *(["--setup", work / "walking-setup.json"] if walking else ["--inspection"]))
+    ar_views = 0
+    if walking:
+        ws.status(message="Preparing visual landmarks for camera directions")
+        try:
+            from namma.ar_map import build_map
+            landmarks = work / "ar.json"
+            ar_views = build_map(ws.dataset, landmarks)
+            manifest_path = site / "scene" / "scene.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["arMap"] = {"file": "ar.json", "sha256": hashlib.sha256(landmarks.read_bytes()).hexdigest()}
+            landmarks.replace(site / "scene" / "ar.json")
+            updated = work / "ar-scene.json"
+            updated.write_text(json.dumps(manifest, indent=2))
+            updated.replace(manifest_path)
+        except Exception as error:
+            ar_views = 0
+            ws.log(f"WARNING camera landmarks: {error}")
+            warnings.append("Visual positioning unavailable. Camera directions need manual alignment.")
     archive = zip_site(ws)
     files = [p for p in site.rglob("*") if p.is_file()]
-    return {"walking": walking, "files": len(files), "bytes": sum(p.stat().st_size for p in files),
+    return {"walking": walking, "ar_views": ar_views, "files": len(files), "bytes": sum(p.stat().st_size for p in files),
             "zip_bytes": archive.stat().st_size, "title": title, "warnings": warnings}, [site]

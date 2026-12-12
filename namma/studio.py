@@ -358,6 +358,10 @@ def build_head(button, ppisp, overrides, token, remember):
             f'<p class="ns-hint">Settings overrides (JSON), for experiments only:</p>{overrides}</div></details>')
 
 
+def _splat_count(count):
+    return f"{count / 1e6:.2f} M" if count >= 100000 else f"{count:,}"
+
+
 def _station_note(key, metrics):
     if key == "frames":
         return f"{metrics.get('selected', 0):,} frames"
@@ -367,23 +371,34 @@ def _station_note(key, metrics):
     if key == "priors":
         return "metric depth" if metrics.get("metric_scale") else "no depth scale"
     if key == "train":
-        parts = f"{len(metrics['parts'])} parts · " if metrics.get("parts") else ""
-        return f"{parts}{metrics.get('gaussians', 0) / 1e6:.2f} M · {metrics.get('psnr', 0):.1f} dB"
+        parts = [f"{len(metrics['parts'])} parts"] if metrics.get("parts") else []
+        if metrics.get("gaussians") is not None:
+            parts.append(_splat_count(metrics["gaussians"]))
+        if metrics.get("psnr") is not None:
+            parts.append(f"{metrics['psnr']:.1f} dB")
+        return " · ".join(parts)
     if key == "mesh":
         return f"{metrics.get('triangles', 0):,} triangles"
     if key == "places":
         return f"{metrics.get('places', 0)} found"
     if key == "site":
         walking = metrics.get("walking")
-        return f"{walking['walkableSquareMetres']:,} m² walkable" if walking else "free flight"
+        if walking:
+            return f"{walking['walkableSquareMetres']:,} m² walkable"
+        return "free flight" if "walking" in metrics else ""
     return ""
 
 
-def _receipts(job):
+def _receipts(job, finished=False):
     """The job's stage receipts, leaving out any made with other settings. A build brings earlier results back from
     Drive before its pipeline compares settings, and a stage about to run again must not show as done (7 Dec: the
     church redo showed last night's result as "Finished", link and all, until its depth stage started again)."""
     receipts = {s: read_json(job / "stages" / f"{s}.json") for s in STAGES}
+    # A completed driver describes the saved website. New defaults can change the hashes of
+    # its old job.json. Only a new build (which resets driver_status before restore) needs
+    # to decide which of those stages are still reusable.
+    if finished:
+        return receipts
     try:
         cfg = Config.from_dict(read_json(job / "job.json", {})["config"], stored=True)
     except Exception:  # no job.json yet: nothing to compare with
@@ -403,7 +418,7 @@ def build_view(jobs_root):
     job = Path(driver["job"]) if driver.get("job") else None
     smoke = Path(driver["smoke_job"]) if driver.get("smoke_job") else None
     status = read_json(job / "status.json", {}) if job else {}
-    receipts = _receipts(job) if job else {}
+    receipts = _receipts(job, finished=driver.get("state") == "finished") if job else {}
     smoke_state = read_json(smoke / "status.json", {}).get("state") if smoke else None
     alive = session.running("namma.driver")
     state = driver.get("state")
@@ -498,18 +513,22 @@ def route(view, stop="", carry_on="", keep=""):
 def result(view, site_bytes):
     """The finished space: headline numbers and what the website holds."""
     r = {k: (v or {}).get("metrics", {}) for k, v in view["receipts"].items()}
-    walking = r["site"].get("walking") or {}
-    lpips = f" · LPIPS {r['train']['lpips']:.3f}" if r["train"].get("lpips") is not None else ""
+    walking, train = r["site"].get("walking"), r["train"]
+    comparisons = "".join(f" · {k.upper()} {train[k]:.3f}" for k in ("ssim", "lpips") if train.get(k) is not None)
     stats = [(f"{walking['walkableSquareMetres']:,} m²" if walking else "—", "walkable floor"),
-             (f"{r['train'].get('gaussians', 0) / 1e6:.2f} M", "splats"),
-             (f"{r['train'].get('psnr', 0):.1f} dB", f"held-out PSNR · SSIM {r['train'].get('ssim', 0):.3f}{lpips}"),
-             (f"{r['sfm'].get('registered', 0):,}", f"camera views from {len(r['frames'].get('videos', [])) or 1} video(s)")]
+             (_splat_count(train["gaussians"]) if train.get("gaussians") is not None else "—", "splats"),
+             (f"{train['psnr']:.1f} dB" if train.get("psnr") is not None else "—", f"held-out PSNR{comparisons}"),
+             (f"{r['sfm']['registered']:,}" if r["sfm"].get("registered") is not None else "—",
+              "camera views" + (f" from {len(r['frames']['videos'])} video(s)" if r["frames"].get("videos") else ""))]
     tiles = "".join(f"<div><b>{esc(value)}</b><span>{esc(label)}</span></div>" for value, label in stats)
-    entrance = (f'and a walking entrance where your first video starts. Scale is estimated from {esc(walking["scaleSource"])}; '
-                f'it is not surveyed.' if walking else
-                'but no walking entrance (see the build notes above): visitors fly freely instead of walking.')
-    return (f'<div class="ns-stats">{tiles}</div><p class="ns-lede">The website ({size(site_bytes)}) holds the viewer, '
-            f'your space, its collision surface, {entrance}</p>')
+    if walking:
+        entrance = (f'Walk in from the start of the first video. Scale is estimated from {esc(walking["scaleSource"])}.')
+    elif "walking" in r["site"]:
+        entrance = "Free flight only. The build found no walking entrance."
+    else:
+        entrance = "No walking information was saved. Check the entrance before sharing."
+    return (f'<p class="ns-lede"><b>{size(site_bytes)} website</b> · {entrance}</p>'
+            f'<div class="ns-stats">{tiles}</div>')
 
 
 EDITING = """<ol class="ns-steps">

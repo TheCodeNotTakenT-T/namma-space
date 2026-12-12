@@ -1,0 +1,43 @@
+"""Studio checks using local job records only. Run with python tests/test_studio.py."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from namma import studio
+from namma.config import Config
+from namma.workspace import write_json
+
+
+class StudioTest(unittest.TestCase):
+    @patch("namma.studio.session.running", return_value=True)
+    def test_completed_metrics_survive_default_changes_but_are_hidden_during_rebuild(self, _running):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            job = root / "demo"
+            write_json(job / "job.json", {"config": Config().to_dict()})
+            write_json(job / "stages" / "train.json", {
+                "settings": "previous", "metrics": {"psnr": 23.28, "ssim": .876, "gaussians": 6320}})
+            write_json(job / "stages" / "site.json", {"settings": "previous", "metrics": {"walking": None}})
+            status = root / "driver_status.json"
+            write_json(status, {"state": "finished", "job": str(job)})
+            result = studio.result(studio.build_view(root), 1000000)
+            for expected in ("23.3 dB", "0.876", "6,320", "Free flight only"):
+                self.assertIn(expected, result)
+            write_json(status, {"state": "running", "job": str(job)})
+            view = studio.build_view(root)
+            self.assertEqual(view["state"], "running")
+            self.assertNotIn("23.3 dB", studio.route(view))
+
+    def test_missing_metrics_are_unknown(self):
+        result = studio.result({"receipts": dict.fromkeys(studio.STAGES)}, 1000000)
+        self.assertNotIn("0.0 dB", result)
+        self.assertNotIn("0.00 M", result)
+        self.assertNotIn("Free flight", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

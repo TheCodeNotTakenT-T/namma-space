@@ -15,6 +15,7 @@ const times=[], stats=[], errors=[], low=[], arrows=[];
 const nav = ([x,y,z])=>[x,-y,-z];
 const camera = p=>({...p, rotation:p.rotation.map(nav),position:nav(p.position)});
 const stress=process.argv.includes('--stress');
+const portrait=process.argv.includes('--portrait');
 const other=process.argv.find(a=>a.startsWith('--other='))?.slice(8);
 const queries=other?JSON.parse(fs.readFileSync(other+'/truth.json')):truth;
 const tracker=createTracker({});
@@ -22,6 +23,21 @@ let carried=0, missedArrows=0;
 for(const [i,original] of queries.entries()) {
   const ref={...original};
   let pixels=fs.readFileSync((other??dir)+'/'+i+'.gray');
+  if(portrait) {
+    // Approximate overlap with a wider upright lens. Outside the real
+    // capture repeat the border pixel, which carries no new scene detail.
+    const width=252,height=448,focal=360;
+    const sample=(x,y)=>pixels[Math.max(0,Math.min(ref.height-1,y))*ref.width+
+      Math.max(0,Math.min(ref.width-1,x))];
+    pixels=Uint8Array.from({length:width*height},(_,j)=>{
+      const x=(j%width+.5-width/2)*ref.focal/focal+ref.width/2-.5;
+      const y=(Math.floor(j/width)+.5-height/2)*ref.focal/focal+ref.height/2-.5;
+      const u=Math.floor(x),v=Math.floor(y),dx=x-u,dy=y-v;
+      return Math.round((1-dy)*((1-dx)*sample(u,v)+dx*sample(u+1,v))+
+        dy*((1-dx)*sample(u,v+1)+dx*sample(u+1,v+1)));
+    });
+    Object.assign(ref,{width,height,focal});
+  }
   if(stress) {
     const cut=Math.round(ref.width*.1);
     const w=ref.width-2*cut;

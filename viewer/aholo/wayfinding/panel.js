@@ -129,7 +129,7 @@ export function createPanel({ app, actions }) {
     const arMode = actions.arMode?.();
     const arButton = arMode ? h('button', {
       class: 'wf-sign-button ar', type: 'button', onclick: () => actions.startAR(),
-      title: arMode === 'xr' ? 'Arrows on the real floor (needs ARCore)' : 'Camera view with a compass arrow',
+      title: arMode === 'xr' ? 'Arrows on the real floor (needs ARCore)' : 'See places and directions in the camera',
     }, h('span', { html: icon('route', 14) }), 'AR') : null;
     sign.replaceChildren(
       signArrow,

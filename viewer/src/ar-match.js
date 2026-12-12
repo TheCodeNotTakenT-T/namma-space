@@ -67,7 +67,7 @@ export function createMatcher(map) {
     }
   });
 
-  return (gray,width,height) => {
+  function match(gray,width,height) {
     const {keep,blur}=corners(gray,width,height,18);
     const groups=map.views.map(()=>[]), code=new Uint32Array(WORDS);
     const seen=new Int32Array(count);
@@ -119,5 +119,29 @@ export function createMatcher(map) {
       if(best?.inliers>=28) break;
     }
     return best;
+  }
+
+  return (gray,width,height)=>{
+    const pose=match(gray,width,height);
+    if(width>=height || pose?.inliers>=20) return pose;
+    // A landscape map may only overlap the central band of an upright
+    // phone view. Try that band at a second resolution before giving up.
+    const w=360,h=252,zoom=w/width;
+    const scaled=new Uint8Array(w*h);
+    for(let y=0;y<h;y++) {
+      const v=(y+.5-h/2)/zoom+height/2-.5;
+      const j=Math.floor(v)*width, b=v-Math.floor(v);
+      for(let x=0;x<w;x++) {
+        const u=(x+.5)/zoom-.5, i=Math.floor(u), a=u-i;
+        const k=j+i;
+        scaled[y*w+x]=Math.round((1-b)*((1-a)*gray[k]+a*gray[k+1])+
+          b*((1-a)*gray[k+width]+a*gray[k+width+1]));
+      }
+    }
+    const alt=match(scaled,w,h);
+    // The crop has less independent image detail. Require proportionally
+    // stronger support before extrapolating its pose to the whole display.
+    if(!alt || alt.inliers<28 || alt.focal/zoom<.58*height) return pose;
+    return {...alt,width,height,focal:alt.focal/zoom,rms:alt.rms/zoom};
   };
 }

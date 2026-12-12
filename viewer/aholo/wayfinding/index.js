@@ -134,7 +134,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       remove: place => { commit(removePlace(venue, place.id)); clearSelection(); toast(`Deleted ${place.name}`); },
     },
   });
-  // Directions in AR on phones that can show them (true AR with ARCore, otherwise camera + compass).
+  // Directions via camera matching or WebXR, according to the phone.
   const ar = createAR({ app, toast: message => toast(message, 'error') });
   let arMode = null;
   ar.mode.then(mode => { arMode = mode; if (mode && active?.live) panel.showDirections(active.place, active.description); });
@@ -171,6 +171,10 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     tagSheet.hidden = true;
     const mode = await ar.mode;
     arAfterPick = false;
+    if (!mode && !window.isSecureContext) {
+      toast('Camera access requires HTTPS or localhost. Open a secure link on your phone.', 'error');
+      return;
+    }
     if (mode === 'sensor') {
       if (runtime) startAR();
       else toast('Open a space with a walking entrance to use camera directions.', 'error');

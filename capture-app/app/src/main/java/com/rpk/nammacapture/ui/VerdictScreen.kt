@@ -204,8 +204,7 @@ private fun SavedFiles(o: CaptureOutcome) {
         FileLine("../capture_log.csv", "one row per clip")
         Spacer(Modifier.height(6.dp))
         Text(
-            "To copy to a laptop: connect a USB cable, choose \"File transfer\" on the phone, then open " +
-                "Internal storage › Download › NammaCapture › ${o.clip}.",
+            "To copy to a laptop, connect a USB cable, choose \"File transfer\" and open the folder above.",
             color = Palette.Muted, fontSize = 12.sp,
         )
     }

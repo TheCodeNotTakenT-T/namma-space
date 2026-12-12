@@ -30,8 +30,9 @@ Kotlin · Jetpack Compose · Camera2 · Android 10+ (minSdk 29) · fully offline
 | Off | electronic/preview stabilisation, distortion correction, scene modes, effects, HDR. Optical stabilisation stays on (no frame warping) |
 | Never | re-encoding or downscaling after recording; the MP4 MediaRecorder writes is the file you upload |
 
-Files go to `Movies/NammaCapture/<clip>/`. A JSON report per clip and a running `capture_log.csv` go to
-`Documents/NammaCapture/`.
+Video, timeline and report go to `Download/NammaCapture/<clip>/`. The running `capture_log.csv` is one directory up.
+The debug build installs alongside the regular app as **Namma Capture Preview**, with a separate
+`Download/NammaCapturePreview/` folder and its own permissions and settings.
 
 ## What it watches
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import com.rpk.nammacapture.BuildConfig
 import java.io.IOException
 
 /**
@@ -13,9 +14,10 @@ import java.io.IOException
  * Download/NammaCapture/capture_log.csv lists every clip. On a laptop: phone storage > Download > NammaCapture.
  */
 object SharedFiles {
-    const val ROOT = "NammaCapture"
+    // A preview starts numbering at R01 too. Keep its recordings and reports out of the original app's folder.
+    private val root = if (BuildConfig.DEBUG) "NammaCapturePreview" else "NammaCapture"
 
-    fun folder(clip: String? = null): String = "${Environment.DIRECTORY_DOWNLOADS}/$ROOT" + (clip?.let { "/$it" } ?: "")
+    fun folder(clip: String? = null): String = "${Environment.DIRECTORY_DOWNLOADS}/$root" + (clip?.let { "/$it" } ?: "")
 
     private fun collection(): Uri = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 

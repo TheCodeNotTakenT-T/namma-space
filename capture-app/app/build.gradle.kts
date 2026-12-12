@@ -34,6 +34,8 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
             signingConfig = testSigning
         }
         release {
@@ -48,6 +50,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
+        buildConfig = true
         compose = true
     }
     packaging {

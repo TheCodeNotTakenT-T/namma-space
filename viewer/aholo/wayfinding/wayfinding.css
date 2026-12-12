@@ -417,10 +417,29 @@ html.ar-active #viewer-container, html.ar-active .wf-radar, html.ar-active .wf-s
 .wf-tag-sheet-input:focus { outline: 2px solid var(--signal); outline-offset: 1px; }
 #app.wf-boot .wf-tag-sheet, #app.wf-dollhouse .wf-tag-sheet, #app.wf-studio-on .wf-tag-sheet, html.ar-active .wf-tag-sheet { display: none; }
 @media (max-width: 600px) {
-  .wf-ar-launch { top: calc(max(10px, env(safe-area-inset-top)) + 96px); right: 12px; bottom: auto; height: 40px; padding-right: 6px; }
+  /* Keep the camera launcher in its own space even with results open. */
+  .wf-panel { left: 12px; top: calc(max(10px, env(safe-area-inset-top)) + 42px); width: calc(100vw - 24px); }
+  .wf-plate { width: calc(100% - 54px); }
+  .wf-masthead { position: absolute; top: -33px; left: 0; }
+  .wf-venue, .wf-search-key { display: none; }
+  .wf-tools { gap: 4px; }
+  .wf-tools .wf-tool { padding-inline: 8px; }
+  .wf-ar-launch { top: calc(max(10px, env(safe-area-inset-top)) + 46px); right: 12px; bottom: auto; height: 44px; padding-right: 6px; }
   .wf-ar-launch-text { display: none; }
+  .wf-sign { grid-template-columns: 48px minmax(0, 1fr); gap: 10px; padding: 10px; }
+  .wf-sign-arrow { width: 48px; height: 48px; }
+  .wf-sign-step { font-size: 24px; white-space: normal; overflow-wrap: anywhere; }
+  .wf-sign-actions { grid-column: 1 / -1; }
+  .wf-sign-button { height: 42px; justify-content: center; padding-inline: 10px; }
+  .wf-sign-button:not(.ar):not(.plain) { flex: 1; }
+  .wf-sign-steps { margin-top: 0; }
+  .wf-sign-steps ol { max-height: min(18dvh, 150px); }
   .wf-ar-sheet { left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: auto; max-height: 68vh; }
   .wf-tag-sheet { top: auto; }
+}
+@media (max-width: 359px) {
+  .wf-wordmark { font-size: 12px; letter-spacing: .08em; }
+  .wf-tools .wf-tool { padding-inline: 6px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .wf-ar-launch { animation: none; } }
 

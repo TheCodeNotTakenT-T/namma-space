@@ -5,10 +5,18 @@ import { pathLength, simplifyPath, turnAngle, describeRoute, progressAlong, poin
 import { cameraBasis, projectPoint, screenRay, mapTransform, boundsOf } from '../src/projection.js';
 import { buildNavigation } from '../src/navigation.js';
 import { makeDemo } from '../src/demo.js';
+import { faceRoute } from '../src/route.js';
 
 const p = (x, z, y = 0) => ({ x, y, z });
 // Walk 4 m along +x, turn left (towards -z with +y up), walk 3 m.
 const leftTurn = [p(0, 0), p(4, 0), p(4, -3)];
+
+test('face the first leg before announcing a later bend in the opposite direction', () => {
+  assert.equal(describeRoute(leftTurn).steps[0].type, 'left');
+  assert.equal(faceRoute(leftTurn, 0, p(0, 0), p(0, -1)).text, 'Turn right now');
+  assert.equal(faceRoute(leftTurn, 0, p(0, 0), p(1, 0)), null);
+  assert.equal(faceRoute(leftTurn, 0, p(0, 0), p(-1, 0)).text, 'Turn around');
+});
 
 test('length, turn direction and simplification', () => {
   assert.equal(pathLength(leftTurn), 7);

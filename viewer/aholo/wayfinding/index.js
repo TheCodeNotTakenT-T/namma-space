@@ -11,7 +11,7 @@
 import { validateVenue, emptyVenue, upsertPoi, upsertZone, removePlace, anchorOf } from '../../src/venue.js';
 import { createSearchIndex } from '../../src/search.js';
 import { SpatialIndex } from '../../src/spatial-index.js';
-import { describeRoute, progressAlong, pathLength, pointAt } from '../../src/route.js';
+import { describeRoute, faceRoute, progressAlong, pathLength, pointAt } from '../../src/route.js';
 import { createPathLayer } from './path-layer.js';
 import { createLabels } from './labels.js';
 import { createMinimap } from './minimap.js';
@@ -563,7 +563,10 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     const base = step.text.replace(/ in \d+ m$| for \d+ m$/, '');
     const text = step.type === 'arrive' ? base + (untilTurn >= 2 ? ` in ${Math.round(untilTurn)} m` : '') : base + (untilTurn >= 1 ? ` in ${Math.round(untilTurn)} m` : ' now');
     const destination = visiting ? `${goal} \u00b7 ${visiting.done + visiting.next + 1} of ${visiting.total}` : undefined;
-    if (active.live) panel.updateDirections({ remaining: progress.remaining, step: { ...step, text }, guiding: active.guiding, arrived: active.arrived, destination });
+    if (active.live) {
+      const face = !active.guiding && !active.arrived && faceRoute(active.points, progress.travelled, player.point, walk.heading());
+      panel.updateDirections({ remaining: progress.remaining, step: face || { ...step, text }, guiding: active.guiding, arrived: active.arrived, destination });
+    }
     return progress;
   }
 
@@ -740,7 +743,10 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     if (effects.frame(seconds)) redraw = true;
     const direction = walk.heading(), p = camera.position;
     const pose = `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)},${direction.x.toFixed(3)},${direction.z.toFixed(3)},${camera.fov},${container.clientWidth},${container.clientHeight}`;
-    if (pose !== lastPose) { lastPose = pose; labels.update(); updatePlayer(); }
+    if (pose !== lastPose) {
+      lastPose = pose; labels.update(); updatePlayer();
+      if (active?.live && !active.guiding && !active.arrived) updateProgress();
+    }
     return redraw;
   }
 

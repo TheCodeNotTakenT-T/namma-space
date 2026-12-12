@@ -52,6 +52,17 @@ function turnName(angle) {
   return { type: 'u-turn', text: 'Turn around' };
 }
 
+// A future bend is confusing if the walker isn't facing the first leg yet.
+export function faceRoute(points, travelled, position, heading) {
+  const ahead = pointAt(points, travelled + .85).point;
+  if (flat(position, ahead) < .3) return null;
+  const behind = {x:position.x-heading.x, z:position.z-heading.z};
+  const angle = turnAngle(behind, position, ahead);
+  if (Math.abs(angle) < 35) return null;
+  const turn = turnName(angle);
+  return {...turn, text: turn.type === 'u-turn' ? turn.text : turn.text + ' now'};
+}
+
 const metres = value => (value < 9.5 ? `${Math.max(1, Math.round(value))} m` : `${Math.round(value / 5) * 5} m`);
 
 /** "a few seconds", "about 20 s", "about 1 min", "about 3 min". */

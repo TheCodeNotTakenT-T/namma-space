@@ -3,6 +3,7 @@ package com.rpk.nammacapture.ui
 import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -289,7 +290,21 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                         val row = live.debug
                         if (state.debug && row != null) DebugOverlay(row) else DoorwayButton(live.doorwayHold, vm::markDoorway)
                     }
-                    Column {
+                    val recovery = live.recoveryView
+                    if (recovery != null && !state.returning) {
+                        val image = remember(recovery) { vm.ghostOf(recovery) }
+                        val angle = state.camera?.takeIf { it.analysisStream }?.orientationHint ?: 0
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.PanelSolid)
+                                .border(1.5.dp, Palette.Warn, RoundedCornerShape(12.dp)).clickable(onClick = vm::skipRecovery),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Image(image, "Last clear view", Modifier.fillMaxWidth().aspectRatio(16f / 9f).rotate(angle.toFloat()),
+                                contentScale = ContentScale.Fit)
+                            Text("Skip", color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(vertical = 5.dp))
+                        }
+                    } else Column {
                         CoverageDial(live.coverage, live.headingSector, live.band, size = 84.dp)
                         Spacer(Modifier.height(6.dp))
                         Text(coverageLabel(live.coverage, live.band), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
@@ -347,7 +362,7 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                QualityRing(live.liveScore, visible = state.recording)
+                QualityRing(live.liveScore, visible = state.recording && live.recoveryView == null)
                 RecordButton(
                     recording = state.recording, busy = state.starting || state.saving,
                     enabled = state.camera != null && state.error == null,

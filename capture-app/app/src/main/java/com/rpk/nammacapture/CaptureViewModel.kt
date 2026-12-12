@@ -365,6 +365,8 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
 
     fun markDoorway() = monitor.markDoorway(SystemClock.elapsedRealtimeNanos())
 
+    fun skipRecovery() = monitor.skipRecovery()
+
     fun newCapture() = _state.update {
         it.copy(outcome = null, clipName = suggestedClip(), returning = false, ghost = null, freeMinutes = freeMinutes(), freeBytes = freeBytes(), lock = null)
     }
@@ -495,7 +497,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         }
     }
 
-    private fun ghostOf(m: FrameMetrics): ImageBitmap {
+    internal fun ghostOf(m: FrameMetrics): ImageBitmap {
         val px = IntArray(m.small.size) { i ->
             val v = m.small[i].toInt() and 0xFF
             (0xFF shl 24) or (v shl 16) or (v shl 8) or v

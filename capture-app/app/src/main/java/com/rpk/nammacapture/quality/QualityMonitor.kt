@@ -93,6 +93,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     private var lowTime = 0.0
     private var lowRun = 0.0
     private var lastUsable = 0.0
+    private val recovery = ViewRecovery()
     private val coverage = DoubleArray(R.SECTORS * 3)
     private val lumas = ArrayList<Float>()
     private val clips = ArrayList<Float>()
@@ -152,6 +153,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         lowTime = 0.0
         lowRun = 0.0
         lastUsable = 0.0
+        recovery.clear()
         coverage.fill(0.0)
         lumas.clear()
         clips.clear()
@@ -283,6 +285,8 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         set(Issue.FRAME_GAP, t - lastUsable > R.FRAME_GAP_S)
         set(Issue.LOCK_LOST, lockEvents.lastOrNull()?.let { t - it.first < R.ALARM_SHOW_S } == true)
         set(Issue.DROPPED_FRAMES, t - lastDropT < R.DROPPED_WARN_S)
+        if (returning || flags.has(Issue.LOCK_LOST)) recovery.clear()
+        else recovery.observe(m, t, good, lowDetail || flags.has(Issue.LOW_OVERLAP))
 
         for (issue in Issue.entries) runs.getValue(issue).feed(t, flags.has(issue))
         totalTime += dt
@@ -391,6 +395,9 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     }
 
     @Synchronized
+    fun skipRecovery() = recovery.clear()
+
+    @Synchronized
     fun markDoorway(nowNs: Long) {
         if (!recording) return
         val current = doorways.lastOrNull()
@@ -455,6 +462,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         live = LiveState(
             recording = true, elapsedSec = t, liveScore = liveScore.roundToInt(), overallScore = overall.roundToInt(),
             coach = coach(active, t, door, sector, mo), alarm = alarm, issues = active,
+            recoveryView = recovery.target,
             coverage = FloatArray(coverage.size) { (coverage[it] / R.CELL_SECONDS).coerceIn(0.0, 1.0).toFloat() },
             headingSector = sector, band = band.coerceAtLeast(0), directionsLeft = R.SECTORS - bandCounts().first,
             checklist = checklist(), rollDeg = mo.rollDeg, pitchDeg = mo.pitchDeg, turnDegS = mo.turnDegS,
@@ -467,6 +475,10 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     }
 
     private fun coach(active: Set<Issue>, t: Double, door: Doorway?, sector: Int, mo: MotionSnapshot): Coach {
+        if (recovery.target != null && Issue.LOCK_LOST !in active && Issue.SIDEWAYS !in active && Issue.FAST_TURN !in active)
+            return Coach(CoachLevel.BAD, "Lost overlap", "Match the view on the left")
+        if (recovery.matched(t) && Issue.LOCK_LOST !in active && Issue.SIDEWAYS !in active && Issue.FAST_TURN !in active)
+            return Coach(CoachLevel.GOOD, "View matched", "Film that stretch again slowly")
         // Lighting cannot be fixed mid-walk: it is said at the start, then stays as a small badge so the coaching line
         // is free for what the walker can change.
         val worst = active.filter { it != Issue.DARK || t < R.DARK_COACH_S }.maxByOrNull { it.priority }
@@ -571,6 +583,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     fun finish(nowNs: Long, droppedTotal: Int? = null, cameraNotes: List<String> = emptyList()): Assessment {
         val duration = max(lastT, 0.0)
         recording = false
+        recovery.clear()
         val findings = mutableListOf<Finding>()
         fun stretches(issue: Issue) = runs[issue]?.result(issue.window).orEmpty()
         fun seconds(list: List<Pair<Double, Double>>) = list.sumOf { it.second - it.first }

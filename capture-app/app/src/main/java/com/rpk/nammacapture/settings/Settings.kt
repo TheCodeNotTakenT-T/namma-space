@@ -174,6 +174,10 @@ object Rules {
     const val MIN_OVERLAP = 0.5
     /** No frame the pipeline could use for this long leaves a hole in the frame sequence. */
     const val FRAME_GAP_S = 1.0
+    /** A sustained loss of trackable points offers a chance to return to the last clear view. */
+    const val RECOVERY_LOSS_S = 1.5
+    const val RECOVERY_SHOW_S = 15.0
+    const val RECOVERY_CHECK_S = 0.2
 
     // ---------------------------------------------------------------- brightness
     /** Median brightness (0-255) below which the footage is too dark ... */

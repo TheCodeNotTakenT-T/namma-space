@@ -1,5 +1,6 @@
 package com.rpk.nammacapture.quality
 
+import com.rpk.nammacapture.analysis.FrameMetrics
 import com.rpk.nammacapture.settings.Rules
 
 /** Problems the app watches for while recording, most harmful first. [window] is how long (s) it must hold to show. */
@@ -43,6 +44,8 @@ data class LiveState(
     /** A big red warning (lens or exposure changed by itself), or null. */
     val alarm: String? = null,
     val issues: Set<Issue> = emptySet(),
+    /** A recent clear view to match after tracking failed. Never saved separately. */
+    val recoveryView: FrameMetrics? = null,
     /** Coverage per (band, sector), 0..1, index band * SECTORS + sector. */
     val coverage: FloatArray = FloatArray(Rules.SECTORS * 3),
     val headingSector: Int = 0,

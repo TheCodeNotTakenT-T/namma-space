@@ -1,6 +1,11 @@
 package com.rpk.nammacapture.analysis
 
+import com.rpk.nammacapture.quality.ViewRecovery
+import com.rpk.nammacapture.settings.Rules
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
@@ -78,6 +83,48 @@ class FrameAnalyzerTest {
         val other = Brief.match(ref, Brief.describe(elsewhere.small, elsewhere.smallWidth, elsewhere.smallHeight, elsewhere.keypoints))
         assertTrue("same view $same", same >= 25)
         assertTrue("other view $other", other < 10)
+    }
+
+    @Test
+    fun aLostViewRequiresTwoMatchesAndCanBeSkipped() {
+        val a = FrameAnalyzer()
+        val view = scene(5)
+        a.analyze(LumaFrame(w, h, view, 0L))
+        val clear = a.analyze(LumaFrame(w, h, view, 100_000_000L))
+        val guide = ViewRecovery()
+        fun blocked(t: Double) = guide.observe(clear, t, good = false, trackingLost = true)
+        fun seen(t: Double) = guide.observe(clear, t, good = true, trackingLost = false)
+
+        blocked(0.0)
+        blocked(2.0)
+        assertNull("no view before this loss", guide.target)
+        seen(3.0)
+        blocked(3.1)
+        blocked(4.0)
+        assertNull("brief obstruction", guide.target)
+        seen(4.1)
+        blocked(4.2)
+        blocked(6.0)
+        assertSame(clear, guide.target)
+        seen(6.1)
+        seen(6.2)
+        assertFalse("two frames too close together", guide.matched(6.2))
+        seen(6.7)
+        assertTrue(guide.matched(6.7))
+        assertNull(guide.target)
+        seen(10.0)
+        blocked(10.1)
+        blocked(12.0)
+        assertSame(clear, guide.target)
+        guide.clear()
+        blocked(13.0)
+        assertNull(guide.target)
+        seen(14.0)
+        blocked(14.1)
+        blocked(16.0)
+        assertSame(clear, guide.target)
+        blocked(16.0 + Rules.RECOVERY_SHOW_S)
+        assertNull(guide.target)
     }
 
     @Test

@@ -1,49 +1,26 @@
-# Namma Space • field notes and results
+# Namma Space • results on astra
 
-Starting point `1053f9a` on `astra`. All work stays local.
+All changes are local, starting from `1053f9a`. No public site or cloud build changed. The most important result is the new camera mode for phones without ARCore. It worked on recorded images. **It still needs a real phone in the mapped room.**
 
-## First visit, before reading the project notes
+## Try this first
 
-* Classroom. The fans, desk edges and light on the benches made a convincing first impression. I had to wait for the 17.1 MB download and then the floor before I could even search. I chose Door 2. The first cue told me to bear left in six metres while the route went right. The walk passed through a cloudy patch and ended looking into a blur beside a window. The label said five sightings. I wanted to see one of them. At 390 × 844 the title ran into Tag places and the turn card read “Arrive at…” with the distance cut off.
-* Common room. The table tennis table was the first thing I recognised. After walking and turning to face a door, I tried to find my way back. Both doors had distances. The table had 123 sightings and “No route”.
-* Studio. In a 1280 × 720 window the louder, earlier button was the one I was advised to skip. The sample was finished but the first thing I saw was setup. The download started 2,352 pixels down the page. I would have worried that I needed to reinstall something to get my result.
-* Capture. No phone or emulator image here, so I walked through the Compose screen content. The return guide gives me a place I can recognise. An alarm asks me to film “this part” again but I lose that moment when I stop. On a bad take the first action is destructive.
+**Under two minutes on the realme.** Use a site rebuilt with this code from the matching solved job, over HTTPS or localhost. In the room tap AR, allow the rear camera and face a distinctive tagged object. Wait for Visual match. Check the label points to the right object, then tap a distant label or search for one across the aisle. Tilt down, turn and take a few steps. Yellow arrows should turn along the free floor. Cover the lens for two seconds. The labels should go away, then return after you uncover it and hold steady. A wrong pin, a path through furniture, persistent stale markers or no recovery is a failed test. Older sites have no camera map. Nothing has been published.
 
-## What to test
+**Which site to use.** Run the website stage with this viewer and the original job's solved cameras and images. A successful job reports a positive `ar_views` and includes `scene/ar.json` beside the updated `scene/scene.json`. Both Studio and the command-line build use this stage. The AR map must come from the same solve as the room. A viewer update alone can offer manual alignment using the visitor's last 3D position and heading. Copying a map from another reconstruction of the same room can put every label in the wrong place.
 
-The clearest failures were finding a real object, arriving facing it and knowing whether to trust a label. I will compare approaches that use the original observations, the walkable floor and the visitor's actual heading. Other checks cover the first action and result in Studio, recognising a failed stretch of video in Capture, and a controlled local training comparison.
-
-## Camera AR first
+## What changed in the camera
 
 The previous phone path had zero camera labels, zero floor arrows and one flat pointer gated by a route, Start and a compass reading. On a phone with only relative orientation that gate could stay closed. I cannot determine which condition failed on the realme.
 
-First checkpoint. Added a camera projection for both landscape and portrait, including the cropped edges of the live video. Nine camera and guidance tests passed. These check geometry only. The full camera experience and footage measurements are still in progress.
-
-## Earlier checkpoints on astra
-
-* Studio sample, 1280 × 720. Download moved from y = 2,352 to 305. On a clean start Connect moved from 545 to 244 and Find videos from 861 to 487. I selected two local dummy files in walk order. Build appeared only after selection. I did not start an install or connect cloud services. Check the first screen on the next ordinary session. Undo with `git revert 442357b`.
-* The same sample's old training record read 6,418 splats, 13.5 dB and 0.952 SSIM. Before, Studio showed 0.00 M, 0.0 dB and 0.000. Now the expanded panel shows the recorded metrics and stayed open across refresh. Check a finished job after reopening. Undo with `git revert d846267`.
-* Debug Capture has a separate install and recording location in `1a5a7c7`. Actual side-by-side installation still needs the phone. Undo with `git revert 1a5a7c7`.
-
-## Set aside
-
-The interrupted experiments on approaches to furniture, Capture recovery and the training loss are saved in `codex/before-ar` at `24e0221`. They need more verification before use.
-
-## Finding the camera in a new build
+Sensor AR now opens directly into the camera. A route and an absolute compass are no longer prerequisites. With a new camera map, the phone matches frames in a worker, then uses relative motion between fixes. Two agreeing estimates are required before showing a new position. If matching stops, labels disappear after 1.4 seconds with motion data or half a second without it. Search, taps, perspective floor arrows and the turn indicator use the same place IDs and walkable surface as the 3D viewer. The estimated state is labelled. Older builds need a viewer update and manual alignment or a regenerated website.
 
 The website stage now turns up to 128 views into a camera map. Each landmark carries a 3D position from the reconstruction and 192 light/dark comparisons. The map for the public Room test was 2,766,175 bytes. Visual matching estimates the camera's position, direction and focal length and rejects matches that cluster in one patch. The old sensor path had no way to estimate the starting pose from the picture.
 
-First replay, using `tests/ar_views.py` then `viewer/scripts/ar-replay.mjs`. Of 311 public Room images, every eighth image was kept out of the reference map. The matcher returned a pose on 38 of 39 queries. For test points across those views, median angular error was 0.076° in both the centre and lower part of the image. This is a same-camera test, with geometry shared through the original camera solve. It is not phone accuracy. The previous phone viewer projected no landmarks so its angular error is undefined. Real-phone checks and the effective coverage after confidence checks follow below.
-
-## Through the camera
-
-Sensor AR now opens directly into the camera. A route and an absolute compass are no longer prerequisites. With a new camera map, the phone matches frames in a worker, then uses relative motion between fixes. Two agreeing estimates are required before showing a new position. If matching stops, labels disappear after 1.4 seconds with motion data or half a second without it. Search, taps, perspective floor arrows and the turn indicator use the same place IDs and walkable surface as the 3D viewer. The estimated state is labelled. Older builds need a viewer update and manual alignment or a regenerated website.
-
-Production viewer built successfully. Twelve tests passed for camera, tracking and directions, including a false jump, expiry, relative turns and manual reset. These tests don't exercise the realme's camera or sensors. The new camera path is for phones without ARCore. WebXR keeps its previous route mode.
+The full 90-view classroom map took 726,045 bytes or 329,824 bytes zipped. `tests/ar_package.py output/ar-class` verified the manifest, SHA-256 digest, file contents, archive and that a missing solve left the previous files intact. The camera map contains 3D points and binary descriptors. The camera feed stays on the device. Only users who open camera mode download the map. No new dependencies or services.
 
 ## How accurate was the camera overlay?
 
-I calibrated 90 frames at 3 fps from our 30-second classroom clip. All 90 registered, with 0.79 px mean reprojection error. I withheld views from the camera map and compared the browser code's projections with projections from those solved poses. Labels use test rays at two depths, arrows use the actual six corners of each floor chevron at four distances on a level test plane. Errors below are angles at the lens, in degrees. They exclude hidden frames. The same reconstruction provided geometry and reference poses, so this tests image alignment, not the survey accuracy of a tag, floor or building.
+I calibrated 90 frames at 3 fps from our 30-second classroom clip. All 90 registered, with 0.79 px mean reprojection error. I withheld views from the camera map and compared the browser code's projections with projections from those solved poses. Labels use test rays at two depths, arrows use the actual six corners of each floor chevron at four distances on a level test plane. Errors below are angles at the lens, in degrees. They exclude hidden frames. The previous viewer drew neither kind of marker, so there is no previous angular error to compare. The same reconstruction provided geometry and reference poses, so this tests image alignment, not the survey accuracy of a tag, floor or building.
 
 | Query | Shown | Label median / 90th / worst | Arrow median / 90th / worst |
 | --- | --- | --- | --- |
@@ -57,9 +34,7 @@ Initially the stationary matcher accepted all 12 classroom views, including one 
 
 To repeat, run `PYTHONPATH=. ~/namma-test/lab/bin/python tests/ar_classroom.py output/solve` in WSL with a fresh output path. Use the same Python prefix for `tests/ar_views.py output/solve output/held` and `tests/ar_views.py output/solve output/moving --walk`. Run `node viewer/scripts/ar-replay.mjs output/held`, then with `--stress`, then with `output/moving`. A new global solve may vary. For the public test replace the dataset with the benchmark Room dataset and pass its replay folder to the classroom command as `--other=output/ar-room`.
 
-**Under two minutes on the realme.** Use a site rebuilt with this code from the matching solved job, over HTTPS or localhost. In the room tap AR, allow the rear camera and face a distinctive tagged object. Wait for Visual match. Check the label points to the right object, then tap a distant label or search for one across the aisle. Tilt down, turn and take a few steps. Yellow arrows should turn along the free floor. Cover the lens for two seconds. The labels should go away, then return after you uncover it and hold steady. A wrong pin, a path through furniture, persistent stale markers or no recovery is a failed test. Older sites have no camera map. Nothing has been published.
-
-The full 90-view classroom map took 726,045 bytes or 329,824 bytes zipped. `tests/ar_package.py output/ar-class` verified the manifest, SHA-256 digest, file contents, archive and that a missing solve left the previous files intact. The camera map contains 3D points and binary descriptors. The camera feed stays on the device. Only users who open camera mode download the map. No new dependencies or services.
+**Upright phone overlap.** The DSLR clip is wide. I resampled it to a 252 × 448 upright view with a wider lens (360 px focal length), repeating the edge pixels outside the actual image. This simulates restricted overlap. It cannot supply genuine camera detail above and below. The regular matcher showed 5 of 12 stationary classroom views. A second pass through the central band, only when portrait matching fails, brought this to 8 of 12. Median and 90th percentile label errors were 0.136° and 0.392°, chevrons 0.065° and 0.252°. The portrait walk was harder, with only 11 of 36 frames displayed. Wrong-room matches remained 0 of 39. Use `--portrait` with the replay commands. When the phone struggles to match, pause and try landscape. Realme performance and recovery under motion remain open.
 
 ## Where the arrows go
 
@@ -67,10 +42,48 @@ On the three local scenes, 14 of 15 tagged places had a route from the entrance.
 
 `node viewer/scripts/ar-routes.mjs data/scene-library/common-room-366 data/scene-library/classroom-new-pipeline data/scene-library/classroom` rebuilt navigation from the collision meshes. At a test lens height of 1.08 m the first camera floor lookup found 79 of 114 samples. Trying plausible phone heights found all 114. Straight-line interpolation between route corners missed the mesh vertically by up to 15.5 cm. Each chevron now takes its centre height from that mesh. These are mesh coordinates, not measurements against the real floor. Test by searching for the table and approaching from the other side.
 
-With our classroom frame fed through a browser video stream I saw two test pins at 390 × 844, tapped one and saw a 4.4 m sign and yellow chevrons, also at 844 × 390. Search worked and Exit AR ended the video track. This used a fixed simulated orientation, a test path and no obstructions. It verifies the UI only. In a background preview throttled to one frame per second, the overlay without motion data can disappear before repaint. I kept the short timeout. All 89 viewer tests passed. The production build includes a 6.2 KB camera worker. The existing main bundle is still large.
-
-**Upright phone overlap.** The DSLR clip is wide. I resampled it to a 252 × 448 upright view with a wider lens (360 px focal length), repeating the edge pixels outside the actual image. This simulates restricted overlap. It cannot supply genuine camera detail above and below. The regular matcher showed 5 of 12 stationary classroom views. A second pass through the central band, only when portrait matching fails, brought this to 8 of 12. Median and 90th percentile label errors were 0.136° and 0.392°, chevrons 0.065° and 0.252°. The portrait walk was harder, with only 11 of 36 frames displayed. Wrong-room matches remained 0 of 39. Use `--portrait` with the replay commands. When the phone struggles to match, pause and try landscape. Realme performance and recovery under motion remain open.
+With our classroom frame fed through a browser video stream I saw two test pins at 390 × 844, tapped one and saw a 4.4 m sign and yellow chevrons, also at 844 × 390. Search worked and Exit AR ended the video track. This used a fixed simulated orientation, a test path and no obstructions. It verifies the UI only. In a background preview throttled to one frame per second, the overlay without motion data can disappear before repaint. I kept the short timeout. The production build includes a 6.2 KB camera worker. The existing main bundle is still large.
 
 ## Getting into AR on a phone
 
 At 390 × 844, the venue name overlapped the toolbar. The Door 2 card covered most of AR. With camera mode available the route sign showed **zero** words of its instruction and no distance. Now the launcher has its own space beside search. The whole instruction and distance fit at both 390 × 844 and 320 × 650. The venue name remains on the map. The new classroom entrance faced 88° away from the first leg. Instead of announcing “Bear left in 6 m” immediately, the sign said “Turn right now”, followed by the 12 m total and time estimate. The future bend remains in the steps. The common-room search for “ping pong” led to an enabled Directions button and 2.2 m to a viewing spot. These checks used a browser, with sensor mode forced. Check that the phone's keyboard leaves the search results usable.
+
+## Undoing the viewer changes
+
+Each command below is local. For the entire series, revert from the top of this list down. Some later changes depend on the earlier camera code.
+
+* `git revert 348f784` restores the former phone layout and first instruction.
+* `git revert 6e41650` removes the extra portrait match attempt.
+* `git revert dd4a96a` restores the old approach to tagged objects, guided arrivals and floor lookup.
+* `git revert 50612fa` removes the archive check and inlines camera map packaging.
+* `git revert 96ef0d8` restores the looser tracker and removes the moving replay.
+* `git revert 9a7ea36` restores the old camera UI.
+* `git revert 95e5fbe` removes the visual map and solver.
+* `git revert 0c49816` removes camera projection and its tests.
+
+## Studio
+
+* Studio sample, 1280 × 720. Download moved from y = 2,352 to 305. On a clean start Connect moved from 545 to 244 and Find videos from 861 to 487. I selected two local dummy files in walk order. Build appeared only after selection. I did not start an install or connect cloud services. Check the first screen on the next ordinary session. Undo with `git revert 442357b`.
+* The same sample's old training record read 6,418 splats, 13.5 dB and 0.952 SSIM. Before, Studio showed 0.00 M, 0.0 dB and 0.000. Now the expanded panel shows the recorded metrics and stayed open across refresh. Check a finished job after reopening. Undo with `git revert d846267`.
+
+## Capture
+
+When the view loses trackable detail for 1.5 seconds, the left rail shows the last clear view. Move back until the phone sees the same detail twice. The prompt clears after a match, Skip or 15 seconds. The image stays in memory. I hid the rolling score while the missing overlap still needs attention.
+
+I replayed 300 real classroom frames at 10 Hz. At six points I simulated two seconds of covered lens, six seconds of different classroom footage and then rejoining the original view. Before, 0 of 6 had a return image and four said “Looking good” at 100% on the unrelated stretch. Now the image stayed for 6 of 6 gaps, all six returns matched, none of the unrelated stretches matched and the uninterrupted clip produced 0 prompts in 300 frames. My first attempt only recognized two returns. Comparing directly with the saved view, independently of the flow across the cut, fixed the other four. The Android unit tests passed 47/47 with the real replay enabled. It needs a phone check for heat, timing and legibility. Film a textured place, cover the lens for two seconds and point back to the thumbnail. A different view should never say “View matched”.
+
+* Debug Capture has a separate install and recording location in `1a5a7c7`. Actual side-by-side installation still needs the phone. Undo with `git revert 1a5a7c7`.
+
+## First visit, before reading the project notes
+
+* Classroom. The fans, desk edges and light on the benches made a convincing first impression. I had to wait for the 17.1 MB download and then the floor before I could even search. I chose Door 2. The first cue told me to bear left in six metres while the route went right. The walk passed through a cloudy patch and ended looking into a blur beside a window. The label said five sightings. I wanted to see one of them. At 390 × 844 the title ran into Tag places and the turn card read “Arrive at…” with the distance cut off.
+* Common room. The table tennis table was the first thing I recognised. After walking and turning to face a door, I tried to find my way back. Both doors had distances. The table had 123 sightings and “No route”.
+* Studio. In a 1280 × 720 window the louder, earlier button was the one I was advised to skip. The sample was finished but the first thing I saw was setup. The download started 2,352 pixels down the page. I would have worried that I needed to reinstall something to get my result.
+* Capture. No phone or emulator image here, so I walked through the Compose screen content. The return guide gives me a place I can recognise. An alarm asks me to film “this part” again but I lose that moment when I stop. On a bad take the first action is destructive.
+
+## What didn't work and what is still open
+
+* I tried pooling more views when a single match was weak. Coverage rose to 12/12 on the cropped, brightened classroom replay but one label missed by 7.96°. I dropped it.
+* The first incremental classroom calibration registered only 9 of 90 images. Global mapping gave the full sequence. The accuracy figures above are conditional on the global reference.
+* I parked unfinished work on `codex/before-ar` at `24e0221` when AR became the priority. The experimental GPU loss is still there. I have no verified training speed or picture-quality gain to claim.
+* My next experiment would carry matched corners between full camera solves using short optical-flow tracks. I would test it on a second phone walking off the original path, with measured floor marks and tags. The target is better coverage on turns without raising the worst visible error.

@@ -5,6 +5,9 @@ gimbal works better. Several videos become one connected space (a hallway and th
 floor) when each one starts where the previous one ended. Our Round 1 classroom was filmed on a DSLR on a
 gimbal at 1/500 s, f/8, 1080p 50 fps, in 4 min 47 s.
 
+**On Android, film with [Namma Capture](../capture-app/):** it sets and locks everything below by itself and says on screen
+what to fix while you walk. The rest of this page is the same advice for any other camera.
+
 ## Camera settings
 
 - Main 1x lens (not ultra-wide), landscape, standard video, **1080p at 30 fps**. Each video must be under

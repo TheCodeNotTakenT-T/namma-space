@@ -17,7 +17,8 @@ pipeline allows commercial use.
 | [DINOv2](https://github.com/facebookresearch/dinov2) ViT-S/14 weights via [timm](https://github.com/huggingface/pytorch-image-models) | Finding look-alike frames (revisits, loops) for matching | Apache-2.0 / Apache-2.0 |
 | [LPIPS](https://github.com/richzhang/PerceptualSimilarity) with torchvision AlexNet weights | Perceptual score of held-out views (evaluation only) | BSD-2-Clause / BSD-3-Clause |
 | [PPISP](https://github.com/nv-tlabs/ppisp) (commit `a247368`, optional: `train.ppisp`) | Per-frame exposure, vignetting, colour and camera-response correction during training | Apache-2.0 |
-| [MoGe-2](https://github.com/microsoft/MoGe) code and [moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) weights | Monocular depth and normal priors | MIT |
+| [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) weights via transformers | Monocular depth and normal priors (the default since 11 Dec 2026) | Apache-2.0 / Apache-2.0 |
+| [MoGe-2](https://github.com/microsoft/MoGe) code and [moge-2-vitl-normal](https://huggingface.co/Ruicheng/moge-2-vitl-normal) weights | Monocular depth and normal priors (earlier builds; no longer the default) | MIT |
 | [utils3d](https://github.com/EasternJournalist/utils3d) (MoGe dependency) | Geometry utilities | MIT |
 | [Open3D](https://github.com/isl-org/Open3D) 0.19 | TSDF fusion of rendered depth into the collision mesh | MIT |
 | [PyTorch](https://github.com/pytorch/pytorch) 2.11 | Training runtime | BSD-3-Clause |
@@ -28,6 +29,11 @@ pipeline allows commercial use.
 The COLMAP vocabulary tree used for loop detection is downloaded from COLMAP's release page; its licence is
 not stated (set `sfm.loop_detection` to false to avoid it). MoGe's MIT weights were trained partly on
 research datasets; that is a general uncertainty, not a stated restriction.
+
+## Capture app (`capture-app/`)
+
+AndroidX and Jetpack Compose, Apache-2.0; JUnit 4 (EPL-1.0) for its tests only, never in the app. No native libraries, no
+model weights, no network.
 
 ## Viewer (`viewer/`)
 

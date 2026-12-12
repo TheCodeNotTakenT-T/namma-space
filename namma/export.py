@@ -106,7 +106,7 @@ def run(ws, cfg):
     result = {
         "schemaVersion": 1, "type": "namma-planargs-result", "inputId": job.get("job_id"),
         "algorithm": {"name": "namma-gsplat-mcmc", "commit": _code_commit(),
-                      "components": "gsplat (Apache-2.0), pycolmap (BSD-3), MoGe-2 (MIT), Open3D (MIT)"},
+                      "components": "gsplat (Apache-2.0), pycolmap (BSD-3), Depth Anything V2 Small (Apache-2.0), Open3D (MIT)"},
         "scale": {"calibrated": False, "estimatedMetric": bool(priors.get("metric_scale")),
                   "note": "Units are metres estimated from monocular depth; confirm with a tape measurement in the viewer."},
         "capture": {"originalFrameCount": receipts["frames"].get("decoded_frames"),

@@ -7,8 +7,8 @@ Team ruakpeedkahem (rpk), NIT Goa · Techfest 2026-27, IIT Bombay · Round 3 (Gr
 
 | Space | Footage | Held-out PSNR | Live link |
 | --- | --- | --- | --- |
-| Classroom (Round 1 footage, new pipeline) | DSLR, 4:47 | **22.4 dB** (Round 1: 20.7) | https://classroom-new-pipeline.pages.dev |
-| Common room | one 4-min phone video | 23.8 dB | https://common-room-366.pages.dev |
+| Classroom (Round 1 footage, new pipeline) | DSLR, 4:47 | **24.4 dB** (Round 1: 20.7) | https://classroom-new-pipeline.pages.dev |
+| Common room | one 4-min phone video | **26.5 dB** | https://common-room-366.pages.dev |
 | Church (Tanks and Temples public video) | 10:43 | 20.5 dB (published 3DGS: 22.8) | https://church-public-dataset.pages.dev |
 | Classroom, Round 2 submission | DSLR, 4:47 | 20.7 dB | https://namma-space-7ny.pages.dev |
 
@@ -20,6 +20,10 @@ not different spaces. Every link we published, with what changed each time, is i
 
 ## What makes it different
 
+- **Our own capture app tells you while you film.** [Namma Capture](capture-app/) (Android, offline) locks the main lens,
+  shutter, white balance and focus, reads the light all around the room to pick one exposure for it, and coaches the
+  walk live: too fast, blurry, plain wall, directions still missing. Each take ends with a verdict, so nobody waits
+  hours for a build to learn that the video was bad.
 - **Video in, link out, with nothing in between.** You never see a 3D file. The studio notebook takes a Google
   Drive folder of videos; a few hours later the space is online with its own address and a private editor link.
 - **It finishes on free, unreliable machines.** molab's free GPU disappears after 90 idle minutes, after 12
@@ -80,7 +84,7 @@ something goes wrong, are in **[docs/GUIDE.md](docs/GUIDE.md)**.
 You need a Google account with Drive, a free [molab](https://molab.marimo.io) account, and optionally a free
 Cloudflare account for the live link.
 
-1. **Film** following [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md): slow, at eye level, exposure locked, loop
+1. **Film** with the [capture app](capture-app/) or any camera, following [docs/CAPTURE_SOP.md](docs/CAPTURE_SOP.md): slow, at eye level, exposure locked, loop
    closed. Put the videos in one Drive folder, named in walking order (`01_hall.mp4`, `02_room.mp4`).
 2. **Open the studio:** on molab, *Import notebook* → *From GitHub* →
    `https://github.com/TheCodeNotTakenT-T/namma-space/blob/round2/notebooks/namma_space.py`. In the notebook's
@@ -122,6 +126,7 @@ and keeps the places.
 | [`molab_setup.sh`](molab_setup.sh), [`env/`](env/) | the pinned GPU environment: Python 3.12, PyTorch 2.11 + CUDA 13.0, gsplat, Depth Anything V2 (transformers), COLMAP (pycolmap), Open3D, Node.js |
 | [`namma/`](namma/) | the pipeline: `frames`, `sfm` + `matching`, `priors`, `trainer`, `mesh`, `export`, `site` (run by `pipeline`); `driver`, `resume`, `backup`, `session`, `studio`, `drive_login` for the studio; `publish` (Cloudflare); `capture_check`, `diagnose`, `experiment`, `compare`, `benchmark` |
 | [`viewer/`](viewer/) | the web viewer: splat rendering, walking, places, search, routes, map, AR; the site packager; the live-places function ([viewer/README.md](viewer/README.md)) |
+| [`capture-app/`](capture-app/) | **Namma Capture**, the Android app for filming: Kotlin, Compose, Camera2, no network ([how it works](capture-app/README.md)) |
 | [`scripts/molab_recover.sh`](scripts/molab_recover.sh) | after a molab reset, with nobody at the studio: code, login, setup, resume |
 | [`tests/`](tests/) | pipeline tests with stand-ins for the GPU parts, and a 30-second sample clip |
 | [`docs/`](docs/) | [GUIDE](docs/GUIDE.md) (operating), [ARCHITECTURE](docs/ARCHITECTURE.md) (data flow), [CAPTURE_SOP](docs/CAPTURE_SOP.md) (filming), [MOLAB_SETUP](docs/MOLAB_SETUP.md) (studio and setup details), [BENCHMARK_CELLS](docs/BENCHMARK_CELLS.md) |
@@ -150,7 +155,7 @@ exposure differences), **SSIM** and **LPIPS**, on held-out frames.
 ## Check the code without a GPU
 
 ```bash
-cd viewer && npm ci && npm test && npm run build && cd ..          # 77 viewer tests: search, routes, AR maths, packaging
+cd viewer && npm ci && npm test && npm run build && cd ..          # 78 viewer tests: search, routes, AR maths, packaging
 python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # Linux, Python 3.12
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test   # every stage, stand-in renderer
 python tests/test_driver_resume.py      # a build carried on after its session died
@@ -161,8 +166,8 @@ python tests/test_capture_check.py      # the footage check
 The pipeline test cuts the sample clip into two overlapping videos and checks that they join into one camera
 solve. It runs every stage with a small stand-in for gsplat, kills training after its first checkpoint and
 resumes it, backs up to a folder standing in for Drive, restores into a fresh job and checks that finished
-stages are not repeated. It tests the plumbing, not image quality. The viewer tests and a lint of the pipeline
-run on every push ([.github/workflows/checks.yml](.github/workflows/checks.yml)).
+stages are not repeated. It tests the plumbing, not image quality. The viewer tests, the capture app's tests and a lint of
+the pipeline run on every push ([.github/workflows/checks.yml](.github/workflows/checks.yml)).
 
 ## History
 
@@ -174,7 +179,8 @@ run on every push ([.github/workflows/checks.yml](.github/workflows/checks.yml))
   - the walking fixes for real buildings (shiny floors, a phone held low);
   - the recipe freeze to plain gsplat MCMC after benchmark calibration, then depth and normal priors back on once
     off-path haze could be measured (12 Dec);
-  - the phone layout and AR.
+  - the phone layout and AR;
+  - the capture app, with one exposure chosen for the whole room.
 
 ## Licences
 

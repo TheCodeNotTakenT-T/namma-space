@@ -1,5 +1,5 @@
 # Fast checks on every push and pull request: the viewer's tests and build (POIs, search, routing, packaging),
-# and lint plus a byte-compile of the pipeline. The full pipeline test needs COLMAP, PyTorch and a few minutes of
+# lint plus a byte-compile of the pipeline, and the capture app's unit tests. The full pipeline test needs COLMAP, PyTorch and a few minutes of
 # CPU (tests/run_local_pipeline.py, see the README); GPU training runs on Molab.
 name: checks
 
@@ -34,3 +34,16 @@ jobs:
       - run: pip install ruff==0.8.4
       - run: ruff check --select F namma tests notebooks
       - run: python -m compileall -q namma tests
+
+  capture-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: capture-app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: bash ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain

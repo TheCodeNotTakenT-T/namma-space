@@ -89,6 +89,22 @@ def ensure_viewer(ws):
     return True
 
 
+def add_camera_map(dataset, site, work):
+    """Attach only a complete map to a newly packaged walking scene."""
+    from namma.ar_map import build_map
+
+    landmarks = work / "ar.json"
+    views = build_map(dataset, landmarks)
+    manifest_path = site / "scene" / "scene.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["arMap"] = {"file": "ar.json", "sha256": hashlib.sha256(landmarks.read_bytes()).hexdigest()}
+    updated = work / "ar-scene.json"
+    updated.write_text(json.dumps(manifest, indent=2))
+    landmarks.replace(site / "scene" / "ar.json")
+    updated.replace(manifest_path)
+    return views
+
+
 def run(ws, cfg):
     ensure_viewer(ws)
     if not (VIEWER / "dist" / "aholo" / "index.html").exists():
@@ -131,16 +147,7 @@ def run(ws, cfg):
     if walking:
         ws.status(message="Preparing visual landmarks for camera directions")
         try:
-            from namma.ar_map import build_map
-            landmarks = work / "ar.json"
-            ar_views = build_map(ws.dataset, landmarks)
-            manifest_path = site / "scene" / "scene.json"
-            manifest = json.loads(manifest_path.read_text())
-            manifest["arMap"] = {"file": "ar.json", "sha256": hashlib.sha256(landmarks.read_bytes()).hexdigest()}
-            landmarks.replace(site / "scene" / "ar.json")
-            updated = work / "ar-scene.json"
-            updated.write_text(json.dumps(manifest, indent=2))
-            updated.replace(manifest_path)
+            ar_views = add_camera_map(ws.dataset, site, work)
         except Exception as error:
             ar_views = 0
             ws.log(f"WARNING camera landmarks: {error}")

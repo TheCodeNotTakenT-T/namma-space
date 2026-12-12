@@ -1,7 +1,8 @@
 // Run after tests/ar_views.py. Evaluates live code, not a separate Python solver.
 import fs from 'node:fs';
 import {createMatcher} from '../src/ar-match.js';
-import {rotate,subtract,transpose,dot} from '../src/ar-camera.js';
+import {rotate,subtract,transpose,dot,cameraProjector,floorArrow} from '../src/ar-camera.js';
+import {createTracker} from '../src/ar-track.js';
 
 const dir=process.argv[2];
 const read=name=>fs.readFileSync(dir+'/'+name);
@@ -10,11 +11,46 @@ const match=createMatcher(map);
 const quantile=(values,q)=>values.length?values.slice().sort((a,b)=>a-b)[Math.floor((values.length-1)*q)]:null;
 const distance=(a,b)=>Math.hypot(...subtract(a,b));
 const baseline=quantile(truth.flatMap(v=>map.views.map(ref=>distance(ref.position,v.position))),.5);
-const times=[], stats=[], errors=[], low=[];
-for(const [i,ref] of truth.entries()) {
-  const t=performance.now(), pose=match(read(i+'.gray'),ref.width,ref.height);
+const times=[], stats=[], errors=[], low=[], arrows=[];
+const nav = ([x,y,z])=>[x,-y,-z];
+const camera = p=>({...p, rotation:p.rotation.map(nav),position:nav(p.position)});
+const stress=process.argv.includes('--stress');
+const other=process.argv.find(a=>a.startsWith('--other='))?.slice(8);
+const queries=other?JSON.parse(fs.readFileSync(other+'/truth.json')):truth;
+const tracker=createTracker({});
+let carried=0, missedArrows=0;
+for(const [i,original] of queries.entries()) {
+  const ref={...original};
+  let pixels=fs.readFileSync((other??dir)+'/'+i+'.gray');
+  if(stress) {
+    const cut=Math.round(ref.width*.1);
+    const w=ref.width-2*cut;
+    pixels=Uint8Array.from({length:w*ref.height},(_,j)=>{
+      const src=Math.floor(j/w)*ref.width+j%w+cut;
+      return Math.min(255,Math.round(pixels[src]*1.2+15));
+    });
+    ref.width=w;
+  }
+  const t=performance.now();
+  let pose=match(pixels,ref.width,ref.height);
   times.push(performance.now()-t);
-  if(!pose) continue;
+  if(ref.frame!==undefined) {
+    // Replay successive video frames at 3 Hz, with no inertial readings.
+    if(ref.frame!==queries[i-1]?.frame+1) tracker.reset();
+    const time=ref.frame*1000/3;
+    const fresh=tracker.observe(pose && {...camera(pose),time});
+    const shown=tracker.current(null,time);
+    if(!shown) continue;
+    if(!fresh) carried++;
+    pose=camera(shown); // navigation back to raw
+  } else {
+    if(!pose) continue;
+    tracker.reset();
+    // A stationary pair tests acceptance and projection, not tracking latency.
+    tracker.observe({...camera(pose),time:0});
+    if(!tracker.observe({...camera(pose),time:300})) continue;
+  }
+  if(other) {stats.push(i); continue;}
   const angles=[];
   // Place independent test markers on the known view rays at two scene
   // depths, then compare where the estimated pose draws them in that image.
@@ -28,8 +64,28 @@ for(const [i,ref] of truth.entries()) {
     (y>.2?low:errors).push(error);
     angles.push(error);
   }
+  // Compare the actual six projected vertices, using a level floor test
+  // plane below the known lens. The offset is relative to scene scale.
+  const actual=camera(pose), expected=camera(ref);
+  const [x,y,z]=expected.position, [dx,,dz]=expected.rotation[2], len=Math.hypot(dx,dz);
+  const direction={x:dx/len,z:dz/len};
+  const project=cameraProjector(actual,ref.width,ref.height);
+  const ideal=cameraProjector(expected,ref.width,ref.height);
+  const ray=p=>[p.x-ref.width/2,p.y-ref.height/2,ref.focal];
+  for(const d of [.5,.75,1,1.5]) {
+    const point={x:x+direction.x*d*baseline,y:y-.18*baseline,z:z+direction.z*d*baseline};
+    const marker={point,direction};
+    const a=floorArrow(marker,project), b=floorArrow(marker,ideal);
+    if(!b) continue;
+    if(!a) {missedArrows++;continue;}
+    for(let j=0;j<a.length;j++) {
+      const u=ray(a[j]),v=ray(b[j]);
+      arrows.push(Math.acos(Math.min(1,dot(u,v)/Math.hypot(...u)/Math.hypot(...v)))*180/Math.PI);
+    }
+  }
   stats.push([i,pose.inliers,pose.rms.toFixed(2),pose.focal.toFixed(1),quantile(angles,.5).toFixed(2),Math.max(...angles).toFixed(2)]);
 }
 console.log('frame / inliers / rms / focal / median and worst degrees',stats);
 const summary=a=>[.5,.9,1].map(q=>quantile(a,q));
-console.log({accepted:stats.length,total:truth.length,baseline,labels:summary(errors),lower:summary(low),ms:summary(times),bytes:read('ar.json').length});
+console.log({accepted:stats.length,total:queries.length,carried,baseline,labels:summary(errors),lower:summary(low),
+  vertices:arrows.length,missedArrows,arrows:summary(arrows),ms:summary(times),bytes:read('ar.json').length});

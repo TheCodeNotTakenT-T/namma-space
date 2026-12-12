@@ -103,10 +103,13 @@ export function cameraAR(root, route, close) {
         if(data.ready) {ready=true; return;}
         const at=sample;
         sample=null;
-        if (!data.pose || !at || performance.now()-at.time>1100) return;
-        const pose={...data.pose,...at,position:walk.toNav(data.pose.position).toArray(),
+        if (!at || at.invalid || document.hidden) return;
+        const pose=data.pose && performance.now()-at.time<=1100 && {...data.pose,...at,position:walk.toNav(data.pose.position).toArray(),
           rotation:data.pose.rotation.map(walk.axisToNav)};
         if(tracker.observe(pose)) manual=false;
+        // The next animation frame can be later than a sensor-free
+        // fix's lifetime on a busy phone. Present the fresh pose now.
+        draw(performance.now());
       };
       worker.postMessage({map});
     } catch { unavailable(); }
@@ -188,7 +191,8 @@ export function cameraAR(root, route, close) {
     for(const marker of markersAlong(path,{spacing:.62,phase:.42})) {
       if(marker.distance>9) break;
       const polygon=floorArrow(marker,project);
-      if(!polygon || walk.occluded(walk.toRaw(marker.point),.18,origin)) continue;
+      if(!polygon || !polygon.some(p=>p.visible && p.y>header.offsetHeight+12 && p.y<height-footer.offsetHeight-12)
+        || walk.occluded(walk.toRaw(marker.point),.18,origin)) continue;
       context.beginPath();
       polygon.forEach(({x,y},i)=>i?context.lineTo(x,y):context.moveTo(x,y));
       context.closePath();
@@ -197,6 +201,16 @@ export function cameraAR(root, route, close) {
     }
     if(!drawn && Math.abs(angle)<=.55) label(instruction,'Tilt down to see the path');
   }
+
+  function clearPosition() {
+    if(sample) sample.invalid=true;
+    tracker.reset();
+    manual=false; lastRoute=-Infinity;
+    pins.hidden=sign.hidden=true;
+    context.clearRect(0,0,width,height);
+  }
+  video.addEventListener('resize',clearPosition);
+  document.addEventListener('visibilitychange',clearPosition);
 
   function tick(now) {
     if(done) return;
@@ -207,6 +221,10 @@ export function cameraAR(root, route, close) {
       width=canvas.width=layer.clientWidth; height=canvas.height=layer.clientHeight;
     }
     try { capture(now); } catch { unavailable(); }
+    draw(now);
+  }
+
+  function draw(now) {
     const pose=tracker.current(currentSensor(),now);
     context.clearRect(0,0,width,height);
     if(!pose) {
@@ -215,8 +233,10 @@ export function cameraAR(root, route, close) {
       align.hidden=!currentSensor() || (visual && now-started<6000);
       label(align,'Match view');
       label(status,visual?(ready?'Looking for a match':'Loading camera map'):'Manual alignment');
-      label(note,!align.hidden?'Stand where the 3D view started, face the same way and tap Match view.':
-        visual?'Hold still facing a distinctive part of the room.':'Allow motion access and hold the phone upright. This space has no usable camera map.');
+      label(note,!align.hidden?'For an estimate, stand at your last 3D position, face the same way and tap Match view.':
+        !visual?'No usable camera map. Allow motion access and hold the phone upright.':
+        ready && now-started>6000?'Try another view with distinct details. Hold still, or turn the phone sideways.':
+        'Hold still facing a distinctive part of the room.');
       if(goal) {
         sign.hidden=!results.hidden; turn.hidden=true;
         label(instruction,'Finding your position'); label(distance,goal.name);
@@ -227,7 +247,8 @@ export function cameraAR(root, route, close) {
     align.hidden=!manual;
     label(align,'Reset');
     label(status,pose.manual?'Manual estimate':pose.estimated?'Position estimated':'Visual match');
-    label(note,pose.manual?'Based on the 3D start. Reset if labels drift.':pose.estimated?'Hold still to check your position.':goal?'':'Tap a label for directions.');
+    label(note,pose.manual?'Based on your last 3D view. Reset if labels drift.':pose.estimated?'Hold still to check your position.':
+      goal?'':!entries.size?'No places tagged yet.':'Tap a label or search for directions.');
     const [x,y,z]=pose.position, eye={x,y,z};
     const project=cameraProjector(pose,width,height), origin=walk.toRaw(eye);
     if(results.hidden) {
@@ -237,11 +258,21 @@ export function cameraAR(root, route, close) {
     } else pins.hidden=true;
   }
 
+  function cameraStopped() {
+    if(done) return;
+    clearPosition();
+    cancelAnimationFrame(frame);
+    unavailable();
+    align.hidden=true;
+    label(status,'Camera unavailable');
+    label(note,'Allow the camera in your browser, close other camera apps and reopen AR.');
+  }
   async function begin() {
     try {
       const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
       if(done) {media.getTracks().forEach(track=>track.stop()); return;}
       stream=media;
+      stream.getVideoTracks()[0]?.addEventListener('ended',cameraStopped);
       video.srcObject=stream;
       await video.play();
       if(done) return;
@@ -251,8 +282,7 @@ export function cameraAR(root, route, close) {
     } catch {
       if(done) return;
       stream?.getTracks().forEach(track=>track.stop());
-      label(status,'Camera unavailable');
-      label(note,'Allow the camera in your browser, close other camera apps and reopen AR.');
+      cameraStopped();
     }
   }
   begin();
@@ -260,6 +290,8 @@ export function cameraAR(root, route, close) {
     done=true;
     cancelAnimationFrame(frame);
     worker?.terminate();
+    document.removeEventListener('visibilitychange',clearPosition);
+    video.removeEventListener('resize',clearPosition);
     stream?.getTracks().forEach(track=>track.stop());
     video.srcObject=null;
     window.removeEventListener('deviceorientation',onOrientation);

@@ -38,3 +38,27 @@ test('manual mode is always marked as an estimate, and reset removes it',()=>{
   tracker.reset();
   assert.equal(tracker.current(upright,350),null);
 });
+
+test('weak geometry and late motion permission cannot keep a stale label on screen',()=>{
+  const tracker=init();
+  for (const t of [0,300]) {
+    assert.equal(tracker.observe({...fix(t),inliers:15,rms:1.36}),false);
+    assert.equal(tracker.observe({...fix(t),rms:1.9}),false);
+  }
+  tracker.observe({...fix(600),sensor:null});
+  assert.ok(tracker.observe({...fix(900),sensor:null}));
+  assert.ok(tracker.current(null,1100));
+  assert.equal(tracker.current(upright,1401),null);
+});
+
+test('hide a failed sensor-free fix at once and reject a large change of lens',()=>{
+  const tracker=init();
+  tracker.observe(fix(0));
+  tracker.observe(fix(240));
+  assert.equal(tracker.observe({...fix(480),focal:460}),false);
+  assert.equal(tracker.current(null,490),null);
+  assert.equal(tracker.current(upright,490).estimated,true);
+  assert.ok(tracker.observe(fix(720)));
+  tracker.observe(null);
+  assert.equal(tracker.current(null,790),null);
+});

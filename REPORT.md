@@ -40,3 +40,21 @@ First replay, using `tests/ar_views.py` then `viewer/scripts/ar-replay.mjs`. Of 
 Sensor AR now opens directly into the camera. A route and an absolute compass are no longer prerequisites. With a new camera map, the phone matches frames in a worker, then uses relative motion between fixes. Two agreeing estimates are required before showing a new position. If matching stops, labels disappear after 1.4 seconds with motion data or half a second without it. Search, taps, perspective floor arrows and the turn indicator use the same place IDs and walkable surface as the 3D viewer. The estimated state is labelled. Older builds need a viewer update and manual alignment or a regenerated website.
 
 Production viewer built successfully. Twelve tests passed for camera, tracking and directions, including a false jump, expiry, relative turns and manual reset. These tests don't exercise the realme's camera or sensors. The new camera path is for phones without ARCore. WebXR keeps its previous route mode.
+
+## How accurate was the camera overlay?
+
+I calibrated 90 frames at 3 fps from our 30-second classroom clip. All 90 registered, with 0.79 px mean reprojection error. I withheld views from the camera map and compared the browser code's projections with projections from those solved poses. Labels use test rays at two depths, arrows use the actual six corners of each floor chevron at four distances on a level test plane. Errors below are angles at the lens, in degrees. They exclude hidden frames. The same reconstruction provided geometry and reference poses, so this tests image alignment, not the survey accuracy of a tag, floor or building.
+
+| Query | Shown | Label median / 90th / worst | Arrow median / 90th / worst |
+| --- | --- | --- | --- |
+| Classroom, every eighth view repeated to test a stationary hold | 9/12 | 0.067 / 0.236 / 0.703 | 0.041 / 0.185 / 0.511 |
+| Same with 10% cut from each side and brighter pixels | 8/12 | 0.123 / 0.531 / 1.483 | 0.062 / 0.517 / 1.641 |
+| Nine four-frame walking sequences, no motion sensors | 21/36 | 0.106 / 0.347 / 1.833 | 0.058 / 0.273 / 1.856 |
+| Public Room test, same stationary procedure | 37/39 | 0.075 / 0.267 / 0.784 | 0.052 / 0.208 / 0.622 |
+| Wrong room, public queries against classroom | 0/39 | no false fixes observed | none drawn |
+
+Initially the stationary matcher accepted all 12 classroom views, including one with 8.39° label error. I raised the minimum to 20 matching landmarks. In motion, the first tracker showed 23 frames but one lens estimate jumped 18% and the worst label missed by 6.08°. Rejecting lens changes above 7% and hiding on a missed fix without motion data cut this to 1.83°. In nine short sequences nine first frames must wait for agreement, leaving 21 of 27 subsequent frames shown. All 504 expected arrow vertices on those frames projected. This replay doesn't simulate real sensor timing, hand shake, changing lenses, a different day's light or walking between video frames.
+
+To repeat, run `PYTHONPATH=. ~/namma-test/lab/bin/python tests/ar_classroom.py output/solve` in WSL with a fresh output path. Use the same Python prefix for `tests/ar_views.py output/solve output/held` and `tests/ar_views.py output/solve output/moving --walk`. Run `node viewer/scripts/ar-replay.mjs output/held`, then with `--stress`, then with `output/moving`. A new global solve may vary. For the public test replace the dataset with the benchmark Room dataset and pass its replay folder to the classroom command as `--other=output/ar-room`.
+
+**Under two minutes on the realme.** Use a site rebuilt with this code from the matching solved job, over HTTPS or localhost. In the room tap AR, allow the rear camera and face a distinctive tagged object. Wait for Visual match. Check the label points to the right object, then tap a distant label or search for one across the aisle. Tilt down, turn and take a few steps. Yellow arrows should turn along the free floor. Cover the lens for two seconds. The labels should go away, then return after you uncover it and hold steady. A wrong pin, a path through furniture, persistent stale markers or no recovery is a failed test. Older sites have no camera map. Nothing has been published.

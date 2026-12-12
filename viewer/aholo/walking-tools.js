@@ -255,10 +255,10 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     return hit?{raw:hit.point,distance:hit.distance}:null;
   }
   /** Is a reconstruction-space point hidden from the camera by the collision surface (a wall, a bench)? */
-  function occluded(raw,margin=0.3){
+  function occluded(raw,margin=0.3,from=null){
     if(!surface||!scale)return false;
     const o=camera.position;
-    return surface.blocked([o.x,o.y,o.z],raw,margin/scale);
+    return surface.blocked(from ?? [o.x,o.y,o.z],raw,margin/scale);
   }
   /** Put the walker on the walkable spot nearest to a point and, optionally, face another point. */
   function teleport(point,toward=null){
@@ -295,6 +295,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     navigation:()=>navigation,
     player:()=>state,
     toNav:raw=>new THREE.Vector3(raw[0],raw[1],raw[2]).applyMatrix4(rawToNav),
+    axisToNav:raw=>new THREE.Vector3(...raw).transformDirection(rawToNav).toArray(),
     toRaw:point=>new THREE.Vector3(point.x,point.y,point.z).applyMatrix4(navToRaw).toArray(),
     upRaw:()=>new THREE.Vector3(0,1,0).transformDirection(navToRaw).toArray(),
     metresPerUnit:()=>scale,eyeHeight:()=>eyeHeight,hasSurfaces:()=>drawables.length>0,

@@ -372,10 +372,6 @@ html.ar-active #viewer-container, html.ar-active .wf-radar, html.ar-active .wf-s
 .wf-ar .wf-ar-sign { position: absolute; top: max(14px, env(safe-area-inset-top)); bottom: auto; left: 50%; translate: -50% 0;
   width: calc(100vw - 28px); min-width: 0; grid-template-columns: auto 1fr; }
 .wf-ar .wf-sign-step { font-size: 26px; }
-.wf-ar-arrow { position: absolute; left: 50%; top: 56%; width: min(46vw, 220px); transform: translate(-50%, -50%);
-  filter: drop-shadow(0 14px 18px rgba(0, 0, 0, 0.55)); transition: transform 0.12s linear; }
-.wf-ar-arrow svg { display: block; width: 100%; fill: var(--signal); stroke: var(--signal-ink); stroke-width: 5; stroke-linejoin: round; }
-.wf-ar-arrow.arrived svg { fill: #ffffff; }
 .wf-ar-bottom { position: absolute; left: 14px; right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
 .wf-ar-note { margin: 0; padding: 10px 12px; border-radius: var(--plate-radius); background: rgba(17, 19, 22, 0.86); font: 500 15px/1.35 var(--font-ui); }
 .wf-ar-note:empty { display: none; }

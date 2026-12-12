@@ -1,23 +1,12 @@
-/**
- * Directions in AR: follow the active route through the real building with the phone's camera.
- *
- * Two modes, picked by what the phone can do (`detectAR`):
- *  - "xr": WebXR immersive-ar with floor hit tests (ARCore phones). Chevrons are laid on the real floor along
- *    the route and the phone's own tracking keeps them in place while you walk.
- *  - "sensor": any phone with a camera and motion sensors (no ARCore, iPhones). The live camera fills the
- *    screen and a large arrow turns with the compass towards the route ahead; steps move you along the route
- *    and "I'm at the turn" corrects the count.
- * Both start from one pose: the user stands where the viewer shows them and faces the way it looks
- * (src/ar-guide.js ties the reconstruction to the phone's world from that pose).
- */
+// WebXR uses hit tests. The ordinary camera path uses the site's visual map.
+import {cameraAR} from './camera-ar.js';
 import * as THREE from 'three';
 import {
-  anchorFrames, cameraBearing, compassCalibration, createStepCounter, guidance, rotateYaw, travelledAt, turnTo, yawOf,
+  anchorFrames, guidance, rotateYaw, travelledAt,
 } from '../../src/ar-guide.js';
-import { markersAlong, pointAt } from '../../src/route.js';
+import { markersAlong } from '../../src/route.js';
 import { h, icon, formatDistance } from './dom.js';
 
-const STEP_LENGTH = 0.7;    // metres per detected step (an unhurried indoor stride)
 const CHEVRON_SPACING = 0.6;
 const CHEVRONS_AHEAD = 14;  // metres of route drawn ahead of you in true AR
 const FLOW_SPEED = 0.8;     // metres per second the chevrons flow towards the destination
@@ -32,7 +21,7 @@ export async function detectAR() {
   } catch { /* fall through to the sensor check */ }
   const phone = window.matchMedia?.('(pointer: coarse)').matches;
   const camera = Boolean(navigator.mediaDevices?.getUserMedia);
-  return phone && camera && 'DeviceOrientationEvent' in window ? 'sensor' : null;
+  return phone && camera ? 'sensor' : null;
 }
 
 const stepLabel = step => !step ? 'Follow the arrow' : step.type === 'arrive' ? 'Arrive' : step.text.replace(/ in .*$/, '');
@@ -47,20 +36,16 @@ export function createAR({ app, toast, onClose = () => {} }) {
 
   // One plate for both modes, in the viewer's sign style: the next instruction on top, controls below.
   const root = h('div', { class: 'wf-ar', hidden: true });
-  const video = h('video', { class: 'wf-ar-video', playsinline: '', muted: '', autoplay: '' });
-  video.muted = true;   // the property, not only the attribute: phones autoplay only muted video
-  const arrow = h('div', { class: 'wf-ar-arrow', hidden: true, html: '<svg viewBox="0 0 100 140" aria-hidden="true"><path d="M50 6 94 64H66v70H34V64H6z"/></svg>' });
   const signIcon = h('span', { class: 'wf-sign-arrow' });
   const signStep = h('strong', { class: 'wf-sign-step' });
   const signLeft = h('span', { class: 'wf-sign-to' });
   const sign = h('div', { class: 'wf-sign wf-ar-sign' }, signIcon, h('div', { class: 'wf-sign-text' }, signStep, signLeft));
   const note = h('p', { class: 'wf-ar-note' });
   const primary = h('button', { class: 'wf-ar-button primary', type: 'button' });
-  const turnButton = h('button', { class: 'wf-ar-button', type: 'button', hidden: true }, 'I’m at the turn');
   const realign = h('button', { class: 'wf-ar-button', type: 'button', hidden: true }, 'Re-align');
   const exit = h('button', { class: 'wf-ar-button', type: 'button', onclick: () => close() }, 'Exit AR');
   const badge = h('span', { class: 'wf-ar-badge' });
-  root.append(video, arrow, sign, h('div', { class: 'wf-ar-bottom' }, note, h('div', { class: 'wf-ar-actions' }, primary, turnButton, realign, exit), badge));
+  root.append(sign, h('div', { class: 'wf-ar-bottom' }, note, h('div', { class: 'wf-ar-actions' }, primary, realign, exit), badge));
   app.append(root);
 
   // Called every frame: touch the DOM only when the sign's text changes (rebuilding it each frame cost a slow phone).
@@ -87,12 +72,16 @@ export function createAR({ app, toast, onClose = () => {} }) {
     close();
     root.hidden = false; root.dataset.mode = which; shown = '';
     document.documentElement.classList.add('ar-active');   // the viewer stops drawing the scan (index.ts)
-    badge.textContent = which === 'xr' ? 'True AR · arrows on the floor' : 'Camera AR · compass arrow';
+    if (which === 'sensor') {
+      session = cameraAR(root, route, close);
+      return true;
+    }
+    badge.textContent = 'True AR · arrows on the floor';
     showSign(guidance(route.points, route.steps, 0), route.destination);
     primary.hidden = true;
-    note.textContent = which === 'xr' ? 'Starting AR\u2026' : 'Starting the camera\u2026 allow camera and motion access if the phone asks.';
+    note.textContent = 'Starting AR…';
     try {
-      session = which === 'xr' ? await startXR(route) : await startSensor(route);
+      session = await startXR(route);
       return true;
     } catch (error) {
       close();
@@ -104,98 +93,10 @@ export function createAR({ app, toast, onClose = () => {} }) {
   function close() {
     const end = session; session = null;
     if (end) end();
-    root.hidden = true; arrow.hidden = true; video.srcObject = null;
+    root.hidden = true;
     document.documentElement.classList.remove('ar-active');
-    turnButton.hidden = true; realign.hidden = true;
+    realign.hidden = true;
     onClose();
-  }
-
-  // ---- sensor AR: camera + compass + steps -------------------------------------------------------------
-  async function startSensor(route) {
-    // iOS asks for motion access, and only inside a tap (this runs from the AR button).
-    for (const Event of [window.DeviceOrientationEvent, window.DeviceMotionEvent]) {
-      if (typeof Event?.requestPermission === 'function' && await Event.requestPermission() !== 'granted') {
-        throw Error('motion sensors were not allowed');
-      }
-    }
-    // Without the camera (refused, or busy) the arrow still guides, on a dark screen.
-    let stream = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-      video.srcObject = stream;
-      await video.play().catch(() => {});
-    } catch {
-      toast('The camera is not available, so the arrow guides on its own.');
-    }
-
-    let bearing = null, smooth = null, calibration = null, travelled = 0, frame = 0, absolute = false, arrivedShown = false;
-    const counter = createStepCounter();
-    const onOrientation = event => {
-      let b = null;
-      if (typeof event.webkitCompassHeading === 'number') b = event.webkitCompassHeading * Math.PI / 180;   // iOS
-      else if ((event.absolute || event.type === 'deviceorientationabsolute') && event.alpha != null) {
-        b = cameraBearing(event.alpha, event.beta, event.gamma);
-      }
-      if (b == null) return;
-      if (event.type === 'deviceorientationabsolute') absolute = true;
-      else if (absolute) return;   // prefer the absolute stream when both arrive
-      // Smooth on the unit circle so the arrow does not jitter or spin across north.
-      const v = { x: Math.sin(b), z: Math.cos(b) };
-      smooth = smooth ? { x: smooth.x * 0.8 + v.x * 0.2, z: smooth.z * 0.8 + v.z * 0.2 } : v;
-      bearing = Math.atan2(smooth.x, smooth.z);
-    };
-    const onMotion = event => {
-      const a = event.accelerationIncludingGravity;
-      if (!calibration || !a || a.x == null) return;
-      if (counter.push(Math.hypot(a.x, a.y, a.z), event.timeStamp / 1000)) travelled = Math.min(travelled + STEP_LENGTH, route.steps.at(-1)?.at ?? travelled);
-    };
-    window.addEventListener('deviceorientationabsolute', onOrientation);
-    window.addEventListener('deviceorientation', onOrientation);
-    window.addEventListener('devicemotion', onMotion);
-
-    const align = () => {
-      calibration = null; arrivedShown = false; arrow.hidden = true; turnButton.hidden = true; realign.hidden = true; primary.hidden = false;
-      note.textContent = 'Stand where the 3D view showed you and face the same way it looked, then tap Start.';
-      primary.textContent = 'Start';
-    };
-    primary.onclick = () => {
-      if (bearing == null) { note.textContent = 'Waiting for the compass… move the phone in a figure of eight.'; return; }
-      calibration = compassCalibration(route.startYaw, bearing);
-      primary.hidden = true; turnButton.hidden = false; realign.hidden = false; arrow.hidden = false;
-      note.textContent = 'Hold the phone up and walk where the arrow points.';
-    };
-    realign.onclick = align;
-    turnButton.onclick = () => {
-      const g = guidance(route.points, route.steps, travelled);
-      if (g.next) travelled = g.next.at;   // you are at the turn the sign announced
-    };
-    align();
-
-    const tick = () => {
-      frame = requestAnimationFrame(tick);
-      const g = guidance(route.points, route.steps, travelled);
-      showSign(g, route.destination);
-      if (!calibration || bearing == null) return;
-      const here = pointAt(route.points, travelled).point;
-      const facing = calibration.yawFromBearing(bearing);
-      const targetYaw = g.arrived ? facing : yawOf({ x: g.target.x - here.x, z: g.target.z - here.z });
-      const turn = turnTo(targetYaw, facing);
-      arrow.style.transform = `translate(-50%, -50%) perspective(700px) rotateX(52deg) rotateZ(${turn}rad)`;
-      if (g.arrived !== arrivedShown) {   // at the destination the arrow and the turn button step aside
-        arrivedShown = g.arrived;
-        arrow.hidden = g.arrived; turnButton.hidden = g.arrived;
-        note.textContent = g.arrived ? `You have arrived at ${route.destination}.` : 'Hold the phone up and walk where the arrow points.';
-      }
-    };
-    tick();
-
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('deviceorientationabsolute', onOrientation);
-      window.removeEventListener('deviceorientation', onOrientation);
-      window.removeEventListener('devicemotion', onMotion);
-      for (const track of stream?.getTracks() ?? []) track.stop();
-    };
   }
 
   // ---- true AR: WebXR with floor hit tests ------------------------------------------------------------

@@ -140,12 +140,15 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   /** Follow the active route in AR, starting from where the walker stands and the way it faces. */
   function startAR() {
     const player = walk.player();
-    if (!active || !player) return;
+    if (!player || !runtime || (!active && arMode !== 'sensor')) return;
     setGuiding(false);
-    const points = walk.navigation().route(player.point, active.target) ?? active.points;
+    const points = active ? walk.navigation().route(player.point, active.target) ?? active.points : [];
     const heading = walk.heading();
+    const destination = active?.place.name;
     ar.open({
-      points, steps: describeRoute(points, { destination: active.place.name }).steps, destination: active.place.name,
+      points, steps: describeRoute(points, { destination }).steps, destination,
+      goal: active && { id: active.place.id, name: destination, point: active.target },
+      walk, entries: runtime.entries, search: runtime.search, map: scene?.arMap,
       startNav: { x: player.point.x, y: player.point.y, z: player.point.z }, startYaw: Math.atan2(heading.x, heading.z),
     });
   }
@@ -155,7 +158,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   // starts AR straight to the chosen place; on a laptop it says to open the page on a phone.
   const AR_TEXT = {
     xr: ['True AR', 'Yellow arrows are laid on the real floor and stay in place as you walk, with a beacon over the place you are going to.'],
-    sensor: ['Camera AR', 'The live camera with a large arrow that turns with your compass and counts your steps to each turn.'],
+    sensor: ['Camera AR', 'Find places through your camera.'],
   };
   const arLaunch = h('button', { class: 'wf-ar-launch', type: 'button', title: 'Directions in AR', onclick: () => openARSheet() },
     h('span', { class: 'wf-ar-launch-mark' }, 'AR'), h('span', { class: 'wf-ar-launch-text' }, 'Directions in AR'));
@@ -167,12 +170,17 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     tagSheet.hidden = true;
     const mode = await ar.mode;
     arAfterPick = false;
+    if (mode === 'sensor') {
+      if (runtime) startAR();
+      else toast('Open a space with a walking entrance to use camera directions.', 'error');
+      return;
+    }
     const header = h('header', { class: 'wf-ar-sheet-head' },
       h('div', {}, h('span', { class: 'wf-ar-sheet-kicker' }, 'Directions in AR'),
         h('strong', { class: 'wf-ar-sheet-title' }, mode ? AR_TEXT[mode][0] : 'Open on your phone')),
       h('button', { class: 'wf-icon-button', type: 'button', title: 'Close', html: icon('close', 16), onclick: closeARSheet }));
     const about = h('p', { class: 'wf-ar-sheet-about' }, mode ? AR_TEXT[mode][1]
-      : 'AR uses a phone’s camera and motion sensors. Open this page on a phone: Android phones with Google AR show arrows on the real floor, other phones a camera view with a compass arrow.');
+      : 'Open this link in your phone’s browser in the room. Camera directions use the rear camera and work without ARCore.');
     const parts = [header, about];
     if (!mode) {
       const link = location.href.split('#')[0];

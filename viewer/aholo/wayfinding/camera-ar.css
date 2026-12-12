@@ -1,0 +1,35 @@
+.wf-ar[data-mode="sensor"] > :not(.cam), .cam [hidden] { display: none !important; }
+.cam { position: absolute; inset: 0; isolation: isolate; overflow: hidden; }
+.cam .wf-ar-video, .cam-floor, .cam-pins { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cam-floor, .cam-pins { pointer-events: none; }
+.cam button, .cam input { font: 600 15px/1.25 var(--font-ui); color: inherit; border: none; border-radius: 5px; }
+.cam button { min-height: 44px; padding: 0 14px; background: var(--ink-raised); cursor: pointer; }
+.cam header, .cam footer { position: absolute; left: 50%; translate: -50% 0; width: min(480px, calc(100% - 24px)); }
+.cam header { top: max(env(safe-area-inset-top), 12px); }
+.cam-search, .cam footer, .cam-sign { display: flex; align-items: center; gap: 10px; background: var(--ink); padding: 6px 6px 6px 14px; border-radius: 8px; box-shadow: var(--shadow); }
+.cam-search span, .cam-results span, .cam-turn { display: grid; }
+.cam-search input { background: transparent; min-width: 0; flex: 1; height: 42px; font-size: 16px; user-select: text; }
+.cam-search input::placeholder { color: var(--paper-soft); }
+.cam-results { background: var(--ink); margin-top: 4px; padding: 4px; border-radius: 8px; max-height: min(46dvh, 400px); overflow: auto; }
+.cam-results button { width: 100%; text-align: left; display: flex; align-items: center; gap: 12px; background: transparent; overflow-wrap: anywhere; }
+.cam-results button:hover { background: var(--ink-raised); }
+.cam-results p { margin: 12px; }
+.cam-sign { background: var(--signal); color: var(--signal-ink); margin-top: 6px; }
+.cam-sign div, .cam footer div { flex: 1; min-width: 0; }
+.cam-sign strong { font: 700 23px/1.08 var(--font-sign); }
+.cam-sign div span { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-sign button { color: var(--paper); }
+.cam footer { bottom: max(env(safe-area-inset-bottom), 12px); padding: 12px 14px; background: rgba(15,17,20,.92); }
+.cam-status { color: var(--signal); font: 600 14px/1.2 var(--font-sign); text-transform: uppercase; letter-spacing: .09em; }
+.cam footer p { font-size: 14px; line-height: 1.32; margin: 4px 0 0; }
+.cam footer p:empty { display: none; }
+.cam footer button { color: var(--signal-ink); background: var(--signal); }
+.cam-pins button { position: absolute; pointer-events: auto; top: 0; left: 0; height: 40px; min-height: 40px; max-width: 60vw; white-space: nowrap; background: var(--ink); box-shadow: var(--shadow); }
+.cam-pins button span { display: block; text-overflow: ellipsis; overflow: hidden; }
+.cam-pins button::after { content: ''; position: absolute; left: var(--pin); top: 100%; width: 3px; height: 12px; background: var(--signal); box-shadow: 0 1px 3px black; }
+.cam-pins button.selected { background: var(--signal); color: var(--signal-ink); }
+@media (max-height: 460px) {
+  .cam header, .cam footer { left: 10px; translate: 0; width: min(45vw, 360px); }
+  .cam footer { left: auto; right: 10px; }
+  .cam-results { max-height: calc(100dvh - 86px); }
+}

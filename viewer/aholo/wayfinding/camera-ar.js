@@ -1,0 +1,269 @@
+import {cameraProjector, floorArrow, orientation} from '../../src/ar-camera.js';
+import {createTracker} from '../../src/ar-track.js';
+import {createStepCounter, turnTo, yawOf} from '../../src/ar-guide.js';
+import {markersAlong, pathLength, pointAt} from '../../src/route.js';
+import {h, formatDistance, icon} from './dom.js';
+import './camera-ar.css';
+
+const label = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+
+export function cameraAR(root, route, close) {
+  const {walk,entries,search,map}=route;
+  const navigation=walk.navigation(), eyeHeight=walk.eyeHeight();
+  const tracker=createTracker({...route,eyeHeight,navigation});
+  const layer=h('section',{class:'cam', 'aria-label':'Camera directions'});
+  const video=h('video',{class:'wf-ar-video',playsinline:true,autoplay:true,muted:true});
+  video.muted=true;
+  const canvas=h('canvas',{class:'cam-floor','aria-hidden':'true'});
+  const context=canvas.getContext('2d');
+  const input=h('input',{type:'search',placeholder:'Find a place',autocomplete:'off','aria-label':'Find a place'});
+  const results=h('div',{class:'cam-results',hidden:true});
+  const end=h('button',{type:'button',onclick:()=>choose(null)},'End');
+  const instruction=h('strong'), distance=h('span'), turn=h('span',{class:'cam-turn',html:icon('straight',24)});
+  const sign=h('div',{class:'cam-sign',hidden:true},turn,h('div',{},instruction,distance),end);
+  const status=h('span',{class:'cam-status',role:'status'},'Starting camera…');
+  const note=h('p',{},'Allow access to the rear camera.');
+  const align=h('button',{type:'button',hidden:true},'Match view');
+  const leave=h('button',{type:'button',onclick:close},'Exit AR');
+  const pins=h('div',{class:'cam-pins'});
+  const header=h('header',{},h('div',{class:'cam-search'},h('span',{html:icon('search',18)}),input,leave),results,sign);
+  const footer=h('footer',{},h('div',{},status,note),align);
+  layer.append(video,canvas,pins,header,footer);
+  root.append(layer);
+
+  let done=false, stream, worker, frame, sensor=null, latestSensor=0, sample=null, ready=false;
+  let lastSample=-Infinity, lastDraw=-Infinity, lastRoute=-Infinity, lastVideo=-1;
+  let goal=route.goal, path=null, height=0, width=0, visual=Boolean(map), started=0, manual=false;
+  const counter=createStepCounter();
+  const sampling=document.createElement('canvas');
+  const pixels=sampling.getContext('2d',{willReadFrequently:true});
+  const buttons=new Map();
+  const currentSensor=()=>performance.now()-latestSensor<1500 ? sensor : null;
+  function choose(next) {
+    goal=next;
+    input.value='';
+    input.blur();
+    results.hidden=true;
+    sign.hidden=!goal;
+    lastRoute=-Infinity; path=null;
+  }
+  function select(entry) {
+    choose({id:entry.place.id,name:entry.place.name,point:entry.target?.point});
+  }
+  function find() {
+    const matches=search.search(input.value,{limit:30});
+    results.replaceChildren(...matches.map(({entry})=>h('button',{type:'button',onclick:()=>select(entries.get(entry.id))},
+      h('span',{html:icon(entry.category,18)}),entry.name)));
+    if(!matches.length) results.append(h('p',{},input.value?'No matching places':'No places tagged yet'));
+    results.hidden=false;
+    sign.hidden=true;
+  }
+  input.onfocus=find;
+  input.oninput=find;
+  input.onkeydown=event=>{
+    event.stopPropagation();
+    if(event.key==='Enter') results.querySelector('button')?.click();
+    if(event.key==='Escape') input.blur();
+  };
+  input.onblur=()=>setTimeout(()=>{if(!done && !results.contains(document.activeElement)) {
+    results.hidden=true; sign.hidden=!goal;
+  }},180);
+  layer.addEventListener('keydown',event=>{event.stopPropagation(); if(event.key==='Escape') close();});
+  layer.addEventListener('pointerdown',event=>{
+    if(!header.contains(event.target)) { input.blur(); results.hidden=true; sign.hidden=!goal; }
+  });
+
+  // Relative deviceorientation is enough. Never switch between north and
+  // relative frames halfway through a walk.
+  function onOrientation(event) {
+    if(![event.alpha,event.beta,event.gamma].every(Number.isFinite)) return;
+    sensor=orientation(event.alpha,event.beta,event.gamma,window.screen.orientation?.angle ?? window.orientation ?? 0);
+    latestSensor=performance.now();
+  }
+  function onMotion(event) {
+    const a=event.accelerationIncludingGravity;
+    if (a && [a.x,a.y,a.z].every(Number.isFinite) && counter.push(Math.hypot(a.x,a.y,a.z),event.timeStamp/1000))
+      tracker.step(currentSensor(),performance.now());
+  }
+  for(const Event of [window.DeviceOrientationEvent,window.DeviceMotionEvent]) {
+    try { Event?.requestPermission?.().catch(()=>{}); } catch { /* visual positioning works without motion */ }
+  }
+  window.addEventListener('deviceorientation',onOrientation);
+  window.addEventListener('devicemotion',onMotion);
+
+  function unavailable() {
+    visual=false; ready=false; worker?.terminate(); sample=null;
+  }
+  function loadMap() {
+    try {
+      worker=new Worker(new URL('./ar-worker.js',import.meta.url),{type:'module'});
+      worker.onerror=unavailable;
+      worker.onmessage=({data})=>{
+        if(done || data.failed) { unavailable(); return; }
+        if(data.ready) {ready=true; return;}
+        const at=sample;
+        sample=null;
+        if (!data.pose || !at || performance.now()-at.time>1100) return;
+        const pose={...data.pose,...at,position:walk.toNav(data.pose.position).toArray(),
+          rotation:data.pose.rotation.map(walk.axisToNav)};
+        if(tracker.observe(pose)) manual=false;
+      };
+      worker.postMessage({map});
+    } catch { unavailable(); }
+  }
+
+  function capture(now) {
+    if(!ready || sample || now-lastSample<240 || video.readyState<2 || video.currentTime===lastVideo) return;
+    const scale=448/Math.max(video.videoWidth,video.videoHeight);
+    const w=Math.round(video.videoWidth*scale), h=Math.round(video.videoHeight*scale);
+    if(!w || !h) return;
+    if(sampling.width!==w || sampling.height!==h) {sampling.width=w; sampling.height=h;}
+    lastSample=now; lastVideo=video.currentTime;
+    pixels.drawImage(video,0,0,w,h);
+    const rgba=pixels.getImageData(0,0,w,h).data;
+    sample={sensor:currentSensor(),time:now};
+    worker.postMessage({rgba,width:w,height:h},[rgba.buffer]);
+  }
+
+  align.onclick=()=>{
+    if(manual) { tracker.reset(); manual=false; return; }
+    manual=tracker.align(currentSensor(),performance.now(),video.videoWidth,video.videoHeight);
+    if(!manual) label(note,'Hold the phone upright and allow motion access.');
+  };
+
+  function drawPins(pose,project,origin) {
+    const occupied=[];
+    const candidates=[];
+    for(const entry of entries.values()) {
+      const at=project(entry.nav);
+      if(!at?.visible || at.depth>18 || at.y<header.offsetHeight+64 || at.y>height-footer.offsetHeight-12) continue;
+      candidates.push({entry,at,selected:goal?.id===entry.place.id});
+    }
+    candidates.sort((a,b)=>b.selected-a.selected || a.at.depth-b.at.depth);
+    const used=new Set();
+    for(const {entry,at,selected} of candidates.slice(0,24)) {
+      const {place}=entry;
+      if(walk.occluded(entry.raw,.25,origin)) continue;
+      let button=buttons.get(place.id);
+      if(!button) {
+        button=h('button',{type:'button',onclick:()=>select(entry)},h('span',{},place.name));
+        pins.append(button); buttons.set(place.id,button);
+      }
+      button.hidden=false;
+      const half=button.offsetWidth/2;
+      const x=Math.max(half+8,Math.min(width-half-8,at.x));
+      if(occupied.some(other=>Math.abs(x-other.x)<half+other.half+6 && Math.abs(at.y-other.y)<56)) {
+        button.hidden=true; continue;
+      }
+      button.classList.toggle('selected',selected);
+      button.style.transform=`translate(${Math.round(x-half)}px,${Math.round(at.y-52)}px)`;
+      button.style.setProperty('--pin',`${at.x-x+half}px`);
+      occupied.push({x,half,y:at.y}); used.add(place.id);
+      if(used.size===9) break;
+    }
+    for(const [id,button] of buttons) button.hidden=!used.has(id);
+  }
+
+  function drawRoute(pose,project,eye,origin,now) {
+    if(!goal) return;
+    if(now-lastRoute>250) {
+      lastRoute=now;
+      const foot=navigation.nearest({...eye,y:eye.y-eyeHeight});
+      path=foot && goal.point && navigation.route(foot.point,goal.point);
+    }
+    turn.hidden=!path;
+    if(!path) {label(distance,goal.name); label(instruction,'No connected path here'); return;}
+    const remaining=pathLength(path);
+    const next=pointAt(path,Math.min(1,remaining)).point;
+    const target=yawOf({x:next.x-eye.x,z:next.z-eye.z});
+    const angle=turnTo(target,Math.atan2(pose.rotation[2][0],pose.rotation[2][2]));
+    turn.style.transform=`rotate(${angle}rad)`;
+    const arrived=remaining<.75;
+    turn.hidden=arrived;
+    const cue=Math.abs(angle)>2.55?'Turn around':Math.abs(angle)>.55?(angle>0?'Turn right':'Turn left'):'Follow the arrows';
+    label(instruction,arrived?'Near destination':cue);
+    label(distance,goal.name+(arrived?'':` · ${formatDistance(remaining)}`));
+    if(arrived) return;
+    let drawn=0;
+    for(const marker of markersAlong(path,{spacing:.62,phase:.42})) {
+      if(marker.distance>9) break;
+      const polygon=floorArrow(marker,project);
+      if(!polygon || walk.occluded(walk.toRaw(marker.point),.18,origin)) continue;
+      context.beginPath();
+      polygon.forEach(({x,y},i)=>i?context.lineTo(x,y):context.moveTo(x,y));
+      context.closePath();
+      context.lineWidth=3; context.strokeStyle='#171610'; context.stroke();
+      context.fillStyle='#ffd400'; context.fill(); drawn++;
+    }
+    if(!drawn && Math.abs(angle)<=.55) label(instruction,'Tilt down to see the path');
+  }
+
+  function tick(now) {
+    if(done) return;
+    frame=requestAnimationFrame(tick);
+    if(document.hidden || now-lastDraw<33) return;
+    lastDraw=now;
+    if(width!==layer.clientWidth || height!==layer.clientHeight) {
+      width=canvas.width=layer.clientWidth; height=canvas.height=layer.clientHeight;
+    }
+    try { capture(now); } catch { unavailable(); }
+    const pose=tracker.current(currentSensor(),now);
+    context.clearRect(0,0,width,height);
+    if(!pose) {
+      pins.hidden=true;
+      if(manual) manual=false;
+      align.hidden=!currentSensor() || (visual && now-started<6000);
+      label(align,'Match view');
+      label(status,visual?(ready?'Looking for a match':'Loading camera map'):'Manual alignment');
+      label(note,!align.hidden?'Stand where the 3D view started, face the same way and tap Match view.':
+        visual?'Hold still facing a distinctive part of the room.':'Allow motion access and hold the phone upright. This space has no usable camera map.');
+      if(goal) {
+        sign.hidden=!results.hidden; turn.hidden=true;
+        label(instruction,'Finding your position'); label(distance,goal.name);
+      }
+      return;
+    }
+    pins.hidden=false;
+    align.hidden=!manual;
+    label(align,'Reset');
+    label(status,pose.manual?'Manual estimate':pose.estimated?'Position estimated':'Visual match');
+    label(note,pose.manual?'Based on the 3D start. Reset if labels drift.':pose.estimated?'Hold still to check your position.':goal?'':'Tap a label for directions.');
+    const [x,y,z]=pose.position, eye={x,y,z};
+    const project=cameraProjector(pose,width,height), origin=walk.toRaw(eye);
+    if(results.hidden) {
+      sign.hidden=!goal;
+      drawRoute(pose,project,eye,origin,now);
+      drawPins(pose,project,origin);
+    } else pins.hidden=true;
+  }
+
+  async function begin() {
+    try {
+      const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+      if(done) {media.getTracks().forEach(track=>track.stop()); return;}
+      stream=media;
+      video.srcObject=stream;
+      await video.play();
+      if(done) return;
+      started=performance.now();
+      if(map) loadMap();
+      frame=requestAnimationFrame(tick);
+    } catch {
+      if(done) return;
+      stream?.getTracks().forEach(track=>track.stop());
+      label(status,'Camera unavailable');
+      label(note,'Allow the camera in your browser, close other camera apps and reopen AR.');
+    }
+  }
+  begin();
+  return ()=>{
+    done=true;
+    cancelAnimationFrame(frame);
+    worker?.terminate();
+    stream?.getTracks().forEach(track=>track.stop());
+    video.srcObject=null;
+    window.removeEventListener('deviceorientation',onOrientation);
+    window.removeEventListener('devicemotion',onMotion);
+    layer.remove();
+  };
+}

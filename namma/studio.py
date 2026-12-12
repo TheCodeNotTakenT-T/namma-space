@@ -30,7 +30,7 @@ THEME = """
 <style>
 :root, :root.dark, :root.light {
   --ns-page: #0b0c0e; --ns-ink: #111316; --ns-raised: #1c1f24; --ns-line: #30343b;
-  --ns-paper: #f4f2ec; --ns-soft: #a5a9b2; --ns-faint: #777c86; --ns-signal: #ffd400; --ns-signal-ink: #15140d; --ns-alert: #ff6b5e;
+  --ns-paper: #f4f2ec; --ns-soft: #b3b8c2; --ns-faint: #959aa6; --ns-signal: #ffd400; --ns-signal-ink: #15140d; --ns-alert: #ff6b5e;
   /* marimo's own controls in the same colours */
   --background: var(--ns-page); --foreground: var(--ns-paper); --card: var(--ns-ink); --card-foreground: var(--ns-paper);
   --popover: var(--ns-raised); --popover-foreground: var(--ns-paper); --muted: var(--ns-raised); --muted-foreground: var(--ns-soft);
@@ -48,15 +48,21 @@ html, body { background: var(--ns-page); }
 .ns-sign { font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; letter-spacing: .06em; }
 
 /* masthead */
-.ns-mast { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap;
-  padding: 10px 0 22px; border-bottom: 2px solid var(--ns-paper); }
+.ns-mast { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 0 0 14px; border-bottom: 2px solid var(--ns-paper); }
 .ns-brand { display: flex; align-items: center; gap: 16px; }
-.ns-mark { width: 52px; height: 52px; border-radius: 6px; background: var(--ns-signal); color: var(--ns-signal-ink);
+.ns-mark { width: 38px; height: 38px; border-radius: 6px; background: var(--ns-signal); color: var(--ns-signal-ink);
   display: grid; place-items: center; }
 .ns-mark svg { width: 30px; height: 30px; }
-.ns-word { font: 700 34px/0.95 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .03em; margin: 0; }
+.ns-word { font: 700 26px/1.1 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .03em; margin: 0; }
 .ns-word span { color: var(--ns-signal); }
-.ns-tag { color: var(--ns-soft); margin-top: 6px; }
+.ns-focus { padding: 8px 0 22px; border-bottom: 1px solid var(--ns-line); overflow-wrap: anywhere; }
+.ns-focus h2 { font: 600 36px/1.12 'Barlow Condensed', sans-serif; margin: 5px 0 12px; }
+.ns-focus .ns-sign { color: var(--ns-signal); font-weight: 600; }
+.ns-focus .ns-lede { max-width: none; }
+.ns-focus .ns-stats { margin-top: 12px; }
+.ns-focus .ns-advanced summary, .ns-advanced[open] summary { color: var(--ns-paper); }
+.ns-focus .ns-key { margin-top: 10px; }
 .ns-board { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ns-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 5px; background: var(--ns-ink);
   border: 1px solid var(--ns-line); font: 600 13px 'Barlow Condensed', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
@@ -67,19 +73,19 @@ html, body { background: var(--ns-page); }
 .ns-chip small { color: var(--ns-soft); font: 500 13px 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; }
 
 /* sections: a numbered sign tile, a title, then the plate */
-.ns-step { display: grid; grid-template-columns: 54px 1fr; gap: 0 18px; padding: 28px 0 6px; }
+.ns-step { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 0 16px; padding: 6px 0 0; }
 .ns-num { width: 42px; height: 42px; border-radius: 6px; display: grid; place-items: center; background: var(--ns-raised);
   border: 1px solid var(--ns-line); font: 700 22px 'Barlow Condensed', sans-serif; color: var(--ns-soft); }
 .ns-step.active .ns-num { background: var(--ns-signal); color: var(--ns-signal-ink); border-color: transparent; }
 .ns-step.done .ns-num { color: var(--ns-signal); border-color: var(--ns-signal); }
 .ns-title { font: 600 24px/42px 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: .05em; margin: 0; }
 .ns-title small { color: var(--ns-faint); font: 500 15px 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; margin-left: 10px; }
-.ns-body { grid-column: 2; }
+.ns-body { grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
 .ns-step.ns-more { padding-top: 0; }
 .ns-lede { color: var(--ns-soft); max-width: 66ch; margin: 0 0 14px; }
-.ns-plate { background: var(--ns-ink); border: 1px solid var(--ns-line); border-radius: 8px; padding: 18px 20px; }
+.ns-plate { background: var(--ns-ink); border: 1px solid var(--ns-line); border-radius: 8px; padding: 14px 16px; }
 .ns-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.ns-row > .ns-grow { flex: 1 1 320px; }
+.ns-row > .ns-grow { flex: 1 1 260px; min-width: 0; }
 .ns-hint { color: var(--ns-faint); font-size: 13px; margin: 10px 0 0; }
 .ns-label { display: block; margin: 0 0 6px; color: var(--ns-soft); font: 600 13px 'Barlow Condensed', sans-serif; letter-spacing: .08em;
   text-transform: uppercase; }
@@ -104,7 +110,7 @@ html, body { background: var(--ns-page); }
 .ns-join { color: var(--ns-soft); font-size: 13px; }
 
 /* the build route */
-.ns-route { list-style: none; margin: 6px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(8, 1fr); }
+.ns-route { list-style: none; margin: 6px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(9, 1fr); }
 .ns-route li { position: relative; padding-top: 30px; min-width: 0; }
 .ns-route li::before { content: ''; position: absolute; top: 10px; left: 0; right: 0; height: 3px; background: var(--ns-line); }
 .ns-route li:first-child::before { left: 50%; } .ns-route li:last-child::before { right: 50%; }
@@ -167,9 +173,17 @@ html, body { background: var(--ns-page); }
 @keyframes ns-pulse { 50% { opacity: .25; } }
 @keyframes ns-ring { to { box-shadow: 0 0 0 12px rgba(255, 212, 0, 0); } }
 @keyframes ns-run { to { background-position: -200% 0; } }
+@media (max-width: 960px) {
+  .ns-route { grid-template-columns: repeat(3, 1fr); row-gap: 18px; }
+}
 @media (max-width: 720px) {
-  .ns-route { grid-template-columns: repeat(4, 1fr); row-gap: 18px; }
-  .ns-step { grid-template-columns: 1fr; } .ns-body { grid-column: 1; }
+  .ns-step { column-gap: 10px; } .ns-body { grid-column: 1 / -1; margin-top: 8px; }
+  .ns-step.ns-more .ns-body { margin-top: 0; }
+  .ns-mark { flex: none; }
+  .ns-chip small { overflow-wrap: anywhere; }
+  .ns-title { font-size: 20px; }
+  .ns-title small { display: block; margin-left: 0; }
+  .ns-joins { grid-template-columns: minmax(0, 1fr) 1fr auto; }
 }
 </style>
 """
@@ -231,8 +245,7 @@ def masthead(gpu, drive, engine, web, refresh=""):
              ("ok" if web else "", "Web", "goes online by itself" if web else "download only")]
     board = "".join(f'<span class="ns-chip {cls}"><i></i>{label} <small>{esc(text)}</small></span>' for cls, label, text in chips)
     return (f'<header class="ns ns-mast"><div class="ns-brand"><div class="ns-mark">{ARROW}</div><div>'
-            f'<h1 class="ns-word">Namma Space <span>Studio</span></h1>'
-            f'<div class="ns-tag">Phone videos in, a walkable 3D space with search and directions out.</div></div></div>'
+            f'<h1 class="ns-word">Namma Space <span>Studio</span></h1></div></div>'
             f'<div class="ns-board">{board}{refresh}</div></header>')
 
 
@@ -246,6 +259,15 @@ def section(number, title, state, body, note=""):
 def continued(body):
     """More of the section above, from another cell (live parts refresh; parts you type into must not)."""
     return f'<section class="ns ns-step ns-more"><div></div><div class="ns-body">{body}</div></section>'
+
+
+def current_space(view, body):
+    """Put the current job ahead of setup on return, including recovery actions."""
+    label = {"finished": "Your space", "running": "Building", "stopped": "Build paused",
+             "failed": "Build needs attention"}.get(view["state"], "Current build")
+    title = view["title"] or "Untitled space"
+    return (f'<section class="ns ns-focus"><span class="ns-sign">{label}</span>'
+            f'<h2>{esc(title)}</h2>{body}</section>')
 
 
 def notice(text, bad=False, detail=None):
@@ -263,22 +285,20 @@ def drive_login(connect, link, code, finish, message=None):
                 f'</div></li><li><div>Google then shows a code: copy it, paste it here and press <i>Connect</i>.</div>'
                 f'<div class="ns-row" style="margin-top:10px"><div class="ns-grow">{code}</div>{finish}</div></li></ol>')
     else:
-        body = (f'<div class="ns-row">{connect}</div><p class="ns-hint">Your videos come from Google Drive, and every '
-                f'finished step is saved there, so a stopped session carries on instead of starting again.</p>')
-    return (f'<div class="ns-plate"><span class="ns-label">Google Drive</span>{body}'
+        body = (f'<div class="ns-row">{connect}<span>Setup starts automatically. Drive saves each finished step.</span></div>'
+                '<p class="ns-hint">If molab stops, reopen this notebook and reconnect Drive to resume.</p>')
+    return (f'<div class="ns-plate">{body}'
             + (notice(esc(message), bad=True) if message else "") + '</div>')
 
 
 def engine(setup, drive, button=""):
-    """The GPU environment's install as one segment per setup step. The Google Drive sign-in (drive_login) is drawn
-    by a cell of its own just below: this part refreshes every few seconds, and a box being typed into must not."""
+    """Setup refreshes independently of the sign-in form so typing keeps focus."""
     steps, done, state = setup["steps"], set(setup["done"]), setup["state"]
     current = next((s for s in steps if s not in done), None)
     segments = "".join(f'<span class="{"done" if s in done else "now" if state == "running" and s == current else ""}"></span>' for s in steps)
     bar = f'<div class="ns-segments" style="grid-template-columns: repeat({len(steps)}, 1fr)">{segments}</div>'
     if state == "ready":
-        return ('<p class="ns-lede">Installed and checked on this GPU: gsplat, depth priors, camera solver, collision '
-                'fusion and the web viewer. It stays ready until this molab session ends.</p>')
+        return ""
     if state == "running":
         return (f'<p class="ns-lede">Installing the GPU engine. About 10 minutes when the compiled builds come from Drive, '
                 f'30 or more the first time. Choose your videos meanwhile.</p><div class="ns-plate">{bar}'
@@ -287,11 +307,11 @@ def engine(setup, drive, button=""):
     if state == "failed":
         return (f'<p class="ns-lede">The engine did not install. Retry once; if it fails again, download the setup '
                 f'log below and send it to the team.</p><div class="ns-plate"><div class="ns-row">{button}</div>{bar}</div>')
-    if drive:
-        return f'<p class="ns-lede">Drive is connected: installing starts by itself.</p><div class="ns-plate"><div class="ns-row">{button}</div></div>'
-    return ('<p class="ns-lede">Connect Google Drive first, just below: compiled builds saved there make installing ten '
-            'times faster. Installing then starts by itself.</p><div class="ns-plate"><div class="ns-row">'
-            f'{button}</div><p class="ns-hint">Or install now without Drive: slower, and nothing is backed up.</p></div>')
+    return "" if drive else (
+        '<details class="ns-advanced" style="margin:0"><summary>Use files on this machine without Drive</summary>'
+        '<div class="ns-plate"><p class="ns-lede">Install here, then enter an absolute folder path below. '
+        'Backups on this machine are lost if molab resets.</p>'
+        f'<div class="ns-row">{button}</div></div></details>')
 
 
 def walk(videos, checks):
@@ -309,10 +329,8 @@ def walk(videos, checks):
 
 def footage(folder, find, videos, checks, title, problem):
     """Pick the videos: a Drive folder, then its videos as stops on the walk."""
-    lede = ('Put the videos of one place in one Google Drive folder, named in walking order '
-            '(<code>01_hall.mp4</code>, <code>02_lab.mp4</code>, ...). Each video must begin where the previous one '
-            'ended, so they join into one space. Recording guide: <code>docs/CAPTURE_SOP.md</code>.')
-    body = (f'<div class="ns-plate"><span class="ns-label">Google Drive folder</span>'
+    lede = 'Use one folder per space. For multiple clips, name them in walking order (01, 02…). Each should start where the previous one ended.'
+    body = (f'<div class="ns-plate"><span class="ns-label">Folder path in My Drive</span>'
             f'<div class="ns-row"><div class="ns-grow">{folder}</div>{find}</div>')
     if problem:
         body += notice(esc(problem), bad=True)
@@ -320,7 +338,7 @@ def footage(folder, find, videos, checks, title, problem):
         body += walk(videos, checks)
         body += f'<span class="ns-label" style="margin-top:18px">Name of the space</span><div class="ns-row"><div class="ns-grow">{title}</div></div>'
         body += '<p class="ns-hint">Untick a video to leave it out. The name appears in the viewer and the browser tab.</p>'
-    return f'<p class="ns-lede">{lede}</p>{body}</div>'
+    return f'{body}<p class="ns-hint">{lede}</p></div>'
 
 
 # Cloudflare's token page fills in a token's name and permissions from the link (its "template URLs").
@@ -341,19 +359,17 @@ then <i>Custom token</i>: <i>Get started</i>, and name it <code>Namma Space</cod
 </ol></div></details>"""
 
 
-def build_head(button, ppisp, overrides, token, remember):
-    lede = ('Copies the videos to the GPU, checks every stage on the first 20 seconds, then builds: frames, camera '
-            'positions, depth, splats, collision surface and the website, and puts it online; the route shows the time '
-            'left while training. A large space trains in parts of about 700 frames (a 30-minute walk: about six), each '
-            'with up to a million splats, then joined. Everything finished is saved to Google Drive. Keep this tab open '
-            'while it builds, as molab can stop idle sessions. If molab stops anyway, open this notebook again and '
-            'connect Google Drive: the build carries on by itself from what was saved.')
-    online = (f'<div class="ns-plate" style="margin-bottom:16px"><span class="ns-label">Put it online by itself</span>'
-              f'<p class="ns-lede" style="margin-bottom:10px">With a Cloudflare API token, the finished space goes live on its '
-              f'own address with an editor link for tagging places. Cloudflare&#39;s free plan is enough. Without a token you '
-              f'can still download the website.</p><div class="ns-row"><div class="ns-grow">{token}</div></div>'
-              f'<div style="margin-top:10px">{remember}</div>{TOKEN_HELP}</div>')
-    return (f'<p class="ns-lede">{lede}</p>{online}<div class="ns-row">{button}</div>'
+def build_head(button, ppisp, overrides, token, remember, web=False):
+    action = "Publish automatically · change Cloudflare token" if web else "Get a public link · connect Cloudflare"
+    online = (f'<details class="ns-advanced" style="margin:0 0 14px"><summary>{action}</summary>'
+              '<div class="ns-plate"><p class="ns-lede">Use a free Cloudflare account. With a valid token, '
+              'every new build goes online automatically and gets a private editor link.</p>'
+              f'<div class="ns-row"><div class="ns-grow">{token}</div></div>'
+              f'<div style="margin-top:10px">{remember}</div>{TOKEN_HELP}</div></details>')
+    if not button:
+        return online
+    output = "This space will go online automatically." if web else "Download the website when it’s ready."
+    return (f'{online}<div class="ns-row">{button}<span>{output} Keep this tab open.</span></div>'
             f'<details class="ns-advanced"><summary>Advanced settings</summary><div class="ns-plate">{ppisp}'
             f'<p class="ns-hint">Settings overrides (JSON), for experiments only:</p>{overrides}</div></details>')
 
@@ -479,7 +495,7 @@ def route(view, stop="", carry_on="", keep=""):
     bar = f'<div class="ns-bar"><span style="width:{progress * 100:.1f}%"></span></div>' if isinstance(progress, (int, float)) else ""
     stopped = ("Stopped. Finished stages are kept: <b>Carry on</b> continues from them." if view["stopped_by_user"] else
                "The build process is gone (molab restarted?). <b>Carry on</b> continues from what was saved.")
-    now = {"running": esc(view["message"] or "starting"), "finished": "Finished. Your space is ready below.",
+    now = {"running": esc(view["message"] or "starting"), "finished": "Build complete.",
            "failed": "Stopped by an error (see below).", "stopped": stopped}.get(view["state"], "")
     clock = f"running {duration(view['elapsed'])}" if view["state"] == "running" else ""
     body = (f'<div class="ns-plate"><ol class="ns-route">{"".join(items)}</ol>'
@@ -510,8 +526,8 @@ def route(view, stop="", carry_on="", keep=""):
     return body
 
 
-def result(view, site_bytes):
-    """The finished space: headline numbers and what the website holds."""
+def result(view, site_bytes, actions=""):
+    """A finished space, its limitations and actions, with diagnostics on demand."""
     r = {k: (v or {}).get("metrics", {}) for k, v in view["receipts"].items()}
     walking, train = r["site"].get("walking"), r["train"]
     comparisons = "".join(f" · {k.upper()} {train[k]:.3f}" for k in ("ssim", "lpips") if train.get(k) is not None)
@@ -527,15 +543,17 @@ def result(view, site_bytes):
         entrance = "Free flight only. The build found no walking entrance."
     else:
         entrance = "No walking information was saved. Check the entrance before sharing."
-    return (f'<p class="ns-lede"><b>{size(site_bytes)} website</b> · {entrance}</p>'
-            f'<div class="ns-stats">{tiles}</div>')
+    warnings = view.get("warnings", [])
+    details = f' · {len(warnings)} build notes' if warnings else ""
+    return (f'<p class="ns-lede"><b>{size(site_bytes)} website</b> · {entrance}</p>{actions}'
+            f'<details class="ns-advanced"><summary>Build details{details}</summary>'
+            f'<div class="ns-stats">{tiles}</div>{route(view)}</details>')
 
 
 EDITING = """<ol class="ns-steps">
 <li><div><b>Tag places.</b> Open the editor link and press <i>Tag places</i>. Click a spot to add a place, or the corners
 of an area on the floor to add a zone, name it, then press <i>Save</i>. Visitors see it within a minute; nothing to upload.</div></li>
-<li><div><b>Share the live link.</b> Visitors walk with WASD and the mouse, search for a place or click it, and follow the
-route around walls and furniture, on a phone or a computer.</div></li>
+<li><div><b>Check your live link.</b> Verify the names and positions before sharing.</div></li>
 </ol>"""
 
 
@@ -547,16 +565,14 @@ def online(record, token_ready, button, download):
         late = "" if record.get("reachable") else notice(
             "Cloudflare is still switching the new address on. If it does not open yet, try again in a few minutes.")
         return (f'<a class="ns-live" href="{esc(record["url"])}" target="_blank" rel="noopener"><small>Live link · share it</small>'
-                f'<b>{esc(host)}</b>{ARROW}</a>{late}<span class="ns-label" style="margin-top:18px">Editor link · keep it private: '
-                f'whoever has it can change the places</span><a class="ns-key" href="{esc(record["editor"])}" target="_blank" '
-                f'rel="noopener">{esc(record["editor"])}</a>{EDITING}<div class="ns-row" style="margin-top:18px">{download}</div>'
-                '<p class="ns-hint">The download is this website with the places saved so far, for any other host. '
-                'A rebuild goes online at the same address and keeps the places.</p>')
+                f'<b>{esc(host)}</b>{ARROW}</a>{late}<details class="ns-advanced">'
+                f'<summary>Private editor link · anyone with it can change the places</summary>'
+                f'<a class="ns-key" href="{esc(record["editor"])}" target="_blank" '
+                f'rel="noopener">{esc(record["editor"])}</a>{EDITING}</details>'
+                f'<div class="ns-row" style="margin-top:18px">{download}</div>')
     if state == "publishing":
         return (notice(f"Putting it online: {esc(record.get('step') or 'starting')}")
                 + f'<div class="ns-row" style="margin-top:14px">{download}</div>')
-    head = (notice("It did not go online.", bad=True, detail=record.get("error")) if state == "failed" else
-            '<p class="ns-lede">Ready to go online.</p>' if token_ready else
-            '<p class="ns-lede">To put it online, paste a Cloudflare token in step 03, then press <b>Put it online</b>. '
-            'Or download the website and upload it to any static host.</p>')
-    return f'{head}<div class="ns-row" style="margin-top:14px">{button if token_ready else ""}{download}</div>'
+    error = notice("It did not go online.", bad=True, detail=record.get("error")) if state == "failed" else ""
+    hint = "" if token_ready else '<span>For a link, connect Cloudflare in step 03 below and return here.</span>'
+    return f'{error}<div class="ns-row" style="margin-top:14px">{button if token_ready else ""}{download}{hint}</div>'

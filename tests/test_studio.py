@@ -33,7 +33,10 @@ class StudioTest(unittest.TestCase):
             self.assertNotIn("23.3 dB", studio.route(view))
 
     def test_missing_metrics_are_unknown(self):
-        result = studio.result({"receipts": dict.fromkeys(studio.STAGES)}, 1000000)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_json(root / "driver_status.json", {"state": "finished", "job": str(root / "demo")})
+            result = studio.result(studio.build_view(root), 1000000)
         self.assertNotIn("0.0 dB", result)
         self.assertNotIn("0.00 M", result)
         self.assertNotIn("Free flight", result)

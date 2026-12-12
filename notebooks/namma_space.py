@@ -130,40 +130,78 @@ def _(BRANCH, Path, REPO, SOURCE, code_upload, mo, os, subprocess, sys):
 @app.cell(hide_code=True)
 def _(mo):
     refresh = mo.ui.refresh(options=["5s", "15s", "1m"], default_interval="5s")
-    return (refresh,)
+    # A timer tick must not close the result, sign-in or publishing panels while someone uses them.
+    get_saved, set_saved = mo.state(None)
+    get_web, set_web = mo.state(False)
+    get_setup, set_setup = mo.state(None)
+    return get_saved, get_setup, get_web, refresh, set_saved, set_setup, set_web
 
 
 @app.cell(hide_code=True)
-def _(BACKUPS, REPO, cf_token, gpu, mo, publish, refresh, session, studio):
+def _(BACKUPS, REPO, cf_token, get_web, gpu, mo, publish, refresh, session, set_web, studio):
     refresh
     machine = {"drive": session.drive_connected(), "setup": session.setup_state(REPO)}
     # A Cloudflare token pasted in step 03 that passed its check, or one remembered on Drive (read once).
     machine["token"] = publish.usable_token(cf_token.value, BACKUPS)
+    if bool(machine["token"]) != get_web():
+        set_web(bool(machine["token"]))
     mo.Html(studio.masthead(gpu, machine["drive"], machine["setup"]["state"], bool(machine["token"]), refresh.text))
     return (machine,)
+
+
+@app.cell(hide_code=True)
+def _(JOBS, Path, carry_on, get_launch, get_saved, keep, mo, refresh, set_saved, stop, studio):
+    refresh
+    view = studio.build_view(JOBS)
+    _launch = get_launch()
+    _finished = view and view["state"] == "finished"
+    _report = {k: v for k, v in view.items() if k != "elapsed"} if _finished else None
+    if get_saved() != _report:
+        set_saved(_report)
+    _body = ""
+    if _launch and _launch.get("elsewhere"):
+        _body = studio.continued(studio.notice(studio.esc(_launch["text"])))
+    if view and not _finished:
+        _route = studio.route(view, stop.text, carry_on.text, keep.text)
+        if view["preview"]:
+            _route += mo.image(src=Path(view["preview"]).read_bytes(), caption="Latest training check: photo, render, depth",
+                               style={"marginTop": "14px", "borderRadius": "6px"}).text
+        _body += studio.current_space(view, _route)
+    mo.Html(_body) if _body else None
+    return (view,)
+
+
+@app.cell(hide_code=True)
+def _(Workspace, get_saved, get_web, mo, publish, put_online, site, studio):
+    _view = get_saved()
+    _out = None
+    if _view:
+        _ws = Workspace(_view["job"])
+        _zip = _ws.root / "site.zip"
+        if not _zip.exists():  # restored from Drive: the folder comes back, the zip is remade
+            site.zip_site(_ws)
+        _record = _view["online"]
+
+        def _website():
+            if _record.get("state") == "online":  # the copy carries the places saved on the live site so far
+                try:
+                    site.add_places(_ws, publish.live_places(_record["url"]))
+                except Exception:
+                    pass
+            return _zip.read_bytes()
+
+        _name = "".join(c if c.isalnum() else "-" for c in (_view["title"] or "space")).strip("-").lower()
+        _download = mo.download(data=_website, filename=f"{_name}-website.zip", label="Download the website")
+        _actions = studio.online(_record, get_web(), put_online.text, _download.text)
+        _out = mo.Html(studio.current_space(_view, studio.result(_view, _zip.stat().st_size, _actions)))
+    _out
+    return
 
 
 @app.cell(hide_code=True)
 def _(mo):
     install = mo.ui.run_button(label="Install now")
     return (install,)
-
-
-@app.cell(hide_code=True)
-def _(Path, REPO, install, machine, mo, session, studio):
-    _setup = machine["setup"]
-    # Installing starts by itself once Drive is connected (its saved builds make it fast); after a failure
-    # it waits for the button.
-    if _setup["state"] in ("missing", "failed") and (install.value or (_setup["state"] == "missing" and machine["drive"])):
-        session.start_setup(REPO)
-        _setup = {**_setup, "state": "running", "done": []}
-    _ready = _setup["state"] == "ready"
-    _body = studio.engine(_setup, machine["drive"], install.text)
-    if _setup["state"] == "failed" and _setup.get("archive"):
-        _log = Path(_setup["archive"])
-        _body += mo.download(data=_log.read_bytes(), filename=_log.name, label="Download the setup log").text
-    mo.Html(studio.section(1, "Engine", "done" if _ready else "active", _body, note="ready" if _ready else ""))
-    return
 
 
 @app.cell(hide_code=True)
@@ -180,9 +218,39 @@ def _(mo):
 def _(drive_code, drive_connect, drive_finish, get_drive_link, get_drive_note, mo, session, studio):
     # Google Drive sign-in in the studio itself, as molab's app view has no Files panel (namma.drive_login). Not tied
     # to the refresh timer, so the code box keeps its text and focus while the parts above refresh.
-    _out = None if session.drive_connected() else mo.Html(studio.continued(studio.drive_login(
-        drive_connect.text, get_drive_link(), drive_code.text, drive_finish.text, get_drive_note())))
+    _connected = session.drive_connected()
+    _body = "" if _connected else studio.drive_login(
+        drive_connect.text, get_drive_link(), drive_code.text, drive_finish.text, get_drive_note())
+    _out = mo.Html(studio.section(1, "Drive connected" if _connected else "Connect your videos",
+                                  "done" if _connected else "active", _body))
     _out
+    return
+
+
+@app.cell(hide_code=True)
+def _(REPO, get_setup, install, machine, session, set_setup):
+    _setup = machine["setup"]
+    # Installing starts by itself once Drive is connected (its saved builds make it fast); after a failure
+    # it waits for the button.
+    if _setup["state"] in ("missing", "failed") and (install.value or (_setup["state"] == "missing" and machine["drive"])):
+        session.start_setup(REPO)
+        _setup = {**_setup, "state": "running", "done": []}
+    _status = {**_setup, "drive": machine["drive"]}
+    if get_setup() != _status:
+        set_setup(_status)
+    return
+
+
+@app.cell(hide_code=True)
+def _(Path, get_setup, install, mo, studio):
+    _setup = get_setup()
+    _body = ""
+    if _setup:
+        _body = studio.engine(_setup, _setup["drive"], install.text)
+        if _setup["state"] == "failed" and _setup.get("archive"):
+            _log = Path(_setup["archive"])
+            _body += mo.download(data=_log.read_bytes(), filename=_log.name, label="Download the setup log").text
+    mo.Html(studio.continued(_body)) if _body else None
     return
 
 
@@ -216,10 +284,15 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(backup, find, folder):
+def _(backup, find, folder, session):
     # Listed on "Find videos"; editing the folder clears the list until the next click.
     videos, problem = [], None
-    if find.value and folder.value.strip():
+    _path = folder.value.strip()
+    if find.value and not _path:
+        problem = "Enter the name of the folder that holds your videos."
+    elif find.value and not _path.startswith("/") and not session.drive_connected():
+        problem = "Connect Google Drive in step 01, then try again."
+    elif find.value:
         try:
             videos = backup.list_videos(folder.value.strip())
             problem = None if videos else f"No videos (mp4, mov, m4v, mkv, webm) in {folder.value.strip()}."
@@ -239,7 +312,7 @@ def _(Path, folder, mo, videos):
 
 @app.cell(hide_code=True)
 def _(find, folder, mo, picks, problem, studio, title, videos):
-    mo.Html(studio.section(2, "Footage", "done" if videos else "active",
+    mo.Html(studio.section(2, "Choose footage", "done" if videos else "active",
                            studio.footage(folder.text, find.text, videos, [p.text for p in picks], title.text, problem)))
     return
 
@@ -256,9 +329,11 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(build, cf_remember, cf_token, mo, overrides, ppisp, studio):
-    mo.Html(studio.section(3, "Build", "active", studio.build_head(build.text, ppisp.text, overrides.text, cf_token.text,
-                                                                   cf_remember.text)))
+def _(build, cf_remember, cf_token, get_web, mo, overrides, ppisp, studio, videos):
+    _body = studio.build_head(build.text if videos else "", ppisp.text, overrides.text, cf_token.text,
+                              cf_remember.text, get_web())
+    mo.Html(studio.section(3, "Build", "active" if videos else "todo", _body,
+                           note="" if videos else "Choose footage to unlock the build"))
     return
 
 
@@ -315,7 +390,7 @@ def _(BACKUPS, REPO, build, cf_token, json, mo, overrides, picks, ppisp, publish
     if not _local and not session.drive_connected():
         _problems.append("Connect Google Drive (step 01).")
     if session.running("namma.driver"):
-        _problems.append("A build is already running (below). Press Stop the build first to build something else.")
+        _problems.append("A build is already running above. Press Stop the build first to build something else.")
     try:
         _settings = json.loads(overrides.value) if overrides.value.strip() else {}
     except ValueError as _error:
@@ -333,7 +408,17 @@ def _(BACKUPS, REPO, build, cf_token, json, mo, overrides, picks, ppisp, publish
         start_driver(_args, _token)
         set_launch({"ok": True, "text": f"Started with {len(_chosen)} video{'s' if len(_chosen) > 1 else ''}. "
                                         + ("It goes online by itself when it is built. " if _token else "")
-                                        + "Keep this tab open while it builds."})
+                                        + "Follow progress at the top. Keep this tab open while it builds."})
+    return
+
+
+@app.cell(hide_code=True)
+def _(get_launch, mo, studio, view):
+    _launch = get_launch()
+    _out = None
+    if _launch and not _launch.get("elsewhere") and (not _launch["ok"] or not view or view["state"] == "running"):
+        _out = mo.Html(studio.continued(studio.notice(studio.esc(_launch["text"]), bad=not _launch["ok"])))
+    _out
     return
 
 
@@ -376,7 +461,7 @@ def _(BACKUPS, JOBS, Path, carry_on, cf_token, keep, mo, publish, resume, sessio
         resume.stop(JOBS, BACKUPS, "drive" if session.drive_connected() else f"local:{JOBS / '_backups'}")
         set_launch({"ok": True, "text": "Stopped. Finished stages are kept: Carry on continues from them."})
     elif session.running("namma.driver"):
-        set_launch({"ok": False, "text": "The build is already running (below)."})
+        set_launch({"ok": False, "text": "The build is already running above."})
     else:
         _view = studio.build_view(JOBS)
         if keep.value and _view and _view["low_score"]:
@@ -385,23 +470,6 @@ def _(BACKUPS, JOBS, Path, carry_on, cf_token, keep, mo, publish, resume, sessio
         set_launch({"ok": True, "text": "Keeping this result: the collision surface, the website and going online "
                                         "run next." if keep.value else "Carrying on from where it stopped."})
     return
-
-
-@app.cell(hide_code=True)
-def _(JOBS, Path, carry_on, get_launch, keep, mo, refresh, stop, studio):
-    refresh
-    view = studio.build_view(JOBS)
-    _launch = get_launch()
-    _body = studio.notice(studio.esc(_launch["text"]), bad=not _launch["ok"]) if _launch else ""
-    if view:
-        _body += studio.route(view, stop.text, carry_on.text, keep.text)
-        if view["preview"] and view["state"] != "finished":
-            _body += mo.image(src=Path(view["preview"]).read_bytes(), caption="Latest training check: photo, render, depth",
-                              style={"marginTop": "14px", "borderRadius": "6px"}).text
-    elif not _launch:
-        _body += '<p class="ns-hint">Nothing built in this session yet.</p>'
-    mo.Html(studio.continued(_body))
-    return (view,)
 
 
 @app.cell(hide_code=True)
@@ -424,36 +492,6 @@ def _(BACKUPS, JOBS, Path, REPO, cf_token, mo, os, publish, put_online, session,
                               f"{BACKUPS}/{_view['job_id']}", "--fs", _fs], cwd=REPO,
                              env={**os.environ, "PYTHONPATH": str(REPO), "CLOUDFLARE_API_TOKEN": _token},
                              stdin=subprocess.DEVNULL, stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
-    return
-
-
-@app.cell(hide_code=True)
-def _(Workspace, machine, mo, publish, put_online, site, studio, view):
-    if not view or view["state"] != "finished":
-        _out = mo.Html(studio.section(4, "Your space", "todo", '<p class="ns-lede">When the build finishes, your space is '
-                                      'here: a live link to share, an editor link for tagging places, and the website '
-                                      'as a download.</p>'))
-    else:
-        _ws = Workspace(view["job"])
-        _zip = _ws.root / "site.zip"
-        if not _zip.exists():  # restored from Drive: the folder comes back, the zip is remade
-            site.zip_site(_ws)
-        _record = view["online"]
-
-        def _website():
-            if _record.get("state") == "online":  # the copy carries the places saved on the live site so far
-                try:
-                    site.add_places(_ws, publish.live_places(_record["url"]))
-                except Exception:
-                    pass
-            return _zip.read_bytes()
-
-        _name = "".join(c if c.isalnum() else "-" for c in (view["title"] or "space")).strip("-").lower()
-        _download = mo.download(data=_website, filename=f"{_name}-website.zip", label="Download the website")
-        _body = studio.result(view, _zip.stat().st_size) + studio.online(_record, bool(machine["token"]), put_online.text,
-                                                                         _download.text)
-        _out = mo.Html(studio.section(4, "Your space", "done", _body, note=view["title"] or ""))
-    _out
     return
 
 

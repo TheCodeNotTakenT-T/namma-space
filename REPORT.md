@@ -1,3 +1,23 @@
+# Studio smoke test on codex/studio-smoke-retry
+
+13 December 2026 · Branched from `codex/camera-start` at `818b593`. Studio only. The smoke test, driver, pipeline and default build are unchanged.
+
+**After a failed check** the studio explains what stopped in the first 20 seconds of the first video. For an empty mesh it says the check couldn’t find any 3D surfaces. A dark opening is a possible explanation. The studio cannot infer the lighting from that error alone. The original message is under Technical details.
+
+Previously the only recovery button was **Carry on**. It still retries normally. **Build anyway** now starts the remembered full build with the existing `--resume --skip-smoke` option for this click only. The full build can still fail. A previous failed sample alone cannot add this button to a later full-build error.
+
+**Local proof.** [Before](output/studio-smoke-test/before.png) and [after](output/studio-smoke-test/recovery.png) show the same simulated one-video failure in Chrome at 1100 × 800. Seven studio tests passed and `marimo check notebooks/namma_space.py` passed. I also clicked the actual notebook controls in an isolated local app. The real driver made the stage decisions. Local substitutes supplied the job record and recorded stage calls in place of the GPU and cloud operations.
+
+| Click | Sample runs | Full runs |
+| --- | ---: | ---: |
+| Build the space with a failing sample | 1 | 0 |
+| Carry on after that failure | 1 | 0 |
+| Build anyway after that failure | 0 | 1 |
+
+The new button disappeared after the full run. Tests also blocked a stale click and a second start while a job was running. No footage was opened or published. The reported 35.8 dB result is the field observation that motivated this change. It was not rerun. The remaining live check is to confirm that a real failed sample resumes the intended footage and reaches the full job on molab. Revert this one studio commit to undo.
+
+---
+
 # Camera start on codex/camera-start
 
 13 December 2026 · [Install Namma Light](output/Namma-Light-0.8.0.apk) · Android 10 or newer. The local APK is in ignored output. It installs separately from both Namma Capture and Namma Field. It writes to `Download/NammaLight`. Use the existing app again to switch back. Reverting this packaging commit restores the Field preview ID, label and folder.

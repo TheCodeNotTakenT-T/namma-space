@@ -64,6 +64,22 @@ def decision(before, after):
     return result
 
 
+def side_steps(tr, far, distance, out):
+    """Unscored counterfactual. The cameras share an orientation but have no reference photo."""
+    import cv2
+    import torch
+
+    f = tr.frames[sorted(far, key=distance.__getitem__)[len(far) // 2]]
+    with torch.no_grad():
+        for side in [-1, 1]:
+            pose = f.c2w.clone().to(tr.device)
+            pose[:3, 3] += pose[:3, 0] * (side * .35)
+            rgb, _, _ = tr.draw(f, tr.tc.sh_degree, mode="RGB", c2w=pose)
+            img = (rgb[0].clamp(0, 1) * 255).round().byte().cpu().numpy()
+            if not cv2.imwrite(str(out / f"side{side}.png"), img[:, :, ::-1]):
+                raise OSError("Could not save side step")
+
+
 def run_trial(job, out, settings):
     import torch
     from namma import trainer
@@ -85,6 +101,7 @@ def run_trial(job, out, settings):
     try:
         history, restored = trainer.optimise(tr, ws, "trial", 0, 1, 0)
         rows = evaluate(tr, out, near, far, distance)
+        side_steps(tr, far, distance, out)
         write_json(out / "scores.json", dict(steps=tr.steps, settings=settings, seed=42, train=tr.train_ids,
                                              rows=rows, history=history, restored=restored, actual_steps=tr.step,
                                              seconds=time.monotonic() - started, start_points=tr.start_points))
@@ -110,7 +127,8 @@ def main():
     if args.publish_new and not token:
         parser.error("Set CLOUDFLARE_API_TOKEN in the runner's secret environment before starting")
     import torch
-    from compare_realism import compare
+    import cv2
+    from compare_realism import compare, sheet
     from namma import pipeline
     from namma.workspace import Workspace, write_json
 
@@ -135,6 +153,10 @@ def main():
     gc.collect()
     torch.cuda.empty_cache()
     compare(job.dataset, run / "before", run / "after", run / "pictures")
+    for name in ("side-1.png", "side1.png"):
+        sheet(run / "pictures" / name,
+              [cv2.imread(str(run / stage / name)) for stage in ("before", "after")],
+              ["Before    no reference", "After    no reference"])
     result = decision(before, after)
     result["revision"] = revision
     winner = candidate if result["pass"] else control

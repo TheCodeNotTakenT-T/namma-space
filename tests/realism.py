@@ -63,7 +63,9 @@ def training_points(ws, frames, train):
 def evaluate(trainer, out, near, far, dist):
     rows = []
     for group, views in [('interleaved', near), ('outside', far)]:
-        for i in sorted(views, key=dist.__getitem__):
+        ordered = sorted(views, key=dist.__getitem__)
+        samples = {ordered[0], ordered[len(ordered) // 2], ordered[-1]}
+        for i in ordered:
             f = trainer.frames[i]
             pixels, alpha, _ = trainer.draw(f, trainer.tc.sh_degree, mode="RGB")
             gt = f.image.to(trainer.device).float()[None] / 255
@@ -71,9 +73,10 @@ def evaluate(trainer, out, near, far, dist):
             rows.append(dict(group=group, index=i, frame=f.name, distance=float(dist[i]),
                              psnr=t.psnr_value(rgb, gt), ssim=t.ssim_value(rgb, gt),
                              holes=float((alpha < 0.5).float().mean())))
-            if i in np.asarray(sorted(views, key=dist.__getitem__))[[0, len(views) // 2, -1]]:
+            if i in samples:
                 img = (rgb[0] * 255).round().byte().cpu().numpy()
-                cv2.imwrite(str(out / f"{i}.png"), img[..., ::-1])
+                if not cv2.imwrite(str(out / f"{i}.png"), img[..., ::-1]):
+                    raise OSError("Failed to save test frame")
         part = rows[-len(views):]
         print(group, len(part), {k: round(float(np.mean([r[k] for r in part])), 5)
                                  for k in ('psnr', 'ssim', 'distance', 'holes')}, flush=True)
@@ -82,6 +85,8 @@ def evaluate(trainer, out, near, far, dist):
 
 def trial(ws, cfg):
     frames = t.load_dataset(ws)[0]
+    if len(frames) < 24:
+        raise ValueError("Too few solved cameras for a spatial comparison")
     train, near, far, distance = groups(frames)
     xyz, rgb = training_points(ws, frames, train)
     print('starting', len(xyz), 'from', len(train), 'views', cfg.train.value("init_scale"), flush=True)

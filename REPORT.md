@@ -2,6 +2,15 @@
 
 Starting at `astra` (`f64723a`). The earlier report follows below. AR is untouched.
 
+**The strongest measured result so far** is that the model starts with too little coverage on short runs. With the same 101,808 points, same 238 training views and a second seed at 3,000 steps, the larger starting radius improved 39 of 39 distant views. It reduced holes more reliably than it recovered fine detail. The original cloud runs use depth, more steps and many more splats, so the full-size check below gates that change.
+
+| Room, 3,000 steps | PSNR before → after | SSIM before → after | Pixels below half opacity | PSNR wins |
+|---|---:|---:|---:|---:|
+| [Skipped frames](output/realism/long/interleaved-median.png) | 26.65 → 27.96 | .8706 → .8734 | 3.89% → 0.18% | 31/34 |
+| [Outside training region](output/realism/long/outside-median.png) | 25.91 → 27.31 | .8633 → .8698 | 9.20% → 1.90% | 39/39 |
+
+These are test photographs from Mip-NeRF 360 Room, kept locally. Left to right are control, candidate and untouched reference, then native centre crops. Sample selection uses distance to training, never the score. The mean nearest-camera distance was 0.050 in the skipped set and 0.117 outside, in units of median camera radius. The [farthest outside camera](output/realism/long/outside-farthest.png) was 0.198 away. I still see brown haze crossing the TV. Training took 333 versus 399 seconds on the RTX 3050. Gaussian count before export was identical at 283,617.
+
 ## First walk, before inspecting the pipeline
 
 - Church opened beside a smeared arch. I could pick out lamps and slats beyond melted pews. A dark hole was visible at the far end. Stepping and turning brought a translucent curtain across the doorway. Search sent me to a red doorway for a table tennis table it had seen in just three images.

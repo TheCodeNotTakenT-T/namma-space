@@ -1,5 +1,21 @@
 # Camera start on codex/camera-start
 
+13 December 2026 · [Install Namma Light](output/Namma-Light-0.8.0.apk) · Android 10 or newer. The local APK is in ignored output. It installs separately from both Namma Capture and Namma Field. It writes to `Download/NammaLight`. Use the existing app again to switch back. Reverting this packaging commit restores the Field preview ID, label and folder.
+
+**Verified here.** The offline debug build and all 75 camera tests passed with zero skips. Android build tools verified the APK signature, label, package `com.rpk.nammacapture.light`, version `0.8.0-light` and absence of internet permission. SHA-256 `7004B9D7538A11F37A299585FDC958EC93C7E4BF67244AB2C69535CCC610D718`. No emulator or physical phone was available.
+
+## What still needs a real phone
+
+Allow about five minutes on the phone without a barometer. Use an ordinary room with a bright window, overhead light, dark furniture and a distinctive doorway. Keep the lights, start and route the same for any comparison with the previous app.
+
+1. Open in Normal. Pick Manual, tap Set start and wait ten seconds. Check the skip explanation and tap Use Normal. Turn slowly, pause at 9/12 and check that the missing direction is correct. Finish 12/12 and pause again. Only Record should start the take. Check legibility on the narrower screen and confirm there is no persistent focus banner.
+2. Tap Record, immediately switch away during metering, then come back. Retry if prompted. Confirm that the old request never starts a take and the new tap starts exactly one. A true camera disconnect may require a separate device test. Also check the fallback if the device lacks manual exposure control or usable sensor data.
+3. Film from the doorway, include the light and dark sides, cover the rings and return to the opening without tapping Stop. Check that the overlay aligns, Hide start dismisses it and the app never praises a poor frame. Repeat on the second phone with step detection off if possible.
+4. Check Camera on the verdict. More than 2.5% peak white on the same route, or no improvement in the dark side when there is room to raise ISO, counts against this change. Compare the same dark object in both videos and check brightness in the timeline. A simulated win cannot decide the phone result.
+5. Save a short Manual take. Confirm both JSON reports agree with the two CSV rows, including the actual shutter and ISO where available. The Manual row should show zero headings and `manual`. Next clip should return to Normal.
+
+## Camera changes and proof
+
 **Retrying a dropped camera.** A missing session at Record used to leave the start screen waiting. It now says “Camera unavailable. Try again.” A disconnect also cancels the pending start. A new tap owns a new timer and lock callback. Results from a previous session or request cannot supply the next lock reading, and recorder errors are checked against the current recorder.
 
 Two tests simulate the missing session, a successful retry, a double tap and a delayed completion arriving after cancellation. Even with the same clip name and time, the old callback could neither start nor clear the new take. Device callbacks and the actual retry button still need a phone. Revert this retry commit to remove the checks.
@@ -334,3 +350,9 @@ Better point depths, uniform splat filters and multi-camera filtering all failed
 The current [two-take test](docs/FIELD_TEST.md) supersedes the earlier proposal above. Save separate reference photos and use the whole pass for building. The camera check can recognise relative image motion but cannot identify the intended detail or measure the route in metres.
 
 The frozen verifier was too selective in the wider test and the duplicate check missed a chair split between its seat and legs. A good next experiment would give a builder the three highlighted source photos for each withheld name and let them restore a correct one in a single tap. Measure recovered correct labels and review time on fresh scenes. Preserve these two scenes as test evidence, without tuning on them.
+
+## Camera follow-up
+
+The first attempt at warning priority hid two of six recovery confirmations in the classroom replay. Putting the correction into the confirmation brought it back to six of six. The initial sustained glare check also left a moment of false praise. The first-frame regression test caught that.
+
+The largest remaining uncertainty is the true brightness of a window that is already white during preview. One experiment for a future phone build would be to take a second, darker meter reading only in clipped directions and measure whether this saves dark detail without increasing peak white or slowing the sweep. No extra exposure is taken by this build.

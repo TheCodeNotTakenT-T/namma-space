@@ -15,7 +15,7 @@ import java.io.IOException
  */
 object SharedFiles {
     // A preview starts numbering at R01 too. Keep its recordings and reports out of the original app's folder.
-    private val root = if (BuildConfig.DEBUG) "NammaField" else "NammaCapture"
+    private val root = if (BuildConfig.DEBUG) "NammaLight" else "NammaCapture"
 
     fun folder(clip: String? = null): String = "${Environment.DIRECTORY_DOWNLOADS}/$root" + (clip?.let { "/$it" } ?: "")
 

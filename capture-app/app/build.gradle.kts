@@ -34,8 +34,8 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".field"
-            versionNameSuffix = "-field"
+            applicationIdSuffix = ".light"
+            versionNameSuffix = "-light"
             signingConfig = testSigning
         }
         release {

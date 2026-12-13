@@ -252,6 +252,27 @@ class QualityMonitorTest {
     // ------------------------------------------------------------ fixes from test take R09
 
     @Test
+    fun verdictUsesTheRecordedHighlights() {
+        fun take(white: Double): Assessment {
+            val q = monitor()
+            var t = 0.0
+            for (pitch in listOf(0f, -30f, 30f)) for (k in 0 until 12)
+                t = q.run(t, 4.0, f = { frame(clipped = white) }, m = {
+                    MotionSnapshot(yawDeg = k * 30f + 15f, turnDegS = 5f, pitchDeg = pitch,
+                        orientationKnown = true, gyroKnown = true)
+                })
+            q.loopEvidence(0, 10.0)
+            repeat(2) { q.loopEvidence(Rules.LOOP_MATCHES, t + it) }
+            return q.finish(start + (t * 1e9).toLong())
+        }
+        val clear = take(.025)
+        assertEquals(clear.findings.toString(), Verdict.USABLE, clear.verdict)
+        val clipped = take(.09)
+        assertEquals(Verdict.WEAK_SPOTS, clipped.verdict)
+        assertTrue(clipped.findings.any { it.title.startsWith("Washed-out highlights") })
+    }
+
+    @Test
     fun aWindowWashedOutInPartOfTheTakeIsReported() {
         val q = monitor()
         var t = q.run(0.0, 30.0)

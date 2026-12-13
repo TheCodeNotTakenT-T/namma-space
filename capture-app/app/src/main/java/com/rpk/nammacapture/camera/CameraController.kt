@@ -42,7 +42,6 @@ import java.io.FileDescriptor
 import java.util.Locale
 import java.util.concurrent.Executor
 import kotlin.math.abs
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -800,18 +799,10 @@ class CameraController(
         }
         val controls = listOf(ae, awb, af, lens)
         controls.mapNotNullTo(notes) { it.note }
-        if (t.underexposed) notes += "Too little light for ${shutterText(t.exposureNs)} at ISO ${t.iso}: the video is darker than metered. " +
-            if (t.plan.mode == LightMode.NORMAL) "Turn on more lights, or choose Light: Dim room" else "Turn on more lights"
-        if (t.overexposed) notes += "Manual ${shutterText(t.exposureNs)} at ISO ${t.iso} is much brighter than metered: highlights may blow out"
+        // The light check chooses exposure. A prediction here would also be read
+        // as a finding at Stop, even when the recorded highlights were intact.
         if (t.plan.mode == LightMode.MANUAL && t.plan.shutter.periods == 0 && t.flickerHz > 0)
             notes += "Manual 1/250 s under ${t.flickerHz} Hz room lights: frames will pulse and band. Use 1/100 indoors"
-        t.room?.let { room ->
-            // The brightness the video really gets, from the locked values, against the point where highlights clip.
-            val got = (resExp ?: t.exposureNs).toDouble() * (resIso ?: t.iso)
-            val over = room.stopsOver + ln(got / room.light) / ln(2.0)
-            if (room.stopsOver > 0 && over > 0.3) notes += "Part of the room is much brighter than the rest (a window or a lamp): detail there will wash out. " +
-                "Draw the curtains, or turn on the room lights so both sides match"
-        }
         val flicker = if (t.flickerHz > 0) "${t.flickerHz} Hz" else null
         val daylightManual = t.plan.mode == LightMode.MANUAL && t.plan.shutter.periods == 0
         if (t.flickerHz > 0 && t.manualExposure && !daylightManual && !ExposureMath.flickerSafe(t.exposureNs, t.flickerHz))

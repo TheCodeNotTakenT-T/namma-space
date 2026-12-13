@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {createXRAnchor,xrSample} from '../../src/xr-anchor.js';
 import {anchorFrames,rotateYaw} from '../../src/ar-guide.js';
+import {floorFinder,floorCue} from '../../src/xr-floor.js';
 import {visualUpdates} from './xr-image.js';
 
 // Labels, controls and search live in the DOM overlay. Only the actual
@@ -40,10 +41,11 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
   const anchor=createXRAnchor();
   const scene=new THREE.Scene(), layer=world(scene);
   const camera=new THREE.PerspectiveCamera(70,1,.02,100);
-  let session,renderer,updates,hits,reference,ended=false,manual=false;
+  const finder=floorFinder(), sources=[];
+  let session,renderer,updates,reference,ended=false,manual=false;
   let started, latest=null, floor=null;
   function reset() {
-    anchor.reset();updates?.invalidate();manual=false;floor=latest=null;
+    finder.reset();anchor.reset();updates?.invalidate();manual=false;floor=latest=null;
     layer.reticle.visible=false;
     layer.paint(null,null);
     draw(performance.now(),null);
@@ -55,7 +57,7 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
     session?.removeEventListener('visibilitychange',reset);
     reference?.removeEventListener('reset',reset);
     renderer?.setAnimationLoop(null);
-    try { hits?.cancel(); } catch { /* already ended */ }
+    try { for(const source of sources) source.cancel(); } catch { /* already ended */ }
     updates?.dispose();
     scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
     renderer?.dispose();
@@ -66,7 +68,7 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
     if(!floor || !latest || performance.now()-latest.time>250) return;
     const {position:[x,,z],rotation:[,,[dx,,dz]]}=latest.sample;
     if(Math.hypot(dx,dz)<.28) return;
-    anchor.manual(anchorFrames({nav:route.startNav,navYaw:route.startYaw,ar:{x,y:floor.y,z},arYaw:Math.atan2(dx,dz)}));
+    anchor.manual(anchorFrames({nav:route.startNav,navYaw:route.startYaw,ar:{x,y:floor[13],z},arYaw:Math.atan2(dx,dz)}));
     manual=true;layer.reticle.visible=false;
   };
 
@@ -92,16 +94,19 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
       routeLayer=draw(now,located.pose);
     } else {
       draw(now,null);
-      const pose=hits && frame.getHitTestResults(hits)[0]?.getPose(reference);
-      floor=pose?.transform.position;
-      const offer=updates.failed || elapsed>6500;
-      if(offer && pose) {
-        layer.reticle.visible=true;
-        layer.reticle.matrix.fromArray(pose.transform.matrix);
+      const hits=[];
+      for(const source of sources) {
+        for(const hit of frame.getHitTestResults(source)) hits.push(hit.getPose(reference)?.transform.matrix);
       }
-      report(offer?'No match yet':'Finding your position',offer?
-        'For manual placement, stand at the 3D starting point, face the same way and aim at the floor.':
-        'Face furniture or a doorway. Hold still for a moment.',offer && floor?'Place':null);
+      floor=finder.update(hits,sample.position,now);
+      const ready=!!floor && Math.abs(sample.rotation[2][1])<.95;
+      const cue=floorCue({elapsed,failed:updates.failed,noImage:!view.camera || updates.lastImage===-Infinity,
+        ready,map:route.map});
+      if(cue.place) {
+        layer.reticle.visible=true;
+        layer.reticle.matrix.fromArray(floor);
+      }
+      report(cue.title,cue.hint,cue.place?'Place':null,cue.offer);
     }
     layer.paint(located?.frames,routeLayer);
     renderer.render(scene,camera);
@@ -128,8 +133,12 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
     // A visual match already locates the model floor. Never block it on a plane.
     try {
       const space=await session.requestReferenceSpace('viewer');
-      const source=await session.requestHitTestSource({space});
-      if(ended) source.cancel(); else hits=source;
+      const add=async options=>{
+        const source=await session.requestHitTestSource({space,...options});
+        if(ended) source.cancel(); else sources.push(source);
+      };
+      add({}).catch(()=>{});
+      if(globalThis.XRRay) add({offsetRay:new XRRay({x:0,y:0,z:0,w:1},{x:0,y:-.6,z:-.8,w:0})}).catch(()=>{});
     } catch { /* hit testing is optional */ }
   }
   report('True AR','Starting camera…');

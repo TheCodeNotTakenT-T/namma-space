@@ -24,6 +24,11 @@
 .cam footer p { font-size: 14px; line-height: 1.32; margin: 4px 0 0; }
 .cam footer p:empty { display: none; }
 .cam footer button { color: var(--signal-ink); background: var(--signal); }
+.cam-xr-actions { display: flex; gap: 6px; margin-top: 6px; }
+.cam-xr-actions button:first-child { background: var(--signal); color: var(--signal-ink); }
+.wf-ar[data-mode="xr"] .cam header { top: calc(env(safe-area-inset-top, 0px) + 12px); }
+.wf-ar[data-mode="xr"] .cam footer { pointer-events: none; }
+.cam-search:focus-within + .cam-xr-actions { display: none; }
 .cam-pins button { position: absolute; pointer-events: auto; top: 0; left: 0; height: 40px; min-height: 40px; max-width: 60vw; white-space: nowrap; background: var(--ink); box-shadow: var(--shadow); }
 .cam-pins button span { display: block; text-overflow: ellipsis; overflow: hidden; }
 .cam-pins button::after { content: ''; position: absolute; left: var(--pin); top: 100%; width: 3px; height: 12px; background: var(--signal); box-shadow: 0 1px 3px black; }

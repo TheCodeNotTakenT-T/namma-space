@@ -81,8 +81,13 @@ export function cameraAR(root, route, close, fallback=null) {
   });
 
   if(xr) {
-    const report=(title,hint,action)=>{
-      label(status,title);label(note,hint);
+    const switcher=h('button',{type:'button',hidden:true,onclick:fallback},'Camera AR');
+    const actions=h('div',{class:'cam-xr-actions'},align,switcher);
+    header.insertBefore(actions,results);
+    const report=(title,hint,action,offer=false)=>{
+      label(status,title==='True AR'?title:'True AR · '+title);label(note,hint);
+      switcher.hidden=!offer;
+      actions.hidden=!offer && !action;
       align.hidden=!action;
       if(action) label(align,action);
     };

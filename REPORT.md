@@ -1,5 +1,9 @@
 # AR on codex/ar-anchor
 
+**4 · Floor and controls.** Before, the only ray had to hit something and the first hit could even be a wall. The confirmed replay now needs zero hits. Manual fallback requests a second ray angled down, checks slope, distance and plausible height and waits for 100 ms of stable floor. In a synthetic hit stream, a wall and high tabletop were rejected and the second ray produced a ring after 110 ms. This measures filtering, not ARCore’s plane discovery time. Hints progress from turning towards details to moving sideways near a floor edge. When camera access is missing or a match takes too long, Camera AR is one tap away.
+
+[360 × 720 manual fallback](output/xr-manual.png) in Chrome with only the down ray returning a plane. Place and Exit AR were both at least 44 px high and ended above y=120. Place, Reset and Exit were exercised without a map. Manual labels stayed hidden. Confirm the Android full-screen notice clears these controls and time the first match on the phone. Revert the floor commit to undo.
+
 **3 · Live directions.** The old straight-route helper returned an arrival step at 2.6 m. The new sign follows the phone heading on each frame and refreshes the route from the current mapped floor every 200 ms. It distinguishes a walkable stopping point from the tag itself. A blocked or faraway object cannot count as reached. Camera AR also gets a projected destination ring on a confirmed fix.
 
 Chrome showed “Follow the arrows” at 2.6 m, then 1.6 m after one simulated metre without another image. Three tests cover left, right, turning around, backtracking, bends, obstacles and the last metre. On hardware, check an actual step and a turn in place. Revert the live directions commit to undo.

@@ -1,6 +1,8 @@
 package com.rpk.nammacapture.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +27,15 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,8 +52,18 @@ import com.rpk.nammacapture.quality.clock
 import com.rpk.nammacapture.ui.theme.Palette
 
 @Composable
-fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture: () -> Unit, onRefilm: () -> Unit) {
+fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture: () -> Unit, onRefilm: () -> Unit,
+                  onDiscard: () -> Unit) {
     val a = outcome.assessment
+    val confirm = remember(outcome) { mutableStateOf(false) }
+    val repeat = if (outcome.files.isEmpty()) "Try again" else "Keep and film again"
+    if (confirm.value) AlertDialog(
+        onDismissRequest = { confirm.value = false },
+        title = { Text("Delete ${outcome.clip}?") },
+        text = { Text("This permanently removes this take’s video and timeline from the phone. The report stays.") },
+        confirmButton = { TextButton(onClick = onDiscard) { Text("Delete and film again") } },
+        dismissButton = { TextButton(onClick = { confirm.value = false }) { Text("Cancel") } },
+    )
     val (color, icon) = when (a.verdict) {
         Verdict.USABLE -> Palette.Good to Icons.Rounded.Check
         Verdict.WEAK_SPOTS -> Palette.Warn to Icons.Rounded.PriorityHigh
@@ -59,7 +75,7 @@ fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture
         horizontalArrangement = Arrangement.spacedBy(32.dp),
     ) {
         // ------------------------------------------------------------ verdict
-        Column(Modifier.weight(0.4f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.weight(0.4f).fillMaxHeight().verticalScroll(rememberScrollState())) {
             Column {
                 Box(Modifier.size(56.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
                     Icon(icon, null, tint = Palette.Ink, modifier = Modifier.size(32.dp))
@@ -67,23 +83,24 @@ fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture
                 Spacer(Modifier.height(16.dp))
                 Text(a.verdict.title, color = Palette.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
                 Spacer(Modifier.height(4.dp))
-                Text(a.verdict.subtitle, color = Palette.Muted, fontSize = 15.sp)
+                Text(a.findings.firstOrNull { it.refilm }?.title ?: a.verdict.subtitle, color = Palette.Muted, fontSize = 15.sp)
                 Spacer(Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                    Stat("${a.score}%", "usable", Palette.score(a.score))
+                    Stat("${a.score}%", "stable footage", Palette.score(a.score))
                     Stat(clock(a.durationSec), "length", Palette.Text)
                     Stat("%.2f GB".format(outcome.files.sumOf { it.bytes } / 1e9), files(outcome), Palette.Text)
                 }
             }
+            Spacer(Modifier.height(16.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (a.verdict == Verdict.REFILM) {
                     Button(onClick = onRefilm, modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Bad)) { Text("Delete and film again") }
-                    OutlinedButton(onClick = onNewCapture, modifier = Modifier.fillMaxWidth()) { Text("Keep it, next clip", color = Palette.Text) }
+                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent)) { Text(repeat) }
+                    OutlinedButton(onClick = onNewCapture, modifier = Modifier.fillMaxWidth()) { Text("Next clip", color = Palette.Text) }
                 } else {
                     Button(onClick = onNewCapture, modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent)) { Text("Next clip") }
-                    OutlinedButton(onClick = onRefilm, modifier = Modifier.fillMaxWidth()) { Text("Delete and film again", color = Palette.Text) }
+                    OutlinedButton(onClick = onRefilm, modifier = Modifier.fillMaxWidth()) { Text(repeat, color = Palette.Text) }
                 }
             }
         }
@@ -112,6 +129,9 @@ fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture
             }
             item { Spacer(Modifier.height(6.dp)); Heading("Saved on this phone") }
             item { SavedFiles(outcome) }
+            if (outcome.files.isNotEmpty()) item {
+                TextButton(onClick = { confirm.value = true }) { Text("Delete this take…", color = Palette.Bad) }
+            }
         }
     }
 }

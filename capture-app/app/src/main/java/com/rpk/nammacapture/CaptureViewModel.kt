@@ -32,14 +32,14 @@ import com.rpk.nammacapture.camera.FrameStatus
 import com.rpk.nammacapture.camera.LockInfo
 import com.rpk.nammacapture.camera.VideoFileSink
 import com.rpk.nammacapture.quality.Assessment
-import com.rpk.nammacapture.quality.Finding
+import com.rpk.nammacapture.quality.retakeName
 import com.rpk.nammacapture.quality.LiveState
 import com.rpk.nammacapture.quality.QualityMonitor
 import com.rpk.nammacapture.quality.ReportWriter
 import com.rpk.nammacapture.settings.Rules
 import com.rpk.nammacapture.storage.SharedFiles
 import com.rpk.nammacapture.storage.TimelineWriter
-import com.rpk.nammacapture.quality.Verdict
+import com.rpk.nammacapture.quality.withRecordingResult
 import com.rpk.nammacapture.sensors.MotionTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -371,7 +371,13 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         it.copy(outcome = null, clipName = suggestedClip(), returning = false, ghost = null, freeMinutes = freeMinutes(), freeBytes = freeBytes(), lock = null)
     }
 
-    /** Deletes this take's video files (they would be wasted hours of building) and films the same clip name again. */
+    fun keepAndRefilm() = _state.update { state ->
+        val previous = state.outcome ?: return@update state
+        state.copy(outcome = null, clipName = if (previous.files.isEmpty()) previous.clip else retakeName(previous.clip),
+            returning = false, ghost = null, freeMinutes = freeMinutes(), freeBytes = freeBytes(), lock = null)
+    }
+
+    /** Explicit discard from the files list after confirmation. */
     fun discardAndRefilm() {
         val outcome = _state.value.outcome ?: return
         val resolver = getApplication<Application>().contentResolver
@@ -434,10 +440,8 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     }
 
     override fun onRecordingFinished(files: List<VideoFileSink.SavedFile>, problem: String?) {
-        val assessment = monitor.finish(SystemClock.elapsedRealtimeNanos(), dropped, extraCameraNotes()).let { a ->
-            if (files.isNotEmpty()) a
-            else a.copy(verdict = Verdict.REFILM, findings = listOf(Finding(true, "No video was saved", problem ?: "", "Film again")) + a.findings)
-        }
+        val assessment = monitor.finish(SystemClock.elapsedRealtimeNanos(), dropped, extraCameraNotes())
+            .withRecordingResult(saved = files.isNotEmpty(), interruption = problem)
         val s = _state.value
         val tl = timeline
         timeline = null

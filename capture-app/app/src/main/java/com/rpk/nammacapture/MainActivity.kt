@@ -72,6 +72,7 @@ private fun NammaCaptureApp(vm: CaptureViewModel) {
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val outcome = state.outcome
-    if (outcome != null) VerdictScreen(outcome, state.lock?.controls.orEmpty(), onNewCapture = vm::newCapture, onRefilm = vm::discardAndRefilm)
+    if (outcome != null) VerdictScreen(outcome, state.lock?.controls.orEmpty(), onNewCapture = vm::newCapture,
+        onRefilm = vm::keepAndRefilm, onDiscard = vm::discardAndRefilm)
     else CaptureScreen(state, vm)
 }

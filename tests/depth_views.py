@@ -69,7 +69,7 @@ def save(path, rows):
 
 
 @torch.no_grad()
-def compare(dataset, cache, control, experiment, out):
+def compare(dataset, cache, control, experiment, out, title='Local fit'):
     out.mkdir(parents=True, exist_ok=True)
     frames = t.load_dataset(SimpleNamespace(dataset=dataset, priors=out), with_priors=False)[0]
     train, near, far, dist = groups(frames)
@@ -95,7 +95,7 @@ def compare(dataset, cache, control, experiment, out):
             cards = []
             with np.load(cache / f'{i}.npz') as samples:
                 assert str(samples['name']) == f.name
-                for label, model in zip(['Control', 'Local fit'], models):
+                for label, model in zip(['Control', title], models):
                     image, alpha, _ = t.render(model, f, 3, 'cuda', 'RGB')
                     rgb = image.clamp(0, 1)
                     stats = foreground(model, f, samples, a['scale'])
@@ -113,13 +113,13 @@ def compare(dataset, cache, control, experiment, out):
                     pose = f.c2w.clone()
                     pose[:3, 3] += step * unit * pose[:3, 0]
                     offsets.append(dict(step=step, nearest=float((pose[:3, 3] - centers).norm(dim=1).min() / unit)))
-                    images = [t.render(m, f, 3, 'cuda', 'RGB', c2w=pose)[0] for m in models]
-                    side.append(np.hstack([labeled(bgr(im), key) for im, key in zip(images, ['Control', 'Local fit'])]))
+                    images = [t.render(m, f, 3, 'cuda', 'RGB', c2w=pose.cuda())[0] for m in models]
+                    side.append(np.hstack([labeled(bgr(im), key) for im, key in zip(images, ['Control', title])]))
         save(out / (group + '.png'), sheet)
         save(out / (group + '-sideways.png'), side)
         summary = {}
         for key in scores[0]['Control']:
-            x, y = np.array([(s['Control'][key], s['Local fit'][key]) for s in scores]).T
+            x, y = np.array([(s['Control'][key], s[title][key]) for s in scores]).T
             wins = int(np.sum(y > x if key in ('psnr', 'ssim') else y < x))
             summary[key] = [float(x.mean()), float(y.mean()), wins]
         report[group] = dict(average=summary, scores=scores, offsets=offsets)

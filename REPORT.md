@@ -4,21 +4,38 @@ Starting at `astra` (`f64723a`). The earlier report follows below. AR is untouch
 
 **For the next unseen room** use the ordinary build on this branch. It picks an entrance by rendering the room, keeps that picture in place until walking is ready, and requires stronger evidence for suggested places. The production training settings are unchanged. No `sparse_preview` or extra optical-flow seeds. The full-size classroom experiment is on hold.
 
+On the new phone visit, watch for a jump between the opening picture and the live room, step sideways and check a door, then compare the pins with the actual objects. Keep the original training settings for this check. No site was deployed. The proof pictures below are local test outputs and stay out of version control.
+
+The three product commits are `566c1ca` for public labels, `31b67f9` for choosing the entrance and `61e9d91` for the handoff. Revert the handoff before the entrance if removing both. Tests and the parked experiment are separate.
+
 ## First picture through first step
 
 The old viewer could expose the unready model between downloads. It also explicitly hid distant surfaces for up to 2.8 seconds after arriving. In a local reload I saw the altar go black even after waiting for the renderer. The new viewer shows a 1280 × 720 render from the chosen eye (77–157 kB across these rooms), starts the 3D camera there, waits for sorting and two stable frames with a six-second escape, and crossfades without erasing the far wall.
 
 I repackaged the three published models locally and checked all three in the browser. The church kept its altar on initial entry and reload. The Common Room kept the rear wall and the table label. I stepped right in Classroom. The production viewer built and 92 tests passed. Local replays used `tests/opening_replay.py` and `tests/replay_site.py`. A fresh phone visit still needs checking. Revert the handoff commit to remove the preview, leaving the selected walking entrance in place.
 
-## Depth experiment in progress
+## Full training length with depth, laptop resolution
+
+**Keep the original recipe.** Even a large improvement to depth estimates did not make the walk visibly clearer. Here are the local pictures from the exported checkpoints. In each row the control is on the left, the experiment in the middle and the withheld photo on the right. Rows use the nearest, middle and farthest cameras by distance to training.
+
+| Room after 30,000 steps | PSNR | SSIM | LPIPS | Opacity in front of measured surfaces | Pixels below half opacity |
+|---|---:|---:|---:|---:|---:|
+| [34 skipped photos](output/realism/depth-proof/interleaved.png) | 31.82 → 31.74 | .9602 → .9599 | .0295 → .0292 | .512% → .423% | 3.26% → 3.57% |
+| [39 photos outside the training region](output/realism/depth-proof/outside.png) | 30.34 → 30.15 | .9398 → .9406 | .0371 → .0378 | .963% → .755% | 4.99% → 5.35% |
+
+On [two unfilmed steps from the outside group](output/realism/depth-proof/outside-sideways.png), look left of the television. In [the skipped group](output/realism/depth-proof/interleaved-sideways.png), look past the plant at the right. The shelf still melts into the wall. The pictures compare the control on the left with local depth correction on the right. The cameras moved sideways by 35% of the median camera radius in each direction. No reference photograph exists at those positions.
 
 The current pipeline aligns each relative depth map with one scale and offset in inverse depth. I tested whether different parts of an image have different residual errors. The candidate corrects small, smooth local differences where enough triangulated points agree. Sparse areas return towards the original fit. I used the existing Depth Anything V2 Small model in an isolated local installation, with no change to the shared Python environments.
 
 In Room I hid one point in five in each frame before either fit. Of 311 frames, 310 passed the fit check after withholding points. The average frame's median absolute log depth error fell from .0209 to .0071. The fraction above .05 fell from 19.4% to 9.4%. Even using only one eighth of the remaining points to fit each map, that fraction fell from 19.8% to 13.6%. These points sample mostly textured regions and share the camera solve. They do not prove a clearer walk.
 
-I am checking both fits at 30,000 steps on public Room using the same 238 training photos, 18,000 sparse seeds and a 50,000-point depth start. The laptop test uses 336 × 224 images and normals, 960 × 640 depth inference input, and a 100,000-splat limit. The floor estimate, path carving, depth, normal and shape losses and fade schedule are on. See `tests/depth_realism.py` and `tests/depth_views.py`. The experiment has no effect on ordinary builds.
+With whole patches withheld on an 8 × 8 grid, the fraction above .05 fell from 21.5% to 13.1%. The median improved on 299 of 311 frames.
 
-I will only count this as a haze win if the mean accumulated opacity at least 20% in front of triangulated surfaces falls by a fifth on the outside views. A loss worse than 0.1 dB, .002 SSIM or .005 LPIPS on either group or visible damage in the same views disqualifies it. The opacity measure uses 32 interpolated depth cuts, the central 98% of measured depths and equal weight per camera. Occluding edges can also register foreground. Compare the same pixels and inspect the pictures.
+I checked both fits at 30,000 steps on public Room using the same 238 training photos, 18,000 sparse seeds and a 50,000-point depth start. The laptop test used 336 × 224 images and normals, 960 × 640 depth inference input, and a 100,000-splat limit. The floor estimate, path carving, depth, normal and shape losses and fade schedule were on. Training took 892 and 922 seconds respectively. The shared camera solve used all frames. Held-out photos were excluded from colour and training losses. The experiment has no effect on ordinary builds. See `tests/depth_realism.py` and `tests/depth_views.py`.
+
+I required at least a fifth less opacity in front of surfaces on the outside views. A loss worse than 0.1 dB, .002 SSIM or .005 LPIPS on either group or visible damage would disqualify it. Foreground opacity fell 21.6%, improving on 36/39 outside views. The improvement was only 0.21 percentage points in absolute terms. PSNR fell 0.19 dB, with just 10/39 wins. The candidate failed.
+
+For each tracked point I measured the opacity accumulated before 80% of its triangulated distance along the camera axis. I interpolated 32 depth cuts over the middle 98% of measured depths, weighting each camera equally. Occluding edges can also register foreground. This is a test at trackable features, where the camera solve has support. A blank wall or a place missed by the walk can be much worse. A single paired trial on a small model cannot establish full-resolution performance or the cause of every smear.
 
 ## Looking for the haze in the finished models
 
@@ -29,6 +46,8 @@ I tried removing faint splats, nearby splats and broad splats, then shrinking or
 - [Shrinking or dimming](output/realism/church/soft.png) trades coverage for contrast. [Near-camera filtering](output/realism/school/fog.png) also fails to restore the board.
 
 I kept none of these filters. Replay with `tests/haze_replay.py` on the same directories as `tests/opening_replay.py`.
+
+I also tested a more selective filter on the 30,000-step control. I reduced opacity only when at least four training cameras put a splat in front of the expected surface. Requiring zero supporting views flagged just 3 of 96,313 splats. Requiring four times as many objections as supporting views flagged 162 and lowered outside foreground opacity by only 1.6% relative. A simple majority flagged 1,732. That cut foreground opacity by 3.1% relative but cost 0.40 dB on skipped photos and 0.13 dB outside. The [same shelf still smears](output/realism/votes/majority/test/outside-sideways.png). Reproduce with `tests/free_space_replay.py DATASET CACHE BASE OUTPUT` after the depth control.
 
 ## Short-run evidence only
 
@@ -204,3 +223,7 @@ I replayed 300 real classroom frames at 10 Hz. At six points I simulated two sec
 * The first incremental classroom calibration registered only 9 of 90 images. Global mapping gave the full sequence. The accuracy figures above are conditional on the global reference.
 * I parked unfinished work on `codex/before-ar` at `24e0221` when AR became the priority. The experimental GPU loss is still there. I have no verified training speed or picture-quality gain to claim.
 * My next experiment would carry matched corners between full camera solves using short optical-flow tracks. I would test it on a second phone walking off the original path, with measured floor marks and tags. The target is better coverage on turns without raising the worst visible error.
+
+## Realism follow-up
+
+Better point depths, uniform splat filters and multi-camera filtering all failed the visual test. Wider starting radii remain a short-run result. The strongest next experiment would use a second, sideways pass through one unfamiliar room. Keep half of that pass as independent test photos. Compare a single walk against a walk of the same length and frame count that trades repeated angles for side views. If the second build still melts the same shelf or wall on the withheld pass, additional camera coverage alone is an insufficient explanation.

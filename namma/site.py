@@ -137,6 +137,18 @@ def run(ws, cfg):
         walking = None
         warnings.append(f"No walking entrance could be derived ({error}); the site opens for free flight only.")
         ws.log("WARNING " + warnings[-1])
+    model = ws.train / "final.pt"
+    if walking and model.is_file():
+        # Keep the mesh-only opening on restored jobs without weights or if scoring fails.
+        ws.status(message="Comparing the first view from nearby walkable spots")
+        try:
+            from namma import opening
+            setup, views = work / "walking-setup.json", work / "views.json"
+            _run(ws, "node", VIEWER / "scripts" / "opening-views.mjs", setup, scene.parent / "collision.glb", views)
+            walking["opening"] = opening.run(model, setup, views)
+            ws.log(f"Opening views: {walking['opening']}")
+        except Exception as error:
+            ws.log(f"WARNING keeping the first walkable camera: {error}")
     found = ws.root / "places" / "venue.json"  # namma.places: packaged as the site's starting places (validated there)
     if found.exists() and json.loads(found.read_text()).get("pois"):
         shutil.copy2(found, scene.parent / "venue.json")

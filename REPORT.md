@@ -16,6 +16,26 @@ Three sightings used to be enough for a public destination. Route landmarks now 
 
 Replaying the published positions and counts through this decision cut Church from 15 pins to 5. All five podiums and the three-frame table dropped out. The two doors, two desks and one notice board still need visual verification. Common Room kept 3 of 3, including the 123-frame table. Classroom kept 4 of 6 including the projector and both doors, losing the printer and bin. A brief view of a real fixture can also disappear. This is a support check on existing results. I could not rerun OWLv2 here. Review the flagged frames in the next build. Both `tests/test_place_evidence.py` and `tests/test_auto_places.py` passed including viewer validation. Undo by reverting the public pin commit and rebuilding places and site.
 
+## Start where the room holds together
+
+The old picker checked three rays against the collision mesh. A clear line of sight could lead into blur. The new build also renders at the visitor's actual eye height and 68° field of view. It favours detail across many parts of the screen and checks coverage and central clearance. It needs a 20% gain after a distance penalty to change the opening. Starts must be reachable within an 8 m walk on the same level. No visitor download or live scoring. With no model checkpoint, or if scoring fails, the previous entrance remains available.
+
+I replayed the three published SPZ files with gsplat. The comparison pictures are renders without UI. Replays use the decoded SPZ, while a new build uses the original checkpoint. The model stays the same between pictures. For a separate check I counted full-size Canny edge pixels at 1280 × 720 with thresholds 50 and 100. Edge density can also increase with clutter. Judge the framing in the pictures.
+
+| Local replay, before on left | Views tried | Moved | Edge pixels before → after |
+|---|---:|---:|---:|
+| [Church test](output/realism/church/opening.png) | 48 | 3.0 m | 4.76% → 6.93% |
+| [Classroom](output/realism/school/opening.png) | 184 | 3.0 m | 3.16% → 4.16% |
+| [Common Room](output/realism/common/opening.png) | 56 | 4.6 m | 0.93% → 1.46% |
+
+All three passed the original website packager and walking setup validator. Check a freshly built site on a phone. A narrow portrait frame can crop differently. Undo by reverting the opening commit and rebuilding site.
+
+## Testing the surface
+
+I used the published Room dataset and the project's 30 s classroom sample. The test removes the outer eighth along the longest camera axis, including revisits. It takes every eighth remaining view as an ordinary holdout. The cameras and sparse geometry use the common solve. I require two training observations per seed and recompute colours from training pixels only. The solve itself used all frames. There are no depth priors on this laptop.
+
+Changing only the initial Gaussian radius from 0.10 to 0.65 times local spacing on Room at 1,200 steps raised 34 interleaved views from 21.51 to 25.51 dB and 39 outside views from 21.35 to 24.82. All 73 improved. The [farthest view](output/realism/room/outside-farthest.png) recovers the pictures behind the television. Classroom improved from 20.08 to 21.92 and 12.71 to 13.34. The [middle outside view](output/realism/class/outside-median.png) is still a washout. These quick runs do not establish a full-training gain. The comparisons are local test evidence only. No public test images go into a demo or commit.
+
 ---
 
 # Namma Space • results on astra

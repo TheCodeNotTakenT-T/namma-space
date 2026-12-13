@@ -1,6 +1,7 @@
 package com.rpk.nammacapture.quality
 
 import com.rpk.nammacapture.analysis.FrameMetrics
+import com.rpk.nammacapture.settings.Rules
 import kotlin.math.abs
 
 /** Keep the words, thresholds and order in sync with namma.capture_check and CAPTURE_SOP. */
@@ -38,9 +39,9 @@ class SideMotion(private val horizontalOnly: Boolean = true) {
     fun add(t: Double, m: FrameMetrics) {
         if (seenAt >= 0) return
         while (recent.isNotEmpty() && recent.first().t < t - 6.0) recent.removeFirst()
-        if (m.dtSec !in 0.02..0.20 || m.corners < 25 || m.trackedShare < .5 ||
-            m.clippedShare > .03 || m.luma < 55 || m.flowFrac.isNaN() ||
-            m.flowFrac * 70 / m.dtSec > 20) return
+        if (m.dtSec !in 0.02..0.20 || m.corners < Rules.LOW_DETAIL || m.trackedShare < Rules.MIN_OVERLAP ||
+            m.clippedShare > Rules.CLIPPED_PART || m.luma < Rules.DARK_LUMA || !m.flowFrac.isFinite() ||
+            m.flowFrac * 70 / m.dtSec > Rules.FAST_TURN) return
         val spread = if (horizontalOnly) m.spreadX else maxOf(m.spreadX, m.spreadY)
         val shift = if (horizontalOnly) abs(m.shiftX) else m.flowPx
         if (horizontalOnly && spread < 1.35 * m.spreadY) return

@@ -10,11 +10,9 @@ what to fix while you walk. The rest of this page is the same advice for any oth
 
 ## Camera settings
 
-- Main 1x lens (not ultra-wide), landscape, standard video, **1080p at 30 fps**. Each video must be under
-  **4 GB** (the cloud GPU rejects bigger files before copying them): 1080p is about 100-130 MB a minute on most
-  phones, so 4 GB is roughly 30 minutes; 4K fills 4 GB in about 10 minutes. A 5.15 GB
-  Auditorium video had to be re-exported. A video filmed with the phone upright is
-  turned the right way automatically.
+- Main 1x lens (not ultra-wide), landscape, standard video, **1080p at 30 fps**. Keep each video at or below
+  **4 GB**. The app targets about 188 MB/min at 1080p and 450 MB/min at 4K and starts a new file before the limit.
+  Check orientation before recording. The footage check flags portrait video.
 - **HDR video off** (iPhone: Settings, Camera, Record Video, HDR Video; Android: HDR10+ off). HDR footage is
   decoded as ordinary video and its colours come out flat; the studio warns when it sees it.
 - Turn off "super steady" or "ultra steady" modes: they crop and warp each frame differently. Normal
@@ -36,22 +34,24 @@ what to fix while you walk. The rest of this page is the same advice for any oth
 
 ## Route through a room
 
-1. Start where a doorway, furniture and some floor are visible together.
-2. Walk a slow loop around the room close to the walls, aiming diagonally into the room rather than straight
-   at a nearby blank wall. Move your body; do not only rotate in place.
-3. Keep part of the previous view in frame at all times. At corners take a small step and turn a little,
-   several times, instead of one fast 90° pan (about 5 seconds for a quarter turn).
-4. Return to the start (this closes the loop), then cross through the walkable middle and show furniture from
-   several sides.
-5. Do one lower pass looking slightly down at the floor, furniture legs and door thresholds: the collision
-   surface for walking is built from these. Hold the phone lower for it (chest or waist height): views from
-   more than one height give furniture its shape; a single height leaves it flat.
-6. Tilt up gradually for upper walls and ceiling, then return to a familiar view.
+Allow **3–5 minutes** for a typical room. Do one continuous take. Start with a door, furniture and some floor together. Turn once around the room for the light check, then face your starting view and hold steady. Let the check finish.
+
+**Bright window, dark detail** · Before the light check, **Shade the window. Light the dark side.** Leave curtains, lights and doors fixed throughout. While recording, **Keep the window at the edge.** Move across the dark detail with its neighbours still in frame. If detail vanishes, adjust the room lighting before a new take.
+
+1. **Eye-level loop** · Walk slowly along the walls at eye level, aiming diagonally in. Keep a nearby edge against a farther surface. Turn a little with each step. Follow the phone’s quarter-turn cue, usually about 10 s. Pause at doorways for 2.5 s.
+2. **Floor at a slant** · Tilt down a little and turn slowly. Include feet of furniture and thresholds.
+3. **Wall–ceiling line** · Tilt up a little and turn slowly. Keep the top of the wall in frame.
+4. Spend the same **40 s** on **one** of these. The phone starts this pass once the first three rings have enough directions.
+   - **Closer pass** (default) · Pass doors and furniture slowly, about 1.5 m away.
+   - **Side views** (trial in Settings) · Keep the detail centred. Take two slow steps across. Use a clear stretch of floor. When you see **Side motion seen**, show the same detail from the other side. **Side motion unclear** means the phone couldn't confirm the sideways change. Check the video for two distinct viewpoints. Don't extend the take chasing the cue.
+5. **Back to the start** · Face the way you started, then stop.
+
+The phone counts 12 directions per ring, with at least 0.4 s of usable footage per direction. Aim for 10 at eye level (within 15°), 6 below and 6 above (15–55°). A pass can show motion without covering the chosen object. A flat wall can hide movement even on a genuine walk.
 
 ## Hallways
 
-Walk down the middle facing forward, then come back facing the other way. At every doorway stop for a few
-seconds and pan slowly into the room. Keep about a metre from the walls.
+Walk down the middle facing forward, then come back facing the other way. At every doorway stop for
+2.5 seconds and pan slowly into the room. Keep about a metre from the walls.
 
 ## Several videos, one space
 
@@ -90,7 +90,7 @@ A 33-minute walk through several rooms reached 23.9 dB held-out. What held it ba
   the walls meet the ceiling fills the upper half of the frame, and turn slowly through a full circle keeping that
   line in view. Then tilt back down to a familiar view. The flat middle of the ceiling gets filled in from these
   slanted views. Keep it to about a tenth of the time in each room.
-- **Pause at every doorway** for 2 to 3 seconds and look slowly from one room into the other, then walk through.
+- **Pause at every doorway** for 2.5 seconds and look slowly from one room into the other, then walk through.
 - **Finish where you started**, facing the same way: the loop corrects drift over the whole walk.
 - **Test one room first.** Before filming a whole building, film one room (3 to 5 minutes) with these rules and
   build it. Its held-out score shows what the capture changed, within the hour, before you spend 30 minutes
@@ -98,7 +98,7 @@ A 33-minute walk through several rooms reached 23.9 dB held-out. What held it ba
 
 ## Before leaving
 
-- Run the capture check on a laptop (next section) and re-film any clip it marks RE-FILM while you are still there.
+- Run the capture check on a laptop (next section) and re-film any clip it marks **Re-film needed** while you are still there.
 - Pause the video at a few corners: edges must not be smeared or doubled.
 - Optionally measure one clearly visible distance (a door height, a bench length). The website stage estimates
   the scale from the depth model and from how high the phone was held; a measurement lets you check it.
@@ -110,15 +110,13 @@ A 33-minute walk through several rooms reached 23.9 dB held-out. What held it ba
 python -m namma capture-check path/to/clips          # a folder or files, in walking order; --json report.json
 ```
 
-On a laptop CPU it takes about a third of the footage's length for 1080p. For every clip it reports, with times:
-stretches that are **blurry** (sharpness below 60% of the surrounding ten seconds), **turning too fast** (above
-about 30 degrees per second, where phone video smears), **too little detail in view** (a plain wall or floor filling
-the frame), **brightness jumps** while the view barely moves (exposure not locked), HDR video, portrait
-orientation, low resolution, and dark or blown-out footage. Each clip after the first must **join** the one before:
-SIFT features from its first seconds are matched with the previous clip's last seconds, and fewer than 40 verified
-matches means the camera solve will probably not connect them. A clip marked RE-FILM is worth filming again before
-spending hours on a build; CHECK means the flagged stretches will come out thinner or softer. The thresholds are rules
-of thumb from our own captures, not guarantees.
+Keep the matching `<clip>_capture_report.json` beside a single video for pass times, coverage and the phone's turn limit. The checker measures the video independently. Without the report it cannot verify headings or loop closure. It recognises `_SideViews` in filenames or accepts `--side-views` after a rename. Without pass times it searches the whole video, so motion may belong to the first loop. Check each trial take separately.
+
+- **Usable** means no issues found by the available checks. **Usable with weak spots** means review the named stretches. **Re-film needed** means fix the problem before leaving. A score alone cannot predict reconstruction quality.
+- **Washed-out highlights** means more than 3% pure white (luma ≥250) in over 10% of samples. Live warnings use the last 0.5 s. If at least 20% is also dark (≤45) for 0.5 s, look for **Bright window, dark detail**. The verdict uses recorded samples. Median brightness below 55 is dim, below 30 needs a retake unless a dim setting was chosen.
+- **Side motion seen** requires 1.5 s and 20 pixels of horizontal separation within 6 s at 320 pixels wide. Only samples 0.02–0.20 s apart with at least 25 corners, 50% tracked, mean brightness ≥55, at most 3% white and image motion ≤20°/s count. Horizontal spread (80th minus 20th percentile) must reach 0.45 px, 1.35 times vertical spread and 40% of the absolute horizontal shift. Each sample counts up to 3 px. This uses the camera alone.
+- Check dips lasting at least 0.5 s. Sharpness below 60% of the surrounding 10 s or turns above the phone's shutter limit (10–35°/s, fallback 20°/s) need a retake above 15% of the take. For low detail (under 25 corners or failed tracking) the limit is 30%, for overlap under 50% it is 25%. Under 60% usable, more than three brightness jumps, or under 10 s needs a retake. Under 20 s gets a warning. The phone has gyro and lock information. Video-only checks estimate motion from pixels, so results can differ.
+- Check format and overlap too. The laptop flags HDR, portrait, low resolution and rates below 24 fps. For consecutive clips, fewer than 40 verified matches at a join needs a retake, 40–99 is a warning.
 
 ## What the pipeline checks
 
@@ -130,5 +128,5 @@ if fewer than 50% of all frames can be placed and warns below 90%; it also names
 than half the frames joined the others. Cameras placed far outside the space are detected; the global solve is
 refined by re-triangulation and bundle adjustment, and the slower incremental mapper is added for shorter walks
 when the solve is still inaccurate. Training reports held-out image quality and stops below 16 dB PSNR.
-The website stage finds the floor and places the walking entrance where the first video started; if it cannot,
+The website stage finds the floor and places the walking entrance near the start in a supported view; if it cannot,
 the site still opens for free flight and says so.

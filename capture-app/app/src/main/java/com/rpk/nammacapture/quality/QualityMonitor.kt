@@ -448,7 +448,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             pLuma < R.VERY_DARK_LUMA -> Coach(CoachLevel.WARN, "Still very dark", "More light helps most; turn very slowly")
             pLuma < R.DARK_LUMA && !dimChosen -> Coach(CoachLevel.WARN, "Dim room", "More light, or Light: Dim room, gives cleaner frames")
             pLuma < R.DARK_LUMA -> Coach(CoachLevel.WARN, "Dim room", "Turn slowly: the longer shutter smears faster")
-            pClipped > R.CLIPPED -> Coach(CoachLevel.WARN, Issue.BRIGHT.title, Issue.BRIGHT.fix)
+            pClipped > R.CLIPPED_PART -> Coach(CoachLevel.WARN, WalkGuide.GLARE, WalkGuide.SETUP)
             mo.orientationKnown && abs(mo.rollDeg) > R.TILT -> Coach(CoachLevel.WARN, "Hold the phone level", "Both hands, at eye level")
             mo.orientationKnown && abs(mo.pitchDeg) > 25f -> Coach(CoachLevel.WARN, "Look straight ahead", "Start at eye level, not up or down")
             pCorners < R.LOW_DETAIL -> Coach(CoachLevel.WARN, "Plain wall in view", "Face a doorway with furniture and some floor in view")
@@ -485,7 +485,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             coach = coach(active, t, door, sector, mo), alarm = alarm, issues = active,
             recoveryView = recovery.target,
             coverage = FloatArray(coverage.size) { (coverage[it] / R.CELL_SECONDS).coerceIn(0.0, 1.0).toFloat() },
-            headingSector = sector, band = band.coerceAtLeast(0), directionsLeft = R.SECTORS - bandCounts().first,
+            headingSector = sector, band = band.coerceAtLeast(0), directionsLeft = (R.EYE_SECTORS_NEEDED - bandCounts().first).coerceAtLeast(0),
             checklist = checklist(), rollDeg = mo.rollDeg, pitchDeg = mo.pitchDeg, turnDegS = mo.turnDegS,
             turnTarget = turnTarget.toFloat(), turnFast = turnFast.toFloat(),
             heightM = mo.heightM, path = path.toFloatArray(), backAtStart = backAtStart,
@@ -541,7 +541,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         }
         if (t > R.DIRECTIONS_HINT_AFTER_S && eye < R.EYE_SECTORS_NEEDED) {
             directionHint(sector)?.let {
-                return Coach(CoachLevel.INFO, "Not filmed yet: $it", "${R.SECTORS - eye} of ${R.SECTORS} directions left at eye level")
+                return Coach(CoachLevel.INFO, "Not filmed yet: $it", "${R.EYE_SECTORS_NEEDED - eye} more for the eye-level loop")
             }
         }
         return when {
@@ -679,15 +679,15 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             "The virtual visitor walks at the height the phone was mostly held", Issue.LOW_TOO_LONG.fix,
         )
         val (eye, floor, ceiling) = bandCounts()
-        if (eye < R.EYE_SECTORS_NEEDED) findings += Finding(false, "Directions missed at eye level",
-            "$eye of ${R.SECTORS} filmed", "Walk the full loop, aiming diagonally into the room")
-        if (floor < R.SLANT_SECTORS_NEEDED) findings += Finding(false, "Floor barely filmed at a slant",
-            "$floor of ${R.SECTORS} directions", "A short lower pass looking slightly down: the walking floor is built from it")
-        if (ceiling < R.SLANT_SECTORS_NEEDED) findings += Finding(false, "Wall–ceiling line missing",
-            "$ceiling of ${R.SECTORS} directions", "Tilt up until the wall–ceiling line fills the top half, then turn slowly")
-        if (!loopClosed) findings += Finding(false, "Loop not closed",
+        if (eye < R.EYE_SECTORS_NEEDED) findings += Finding(false, WalkGuide.EYE,
+            "$eye of ${R.SECTORS} filmed", "Walk slowly along the walls at eye level")
+        if (floor < R.SLANT_SECTORS_NEEDED) findings += Finding(false, WalkGuide.FLOOR,
+            "$floor of ${R.SECTORS} directions", "Tilt down a little and turn slowly.")
+        if (ceiling < R.SLANT_SECTORS_NEEDED) findings += Finding(false, WalkGuide.HIGH,
+            "$ceiling of ${R.SECTORS} directions", "Tilt up a little and turn slowly.")
+        if (!loopClosed) findings += Finding(false, WalkGuide.BACK,
             if (backAtStart) "The path came back near the start, but not to the starting view" else "The walk did not return to its start",
-            "Finish where you started, facing the same way: it corrects drift")
+            "Face the way you started, then stop.")
         val rushed = doorways.count { it.expired }
         if (rushed > 0) findings += Finding(false, "$rushed doorway${if (rushed > 1) "s" else ""} not paused at", "",
             "Stop 2.5 s at each doorway and look slowly into the next room", doorways.filter { it.expired }.map { it.markedAt to it.markedAt })
@@ -704,8 +704,9 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             else -> Verdict.USABLE
         }
         val numbers = linkedMapOf<String, Any>(
-            "walk_motion_s" to walk.seenAt, "path_available" to (steps > 0),
-            "turn_limit_deg_s" to turnFast, "dim_chosen" to dimChosen,
+            "walk_motion_s" to walk.seenAt, "path_available" to (path.size > 2),
+            "turn_limit_deg_s" to turnFast, "manual_exposure" to exposureLocked, "dim_chosen" to dimChosen,
+            "clear_share" to r3(if (totalTime > 0) clearTime / totalTime else 0.0),
             "pass" to if (sideViews) WalkGuide.SIDE else WalkGuide.CLOSE,
             "pass_start_s" to if (completeAt.isNaN()) -1.0 else completeAt,
             "pass_end_s" to firstPassEnd, "side_seen_s" to side.seenAt,

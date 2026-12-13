@@ -52,7 +52,7 @@ data class LiveState(
     val headingSector: Int = 0,
     val band: Int = Rules.BAND_EYE,
     /** Eye-level directions not filmed yet. */
-    val directionsLeft: Int = Rules.SECTORS,
+    val directionsLeft: Int = Rules.EYE_SECTORS_NEEDED,
     val checklist: List<CheckItem> = emptyList(),
     val rollDeg: Float = 0f,
     val pitchDeg: Float = 0f,

@@ -317,7 +317,7 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                         CoverageDial(live.coverage, live.headingSector, live.band, size = 84.dp)
                         Spacer(Modifier.height(6.dp))
                         Text(coverageLabel(live.coverage), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium, maxLines = 1)
+                            fontWeight = FontWeight.Medium, lineHeight = 15.sp, maxLines = 3)
                     }
                 }
             }

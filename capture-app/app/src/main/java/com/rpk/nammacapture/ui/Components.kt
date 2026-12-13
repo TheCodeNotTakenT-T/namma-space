@@ -187,9 +187,9 @@ fun coverageLabel(coverage: FloatArray): String {
     val floor = left(Rules.BAND_FLOOR) - (Rules.SECTORS - Rules.SLANT_SECTORS_NEEDED)
     val ceiling = left(Rules.BAND_CEILING) - (Rules.SECTORS - Rules.SLANT_SECTORS_NEEDED)
     return when {
-        eye > 0 -> "${WalkGuide.EYE} · $eye more"
-        floor > 0 -> "${WalkGuide.FLOOR} · $floor more"
-        ceiling > 0 -> "${WalkGuide.HIGH} · $ceiling more"
+        eye > 0 -> "${WalkGuide.EYE}\n$eye more"
+        floor > 0 -> "${WalkGuide.FLOOR}\n$floor more"
+        ceiling > 0 -> "${WalkGuide.HIGH}\n$ceiling more"
         else -> "Three angles covered"
     }
 }
@@ -372,7 +372,7 @@ fun ChecklistRows(items: List<CheckItem>, modifier: Modifier = Modifier) {
 // ---------------------------------------------------------------------------- turning speed
 
 /**
- * Gyroscope turning speed against the limits in Settings: green up to the target (a quarter turn in 5 s), amber up to
+ * Gyroscope turning speed against the limits in Settings: green up to the shutter-dependent target, amber up to
  * the smear limit, red above it.
  */
 @Composable

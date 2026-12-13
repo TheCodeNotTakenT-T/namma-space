@@ -6,6 +6,10 @@ Started from `codex/realism` at `90e5cd3`. The first new build confirmed the smo
 
 Use the previous rooms and public Room for development. Reserve the public Kitchen and Bonsai scenes for evaluation after freezing the decision. Judge each original automatic pin from source crops without seeing the new decision. Count correct objects retained, mistaken names and duplicate objects separately. A smaller total by itself earns no credit. Keep the test pictures local.
 
+Frozen before scoring. Take up to three different source frames, preferring a new angle. Ask an independent SigLIP image classifier to compare the name with other objects, including pictures, shelves and containers. Require a margin of log(2) over the strongest alternative in a majority of crops. For same-class duplicates, check whether each 3D point projects into the other group's boxes in at least three quarters of views. Keep separate objects seen apart in one photo. No room names or exceptions in the rule. If verification fails, keep the suggestions in local review with a warning.
+
+In the development room, 14 original suggestions became six. A 39-frame false podium dropped out. The real clock, TV and door survived. I still distrust a Stairs label on a patch of floor. These were development examples only.
+
 ---
 
 # Realism study on codex/realism

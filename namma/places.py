@@ -12,7 +12,8 @@
    least `places.min_views` different frames saw it, so a one-frame false alarm never becomes a place. Classes that
    come in rows (chairs, benches, desks) are kept only when there are few of them; a classroom does not need 40
    "Bench" labels. Places of the same kind standing in the same spot (a whiteboard seen as a screen) are merged.
-4. The places are written as a venue document (places/venue.json), which the website stage packages. They appear
+4. SigLIP checks the proposed name against competing objects on the original crops. Disagreements stay local.
+5. The places are written as a venue document (places/venue.json), which the website stage packages. They appear
    in search, on the map, as labels and in directions straight away; in the editor they can be renamed, moved or
    deleted like hand-tagged ones (their description says they were found automatically).
 
@@ -102,6 +103,7 @@ class Group:
     first: int
     best: Detection
     sizes: list = field(default_factory=list)
+    observations: list = field(default_factory=list)
 
     @property
     def position(self):
@@ -158,8 +160,9 @@ def group(detections, min_views):
                 g = min(near, key=lambda g: np.linalg.norm(g.position - det.point))
                 g.points.append(det.point); g.frames.add(det.frame); g.scores.append(det.score)
                 g.sizes.append(det.size); g.first = min(g.first, det.frame)
+                g.observations.append(det)
             else:
-                mine.append(Group(cls, [det.point], {det.frame}, [det.score], det.frame, det, [det.size]))
+                mine.append(Group(cls, [det.point], {det.frame}, [det.score], det.frame, det, [det.size], [det]))
         merged = True
         while merged:  # groups that started apart can end up within reach of each other as their medians move
             merged = False
@@ -168,6 +171,7 @@ def group(detections, min_views):
                     ga, gb = mine[a], mine[b]
                     if np.linalg.norm(ga.position - gb.position) <= max(radius, min(3.0, 0.5 * max(ga.size, gb.size))):
                         ga.points += gb.points; ga.frames |= gb.frames; ga.scores += gb.scores; ga.sizes += gb.sizes
+                        ga.observations += gb.observations
                         ga.first = min(ga.first, gb.first)
                         ga.best = ga.best if ga.best.score >= gb.best.score else gb.best
                         del mine[b]
@@ -318,7 +322,7 @@ def suppress(found, overlap=0.5):
     return kept
 
 
-def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
+def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None, verifier=None):
     """The places stage. Returns (metrics, outputs); never raises for a detection problem."""
     pc = cfg.places
     out = ws.root / "places"
@@ -389,16 +393,31 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
                 detections.append(Detection(cls, score, int(i), point, box, (box[2] - box[0]) * distance / K[0, 0]))
         groups = group(detections, pc.min_views)
         chosen = choose(groups, pc.max_places)
+        reasons, evidence, warnings = {}, {}, []
+        # Release OWLv2 before loading a separate image classifier. Only candidate
+        # pins need verification. No second pass through the entire recording.
+        del detector
+        if chosen and verifier is not False:
+            from namma.place_check import Verifier, review as verify_names
+            ws.status(stage="places", message="Checking place names against close views", progress=None)
+            try:
+                chosen, reasons, evidence = verify_names(chosen, frames, verifier or Verifier())
+            except Exception as error:
+                ws.log(f"WARNING places: verification failed ({type(error).__name__})")
+                reasons = {id(g): "verification unavailable" for g in chosen}
+                chosen = []
+                warnings.append("Place names could not be checked. Suggestions are in places/review.json.")
         # Local review only. Never copy uncertain labels to the website or its search index.
         review = [{"class": g.cls, "reason": issue, "frames": len(g.frames),
                    "position": g.position.tolist(), "best_frame": frames[g.best.frame].name,
-                   "best_box": [round(x) for x in g.best.box]}
-                  for g in groups if (issue := publication_issue(g, groups))]
+                   "best_box": [round(x) for x in g.best.box], "checks": evidence.get(id(g), [])}
+                  for g in groups if (issue := reasons.get(id(g)) or publication_issue(g, groups))]
         (out / "review.json").write_text(json.dumps(review, indent=1))
         venue = to_venue(chosen, title)
         venue_path.write_text(json.dumps(venue, indent=1))
         detail_path.write_text(json.dumps([{"name": p["name"], "class": g.cls, "frames": len(g.frames),
-                                            "score": round(g.score, 3), "best_frame": frames[g.best.frame].name,
+                                              "score": round(g.score, 3), "best_frame": frames[g.best.frame].name,
+                                              "checks": evidence.get(id(g), []),
                                             "best_box": [round(x) for x in g.best.box]}
                                            for p, g in zip(venue["pois"], chosen)], indent=1))
         found_classes = {}
@@ -408,7 +427,7 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
                f">= {pc.min_views} frames, {len(chosen)} places: " + ", ".join(p["name"] for p in venue["pois"]))
         return {"enabled": True, "frames": int(len(picks)), "boxes": boxes, "detections": len(detections),
                 "groups": len(groups), "places": len(chosen), "by_kind": found_classes, "review": len(review),
-                "seconds": round(time.time() - started, 1)}, [venue_path, detail_path]
+                "seconds": round(time.time() - started, 1), **({"warnings": warnings} if warnings else {})}, [venue_path, detail_path]
     except Exception as error:  # a website without automatic places is still a website
         ws.log(f"WARNING places: automatic places failed ({type(error).__name__}: {error}); none added")
         venue_path.write_text(json.dumps(to_venue([], title), indent=1))

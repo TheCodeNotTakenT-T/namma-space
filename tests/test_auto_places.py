@@ -85,7 +85,7 @@ def main():
         logs = []
         ws = SimpleNamespace(root=root, job={"title": "Test room", "job_id": "t"}, status=lambda **k: None, log=logs.append)
         cfg = Config()
-        metrics, outputs = places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=mesh_ray)
+        metrics, outputs = places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=mesh_ray, verifier=False)
         assert not metrics.get("error"), metrics
         venue = json.loads((root / "places" / "venue.json").read_text())
         names = [p["name"] for p in venue["pois"]]
@@ -103,13 +103,14 @@ def main():
         # Without the depth priors every point comes from the collision mesh ray, and lands in the same places
         for f in frames:
             f.has_depth = False
-        metrics2, _ = places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=mesh_ray)
+        metrics2, _ = places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=mesh_ray, verifier=False)
         venue2 = json.loads((root / "places" / "venue.json").read_text())
         assert [p["name"] for p in venue2["pois"]] == names, venue2["pois"]
 
         # Without priors but with depth rendered from the splats (here: the true depth), places land on the objects
         # even when the mesh ray would miss
-        places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=lambda o, d: None, rendered=lambda f: f.depth)
+        places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=lambda o, d: None, rendered=lambda f: f.depth,
+                   verifier=False)
         venue3 = json.loads((root / "places" / "venue.json").read_text())
         where3 = {p["name"]: np.array(p["position"]) for p in venue3["pois"]}
         assert [p["name"] for p in venue3["pois"]] == names, venue3["pois"]

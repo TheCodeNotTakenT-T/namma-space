@@ -1,5 +1,9 @@
 # Camera start on codex/camera-start
 
+**Retrying a dropped camera.** A missing session at Record used to leave the start screen waiting. It now says “Camera unavailable. Try again.” A disconnect also cancels the pending start. A new tap owns a new timer and lock callback. Results from a previous session or request cannot supply the next lock reading, and recorder errors are checked against the current recorder.
+
+Two tests simulate the missing session, a successful retry, a double tap and a delayed completion arriving after cancellation. Even with the same clip name and time, the old callback could neither start nor clear the new take. Device callbacks and the actual retry button still need a phone. Revert this retry commit to remove the checks.
+
 **Reading the result on the phone.** The verdict’s Camera section and JSON numbers now show the most white in any analysed frame (`peak_white_pct`) and the percentage of analysed frames below 55/255 (`dim_frames_pct`). Previously the report only summarised how often clipping exceeded 3% and the overall median brightness. The new readings do not change the verdict. A five-second test with one dim second and a 2.51% peak reported 20% and 2.51%. Without frames neither value is shown. The 2.5% and 9% tests still give usable and weak spots respectively. Compare the display against `white_share` and `brightness` in the timeline. Revert the verdict readings commit to remove these two figures.
 
 **Further checks on 3, 5 and 6.** All four synthetic rooms now run through the same 25°/s gyroless sweep and confirmation as the app, with the difficult views last. A fourth window, already clipped across one sixth of the preview, held the simulated result to 2.22% white at ISO 1231. Dark detail was only 41/255 in that case. There is no promise of a simultaneous lift in every room.

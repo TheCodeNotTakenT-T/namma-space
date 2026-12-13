@@ -10,6 +10,16 @@ The old viewer could expose the unready model between downloads. It also explici
 
 I repackaged the three published models locally and checked all three in the browser. The church kept its altar on initial entry and reload. The Common Room kept the rear wall and the table label. I stepped right in Classroom. The production viewer built and 92 tests passed. Local replays used `tests/opening_replay.py` and `tests/replay_site.py`. A fresh phone visit still needs checking. Revert the handoff commit to remove the preview, leaving the selected walking entrance in place.
 
+## Depth experiment in progress
+
+The current pipeline aligns each relative depth map with one scale and offset in inverse depth. I tested whether different parts of an image have different residual errors. The candidate corrects small, smooth local differences where enough triangulated points agree. Sparse areas return towards the original fit. I used the existing Depth Anything V2 Small model in an isolated local installation, with no change to the shared Python environments.
+
+In Room I hid one point in five in each frame before either fit. Of 311 frames, 310 passed the fit check after withholding points. The average frame's median absolute log depth error fell from .0209 to .0071. The fraction above .05 fell from 19.4% to 9.4%. Even using only one eighth of the remaining points to fit each map, that fraction fell from 19.8% to 13.6%. These points sample mostly textured regions and share the camera solve. They do not prove a clearer walk.
+
+I am checking both fits at 30,000 steps on public Room using the same 238 training photos, 18,000 sparse seeds and a 50,000-point depth start. The laptop test uses 336 × 224 images and normals, 960 × 640 depth inference input, and a 100,000-splat limit. The floor estimate, path carving, depth, normal and shape losses and fade schedule are on. See `tests/depth_realism.py` and `tests/depth_views.py`. The experiment has no effect on ordinary builds.
+
+I will only count this as a haze win if the mean accumulated opacity at least 20% in front of triangulated surfaces falls by a fifth on the outside views. A loss worse than 0.1 dB, .002 SSIM or .005 LPIPS on either group or visible damage in the same views disqualifies it. The opacity measure uses 32 interpolated depth cuts, the central 98% of measured depths and equal weight per camera. Occluding edges can also register foreground. Compare the same pixels and inspect the pictures.
+
 ## Looking for the haze in the finished models
 
 I tried removing faint splats, nearby splats and broad splats, then shrinking or dimming the thickest ones. I used the actual published SPZ files, decoded once. They do not include the training history. The first column in each sheet is the unaltered model. Rows show the old entrance, a quarter turn left and a further two model units forward. The last view tests the renderer and may leave the walkable floor.

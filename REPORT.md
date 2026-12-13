@@ -1,5 +1,18 @@
 # Field tests on codex/field-test
 
+**1 · Held-out result.** Code frozen in `5f9f7c2`, visual key in `cb5d2ee`, then scored without retuning. These counts are unique right names / wrong names / extra copies of the same object.
+
+| Public data | Before | After |
+|---|---|---|
+| Kitchen, public pins | 0 / 1 / 0 | 0 / 0 / 0 |
+| Bonsai, public pins | 0 / 1 / 0 | 0 / 0 / 0 |
+| Kitchen, all groups diagnostic | 5 / 2 / 1 | 1 / 0 / 0 |
+| Bonsai, all groups diagnostic | 5 / 6 / 1 | 2 / 0 / 1 |
+
+Two false Desks removed, including one with 50 sightings. **No correct public pins were available to test preservation.** In the diagnostic the second check kept 3 of 10 distinct correct objects (socket, office chair and door), removed 8 of 8 wrong names and left two copies of that chair. It also kept the unscored possible printer. The genuine three-view staircase failed the additional geometry test. These diagnostic pins were already excluded before the new check, so these numbers are not a forecast for a new room. This is a strict filter with a real risk of losing good names. Review omissions before presenting. No change to the frozen decision.
+
+On development Room the former 14 pins became five. A patch of floor labelled Stairs still fooled SigLIP but failed the new geometry rule. Door, Chair, TV, Clock and Power socket remained. Test from cached public OWLv2 detections and depth in `tests/field_labels.py` using `audit`, `score` and, separately, `additional`. The pictures and weights stay in ignored output. I used the public solved cameras with aligned depth, not a new training run. Revert the stair and verifier commits to recover the old labels.
+
 **5 · A choice for the last 40 seconds.** Closer pass remains selected on launch and for each new room. Settings offers Side views in its place. The same three coverage rings start the same 40 s timer. One buzz and a bar mark this pass. The phone prompts two slow steps, then asks for the other side when the image shows separation. A difficult window gets different instructions before and during filming. Clear footage now excludes samples above 3% white. The motion check runs even if step sensors stay silent. The report separates visual movement from a missing metric path. An inconclusive side pass gives a weak spot, never a forced retake by itself.
 
 Automated identical walks reached Back to the start at the same time. Earlier movement alone didn't earn side credit. Both paths and the contrast cue passed the Android suite. Real walking, cue readability, equal elapsed time and haze improvement need the phone test. Leave Closer pass selected to opt out, or revert this commit after the matching SOP change.

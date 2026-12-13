@@ -216,17 +216,22 @@ export class CameraControl {
     }
 
     stop() {
+        this.releasePointers();
+        this.#keys.clear();
+        this.#wheelDelta = 0;
+        this.#altKey = false;
+        this.#moving = false;
+    }
+
+    /** End any drag, so it does not turn the view later; keys stay pressed. */
+    releasePointers() {
         for (const pointer of this.#pointers.values()) {
             if (this.#element.hasPointerCapture(pointer.pointerId)) {
                 this.#element.releasePointerCapture(pointer.pointerId);
             }
         }
 
-        this.#keys.clear();
         this.#pointers.clear();
-        this.#wheelDelta = 0;
-        this.#altKey = false;
-        this.#moving = false;
         this.#rotating = false;
         this.#panning = false;
         this.#orbiting = false;

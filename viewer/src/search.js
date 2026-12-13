@@ -114,7 +114,8 @@ function synonymTable(extra = {}) {
 
 /**
  * Build a search index over places.
- * @param {Array<object>} entries places from `places(venue)`; a `zoneName` field is searched too when present
+ * @param {Array<object>} entries places from `places(venue)`; `zoneName` and `roomTitle` (a place in another
+ *   room of the building) are searched too when present
  * @param {{synonyms?: Record<string, string[]>}} [options] extra venue-specific synonyms
  */
 export function createSearchIndex(entries, { synonyms = {} } = {}) {
@@ -125,7 +126,7 @@ export function createSearchIndex(entries, { synonyms = {} } = {}) {
       ['name', tokenise(entry.name)],
       ['alias', (entry.aliases ?? []).flatMap(tokenise)],
       ['category', [...tokenise(category.label), ...category.words.flatMap(tokenise)]],
-      ['zone', tokenise(entry.zoneName)],
+      ['zone', [...tokenise(entry.zoneName), ...tokenise(entry.roomTitle)]],
       ['description', tokenise(entry.description)],
     ];
     return { entry, fields, name: tokenise(entry.name).join(' ') };
@@ -180,6 +181,7 @@ export function createSearchIndex(entries, { synonyms = {} } = {}) {
         if (document.name === phrase) score += 6;
         else if (document.name.startsWith(phrase)) score += 3;
         score /= words.length;
+        if (entry.roomTitle) score -= 0.3;                     // "Door 1" means the one in this room first
       }
       results.push({ entry, score, distance: distanceOf ? distanceOf(entry) : undefined, matched });
     }

@@ -200,6 +200,8 @@ kbd {
   background: var(--ink); box-shadow: 0 0 0 1px var(--ink-line), 0 0 0 4px rgba(17, 19, 22, 0.55), var(--shadow);
 }
 .wf-radar-canvas { display: block; cursor: pointer; }
+.wf-card-way { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; color: var(--signal); }
+.wf-card-way span { display: grid; }
 .wf-radar-expand {
   position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 26px; height: 26px; border: 0;
   border-radius: var(--control-radius); background: rgba(17, 19, 22, 0.8); color: var(--paper-soft); cursor: pointer;
@@ -216,6 +218,7 @@ kbd {
 .wf-overview header { display: flex; align-items: center; gap: 14px; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--ink-line); }
 .wf-overview h2 { margin: 0; font: 600 20px/1 var(--font-sign); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
 .wf-overview p { flex: 1; margin: 0; font-size: 13px; color: var(--paper-soft); }
+.wf-overview p.wf-overview-problem { color: var(--alert); }
 .wf-overview-canvas { display: block; cursor: crosshair; }
 #app.wf-map-open::after { content: ""; position: absolute; inset: 0; z-index: 35; background: rgba(8, 9, 11, 0.55); }
 
@@ -355,6 +358,15 @@ select.wf-tool option { background: var(--ink); color: var(--paper); }
   .wf-radar.compact .wf-radar-expand { width: 24px; height: 24px; top: 4px; right: 4px; }
   .wf-tools { top: max(10px, env(safe-area-inset-top)); right: 12px; bottom: auto; }
   .wf-sign { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 150px); width: calc(100vw - 24px); min-width: 0; }
+  /* The buttons go below the instruction: beside it, they left it no room at all. */
+  .wf-sign { grid-template-columns: auto 1fr; row-gap: 8px; column-gap: 12px; }
+  .wf-sign-arrow { width: 48px; height: 48px; }
+  .wf-sign-step { font-size: 25px; }
+  .wf-sign-actions { grid-column: 1 / -1; }
+  .wf-sign-actions .wf-sign-button { flex: 1; justify-content: center; }
+  /* The room's name under the wordmark, clear of the tools on the right. */
+  .wf-masthead { flex-direction: column; gap: 4px; width: calc(100vw - 200px); }
+  .wf-venue { max-width: 100%; }
   .wf-panel { max-height: calc(100% - 230px); }
 }
 /* Phones: thumb stick for walking, bottom right (the radar holds the bottom left). */

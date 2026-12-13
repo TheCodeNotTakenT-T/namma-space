@@ -42,6 +42,13 @@ export class TriangleBVH {
     if (count) this.#build(centres);
   }
 
+  /** The tree as plain arrays, to hand it to another thread, and back without building it again. */
+  pack() {
+    const { count, nodes, corners, order, bounds, left, right, start, size } = this;
+    return { count, nodes, corners, order, bounds: bounds.slice(0, nodes * 6), left: left.slice(0, nodes), right: right.slice(0, nodes), start: start.slice(0, nodes), size: size.slice(0, nodes) };
+  }
+  static unpack(packed) { return Object.assign(new TriangleBVH([]), packed); }
+
   #build(centres) {
     const { corners, order, bounds } = this;
     const stack = [[this.nodes++, 0, this.count]];

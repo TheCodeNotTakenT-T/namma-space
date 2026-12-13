@@ -1,11 +1,18 @@
 import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {BufferGeometry, BufferAttribute, Mesh, MeshBasicMaterial, Color, Raycaster, Vector2, Vector3 as ViewVector3} from '@manycore/aholo-viewer';
-import {buildNavigation} from '../src/navigation.js';
+import {buildNavigation, unpackNavigation} from '../src/navigation.js';
 import {floorAlignment, walkingFrame} from '../src/scene-alignment.js';
 import {TriangleBVH} from '../src/bvh.js';
 import {cameraBasis, screenRay} from '../src/projection.js';
+import {findDoorway, doorFacing, measureWalls} from '../src/doorway.js';
+import {readCollision} from './collision.js';
 import {WALK_PROFILE, sceneIdentity, validateWalk, loadWalk, saveWalk} from './saved-walk.js';
+
+const VIEW_LIMIT=12; // metres: a farther view counts as this
+
+const pointsForMap=aligned=>{const points=[];aligned.traverse(o=>{if(!o.isMesh)return;const a=o.geometry.attributes.position;for(let i=0;i<a.count;i+=12)points.push(new THREE.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld));});return points;};
+const alignmentOf=saved=>({origin:new THREE.Vector3().fromArray(saved.floor.origin),quaternion:new THREE.Quaternion().fromArray(saved.floor.quaternion)});
+const disposeRoot=root=>root?.traverse(o=>{o.geometry?.dispose();if(o.material){for(const m of [o.material].flat())m.dispose?.();}});
 
 // Render in raw reconstruction coordinates; transform only navigation queries to metres/Y-up.
 // This keeps appearance, pick geometry and player position in the same source frame.
@@ -36,7 +43,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
   const button=name=>panel.querySelector(`[data-action="${name}"]`);
   const field=name=>panel.querySelector(`[data-field="${name}"]`);
   const say=message=>{field('status').textContent=message;};
-  let root=null,drawables=[],navigation=null,alignment=null,scale=null,mode=null,picks=[],state=null;
+  let root=null,parts=[],drawables=[],navigation=null,alignment=null,scale=null,mode=null,picks=[],state=null;
   let rawToNav=new THREE.Matrix4(),navToRaw=new THREE.Matrix4(),bounds=null,mapPoints=[];
   let generation=0, recovered=false, savedControls=null, eyeHeight=1.65;
   let measurement=null, savedSetup=null, restoring=false;
@@ -44,7 +51,9 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
   let surface=null; // TriangleBVH over the collision mesh (reconstruction coordinates) for fast ray queries
   // Observers (the wayfinding layer) hear 'walk-start', 'walk-stop', 'move' and 'surfaces'.
   const listeners=new Set();
-  const emit=type=>{for(const listener of listeners)listener(type);};
+  // A 'move' also carries the step {x, z} the walker tried to take (metres), even where a wall stopped it.
+  const emit=(type,step)=>{for(const listener of listeners)listener(type,step);};
+  let held=false; // no walking while the view changes rooms
   const raycaster=new Raycaster();
   const canvas=panel.querySelector('canvas'),ctx=canvas.getContext('2d');
   const mapBase=document.createElement('canvas');mapBase.width=240;mapBase.height=180;
@@ -53,8 +62,8 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
   function setWalkStatus(active){const label=document.getElementById('walk-status');if(label)label.textContent=active?'Experimental walking · Scale uses the supplied measurement.':'Explore the reconstruction · Open Walking setup to enter.';}
   function invalidate(){generation++;pause();navigation?.dispose();navigation=null;button('spawn').disabled=true;field('review').checked=false;}
   function clear(){generation++;invalidate();for(const mesh of drawables){viewer.getScene().remove(mesh);mesh.freeAllGpuResourceOwned?.();}drawables=[];
-    root?.traverse(o=>{o.geometry?.dispose();if(o.material){for(const m of [o.material].flat())m.dispose?.();}});
-    control.enabled=true;root=null;surface=null;alignment=null;scale=null;measurement=null;mode=null;picks=[];mapPoints=[];bounds=null;mapDirty=true;drawMap();
+    disposeRoot(root);
+    control.enabled=true;root=null;parts=[];surface=null;alignment=null;scale=null;measurement=null;mode=null;picks=[];mapPoints=[];bounds=null;mapDirty=true;drawMap();
     for(const name of ['floor','measure','build'])button(name).disabled=true;dirty();}
   function setSource(scene){clear();recovered=scene;button('load').disabled=!scene;
     field('distance').value='';
@@ -67,32 +76,21 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     field('saved').textContent=savedError+(savedSetup?`Saved setup found in ${savedOrigin} for these exact files. Enter it without picking the floor and measurement again. Physical scale still depends on the supplied measurement.`:'Choose a walking start to save setup on this browser. Existing sessions from older versions cannot be recovered after refresh.');
     say(scene?`${typeof scene==='object'?scene.title:scene} selected. Load its matching surfaces. Scale is unverified.`:'No paired collision estimate for this file.');}
 
+  /** The collision mesh as a layer that can be shown over the scan. */
+  function addDrawables(){
+    for(const {positions,index} of parts){
+      const geometry=new BufferGeometry();geometry.setAttribute('position',new BufferAttribute(positions,3));
+      if(index)geometry.setIndex(index);
+      const material=new MeshBasicMaterial({color:new Color(0.15,0.85,0.65),side:2});
+      const mesh=new Mesh(geometry,material);mesh.visible=field('overlay').checked;viewer.getScene().add(mesh);drawables.push(mesh);
+    }
+  }
   async function load(){
     if(!recovered)return;clear();const token=generation;say('Loading estimated surfaces…');
     try{
-      const response=await fetch(recovered.collisionUrl);if(!response.ok)throw Error('Collision estimate unavailable.');
-      const bytes=await response.arrayBuffer();
-      if(typeof recovered==='object'){
-        const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-        if(hash!==recovered.collisionHash)throw Error('Collision file changed. Re-import this scene before walking.');
-      }
-      const parsed=await new GLTFLoader().parseAsync(bytes,'');
+      const solid=await readCollision(recovered);
       if(token!==generation)return false;
-      root=parsed.scene;root.updateMatrixWorld(true);
-      const parts=[];
-      root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry.clone();g.applyMatrix4(o.matrixWorld);
-        parts.push({positions:new Float32Array(g.attributes.position.array),index:g.index?new Uint32Array(g.index.array):null});
-        const geometry=new BufferGeometry();geometry.setAttribute('position',new BufferAttribute(new Float32Array(g.attributes.position.array),3));
-        if(g.index)geometry.setIndex(new Uint32Array(g.index.array));
-        const material=new MeshBasicMaterial({color:new Color(0.15,0.85,0.65),side:2});
-        const mesh=new Mesh(geometry,material);mesh.visible=field('overlay').checked;viewer.getScene().add(mesh);drawables.push(mesh);g.dispose();});
-      // One ray-query tree over all collision triangles (clicks on places, labels hidden behind walls).
-      const vertexCount=parts.reduce((n,p)=>n+p.positions.length/3,0),triangleCount=parts.reduce((n,p)=>n+(p.index?p.index.length:p.positions.length/3)/3,0);
-      const merged=new Float32Array(vertexCount*3),mergedIndex=new Uint32Array(triangleCount*3);let vAt=0,iAt=0;
-      for(const p of parts){const count=p.positions.length/3;merged.set(p.positions,vAt*3);
-        if(p.index){for(let i=0;i<p.index.length;i++)mergedIndex[iAt++]=p.index[i]+vAt;}else{for(let i=0;i<count;i++)mergedIndex[iAt++]=i+vAt;}
-        vAt+=count;}
-      surface=new TriangleBVH(merged,mergedIndex);
+      ({root,parts,surface}=solid);addDrawables();
       button('floor').disabled=false;button('measure').disabled=false;dirty();say('Green surfaces are estimates. Pick three widely spaced points on the actual floor.');
       emit('surfaces');
       return true;
@@ -145,7 +143,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
       const frame=walkingFrame(root,alignment,scale),aligned=frame.aligned;
       rawToNav=frame.rawToNav;navToRaw=frame.navToRaw;
       const nav=await buildNavigation(aligned);if(token!==generation){nav.dispose();return false;}navigation=nav;bounds=frame.bounds;
-      mapPoints=[];aligned.traverse(o=>{if(!o.isMesh)return;const a=o.geometry.attributes.position;for(let i=0;i<a.count;i+=12){const p=new THREE.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);mapPoints.push(p);}});
+      mapPoints=pointsForMap(aligned);
       mapDirty=true;drawMap();say('Walking surfaces generated, not validated. Inspect coverage, check the review box, then choose a start.');
       return true;
     }catch(e){say(e.message);return false;}finally{button('build').disabled=!(alignment&&scale);}
@@ -205,7 +203,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     try{
       if(!await load())return;
       const token=generation;
-      alignment={origin:new THREE.Vector3().fromArray(saved.floor.origin),quaternion:new THREE.Quaternion().fromArray(saved.floor.quaternion)};
+      alignment=alignmentOf(saved);
       scale=saved.metresPerUnit;measurement=saved.measurement;eyeHeight=saved.eyeHeight;
       field('distance').value=String(measurement.metres);field('eye').value=String(eyeHeight);
       if(!await build())return;
@@ -235,12 +233,13 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     camera.lookAt(new ViewVector3(camera.position.x+forward.x,camera.position.y+forward.y,camera.position.z+forward.z));
   }
   function placeCamera(){if(!state)return;const raw=new THREE.Vector3().copy(state.point).add(new THREE.Vector3(0,eyeHeight,0)).applyMatrix4(navToRaw);camera.position.set(raw.x,raw.y,raw.z);}
-  function tick(cameraMoved=false){if(!state||!cameraMoved)return false;
+  function tick(cameraMoved=false){if(!state||!cameraMoved||held)return false;
     const proposed=new THREE.Vector3(camera.position.x,camera.position.y,camera.position.z).applyMatrix4(rawToNav);
     const delta=proposed.sub(new THREE.Vector3().copy(state.point).add(new THREE.Vector3(0,eyeHeight,0)));delta.y=0;
+    const step={x:delta.x,z:delta.z};
     // Cap accidental teleports from nonwalking controls, then constrain all motion to the navmesh.
     if(delta.length()>0.3)delta.setLength(0.3);if(delta.lengthSq()>1e-12)navigation.move(state,delta);placeCamera();upright();
-    const now=performance.now();if(now-lastMapTime>=100){drawMap();lastMapTime=now;}emit('move');return true;
+    const now=performance.now();if(now-lastMapTime>=100){drawMap();lastMapTime=now;}emit('move',step);return true;
   }
 
   // ---- Interface for the wayfinding layer (places, search, routes). Positions are walking-frame metres
@@ -274,10 +273,10 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     if(toward)setHeading({x:toward.x-target.point.x,z:toward.z-target.point.z});else upright();
     drawMap();dirty();resort();emit('move');return true;
   }
-  /** Move the walker by a floor offset, constrained to the walkable area. */
-  function advance(delta){
-    if(!state)return;
-    navigation.move(state,new THREE.Vector3(delta.x,0,delta.z));placeCamera();dirty();emit('move');
+  /** Move the walker by a floor offset, constrained to the walkable area. `own`: the visitor steers (a guided walk does not open doors). */
+  function advance(delta,own=true){
+    if(!state||held)return;
+    navigation.move(state,new THREE.Vector3(delta.x,0,delta.z));placeCamera();dirty();emit('move',own?delta:undefined);
   }
   /** Current view direction on the floor plane, as a unit {x, z}. */
   function heading(){
@@ -298,6 +297,67 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     const up=new THREE.Vector3(0,1,0).transformDirection(navToRaw);camera.up.set(up.x,up.y,up.z);
     camera.lookAt(new ViewVector3(camera.position.x+forward.x,camera.position.y+forward.y,camera.position.z+forward.z));dirty();
   }
+
+  // ---- Changing rooms without leaving the walk (building mode). A prepared room is everything `resume` works out.
+  /**
+   * Get another scene ready to walk in, beside the one being walked. Throws when it cannot be walked.
+   * `compute` does the heavy work off this thread (building/solid.js), so the walk does not stutter.
+   */
+  async function prepare(scene,compute){
+    let saved=null;try{saved=loadWalk(localStorage,scene);}catch{/* damaged browser copy: the packaged one */}
+    if(!saved&&scene.walkingSetup)saved=validateWalk(scene.walkingSetup,scene);
+    if(!saved)throw Error('it has no walking setup yet.');
+    const {parts,surface,navmesh}=await compute({scene,floor:saved.floor,metresPerUnit:saved.metresPerUnit});
+    const root=new THREE.Group();
+    for(const {positions,index} of parts){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(positions,3));if(index)g.setIndex(new THREE.BufferAttribute(index,1));root.add(new THREE.Mesh(g));}
+    const room={root,parts,surface:TriangleBVH.unpack(surface),recovered:scene,savedSetup:saved,drawables:[],alignment:alignmentOf(saved),scale:saved.metresPerUnit,measurement:saved.measurement,eyeHeight:saved.eyeHeight};
+    const frame=walkingFrame(room.root,room.alignment,room.scale);
+    Object.assign(room,{rawToNav:frame.rawToNav,navToRaw:frame.navToRaw,bounds:frame.bounds,mapPoints:pointsForMap(frame.aligned),
+      navigation:await unpackNavigation(navmesh)});
+    return room;
+  }
+  const current=()=>({root,parts,surface,recovered,savedSetup,drawables,alignment,scale,measurement,eyeHeight,rawToNav,navToRaw,bounds,mapPoints,navigation});
+  /**
+   * Where a door of a room (the one being walked by default) is stood in and faced from; see src/doorway.js.
+   * `saved`: {at, facing} of the door in the room's plan (src/floor-plan.js). Without it, or when the door has been moved
+   * since, the way it faces is worked out here, by the same code.
+   */
+  function doorway(raw,{room=current(),saved=null}={}){
+    const nav=p=>new THREE.Vector3().fromArray(p).applyMatrix4(room.rawToNav);
+    const entrance=room.navigation.nearest(nav(room.savedSetup.entrance));
+    if(!entrance)return null;
+    const view=(spot,direction)=>{
+      const eye=new THREE.Vector3(spot.x,spot.y+room.eyeHeight,spot.z).applyMatrix4(room.navToRaw);
+      const along=new THREE.Vector3(direction.x,0,direction.z).transformDirection(room.navToRaw);
+      const hit=room.surface.raycast(eye.toArray(),along.toArray(),VIEW_LIMIT/room.scale);
+      return hit?hit.distance*room.scale:VIEW_LIMIT;
+    };
+    const door=nav(raw),known=saved&&Math.hypot(saved.at[0]-door.x,saved.at[1]-door.z)<0.02;
+    const facing=known?{x:saved.facing[0],z:saved.facing[1]}:doorFacing(room.navigation,nav(raw),entrance.point,measureWalls(room.surface.corners,room.rawToNav.elements));
+    return facing&&findDoorway(room.navigation,nav(raw),entrance.point,view,facing);
+  }
+  /** Stand in a doorway of a prepared room. Returns the room left behind, still prepared. */
+  function enter(room,{stand,polyRef,facing}){
+    const left=current();
+    generation++;drawables.forEach(m=>{m.visible=false;});
+    ({root,parts,surface,recovered,savedSetup,drawables,alignment,scale,measurement,eyeHeight,rawToNav,navToRaw,bounds,mapPoints,navigation}=room);
+    if(!drawables.length)addDrawables();
+    state={point:stand.clone(),polyRef};
+    field('distance').value=String(measurement.metres);field('eye').value=String(eyeHeight);
+    field('saved').textContent='Walking setup loaded with the room.';say(`Walking in ${recovered.title}.`);
+    control.moveSpeed=1.2/scale;
+    placeCamera();setHeading(facing);
+    mapDirty=true;drawMap();dirty();resort();
+    return left;
+  }
+  /** Free a prepared room that is not being walked. */
+  function release(room){
+    for(const mesh of room.drawables){viewer.getScene().remove(mesh);mesh.freeAllGpuResourceOwned?.();}
+    disposeRoot(room.root);room.navigation.dispose();
+  }
+  /** Stop or allow walking; keys stay pressed through it, a drag does not. */
+  function hold(on){held=on;control.releasePointers();control.enabled=!on;}
+
   const bridge={
     on(listener){listeners.add(listener);return()=>listeners.delete(listener);},
     ready:()=>Boolean(navigation&&state),
@@ -309,6 +369,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     upRaw:()=>new THREE.Vector3(0,1,0).transformDirection(navToRaw).toArray(),
     metresPerUnit:()=>scale,eyeHeight:()=>eyeHeight,hasSurfaces:()=>drawables.length>0,
     pickSurface,occluded,canSee,teleport,advance,heading,setHeading,
+    prepare,doorway,enter,release,hold,
   };
   function drawMap(){ctx.clearRect(0,0,240,180);if(!bounds)return;const size=bounds.getSize(new THREE.Vector3());const k=Math.min(220/Math.max(size.x,.1),160/Math.max(size.z,.1));
     const xy=p=>[10+(p.x-bounds.min.x)*k,10+(p.z-bounds.min.z)*k];

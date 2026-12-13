@@ -155,7 +155,7 @@ exposure differences), **SSIM** and **LPIPS**, on held-out frames.
 ## Check the code without a GPU
 
 ```bash
-cd viewer && npm ci && npm test && npm run build && cd ..          # 78 viewer tests: search, routes, AR maths, packaging
+cd viewer && npm ci && npm test && npm run build && cd ..          # 104 viewer tests: search, routes, AR maths, packaging
 python -m venv .venv && .venv/bin/pip install -r env/requirements.lock.txt   # Linux, Python 3.12
 python tests/run_local_pipeline.py tests/sample/classroom_30s.mp4 /tmp/namma-test   # every stage, stand-in renderer
 python tests/test_driver_resume.py      # a build carried on after its session died

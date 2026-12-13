@@ -95,3 +95,16 @@ test('venue-specific synonyms extend the built-in table', () => {
   const custom = createSearchIndex(PLACES, { synonyms: { hod: ['reception'] } });
   assert.deepEqual(custom.search('hod').map(result => result.entry.id), ['reception']);
 });
+
+test('a place in another room of the building is found by its name and by its room', () => {
+  const index = createSearchIndex([
+    { id: 'desk', name: 'Desk', category: 'desk' },
+    { id: 'common/', name: 'Common Room', category: 'room', kind: 'room' },
+    { id: 'common/table', name: 'Table tennis table', category: 'info', aliases: ['ping pong table'], roomTitle: 'Common Room' }]);
+  const ids = query => index.search(query, { distanceOf: () => 5 }).map(result => result.entry.id);
+  assert.equal(ids('table tennis')[0], 'common/table');
+  assert.equal(ids('ping pong')[0], 'common/table');
+  assert.deepEqual(ids('common room'), ['common/', 'common/table']);
+  const doors = createSearchIndex([{ id: 'other/door-1', name: 'Door 1', category: 'entrance', roomTitle: 'Other' }, { id: 'door-1', name: 'Door 1', category: 'entrance' }]);
+  assert.equal(doors.search('door 1', { distanceOf: entry => (entry.roomTitle ? 1 : 9) })[0].entry.id, 'door-1', 'this room first');
+});

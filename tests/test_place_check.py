@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from namma import places as p
-from namma.place_check import decision, review
+from namma.place_check import decision, review, stair_evidence
 
 
 def scene(label, point, box, start=0, count=15):
@@ -38,6 +38,20 @@ def main():
     for first in [0, 16]:
         assert len(verified(a + scene('water', [1.2, 0, 3], [82, 40, 102, 80], first))) == 2
     print('Crop votes, repeated false alarms and duplicate checks passed')
+    # Same visible parallel edges and the same confident classifier. Only the
+    # rising scene has a height change. World up is negative camera y.
+    frame = frames[0]
+    frame.width = frame.height = 120
+    frame.has_depth = True
+    frame.image[66:120:8] = 255
+    det = scene("stairs", [0, 0, 3], [5, 66, 115, 118])[0]
+    frame.depth = 80. / (np.arange(120)[:, None] - 60).clip(1) * np.ones((1, 120))
+    assert not stair_evidence(frame, det, np.array([0., -1., 0.]))
+    frame.depth = np.full((120, 120), 3.)
+    assert stair_evidence(frame, det, np.array([0., -1., 0.]))
+    frame.has_depth = False
+    assert not stair_evidence(frame, det, np.array([0., -1., 0.]))
+    print('Stair evidence checks passed')
 
 
 if __name__ == '__main__':

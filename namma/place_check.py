@@ -85,6 +85,47 @@ def decision(cls, votes):
     return len(votes) >= 2 and sum(v > np.log(2) for v in margins) > len(votes) / 2
 
 
+def stair_evidence(frame, det, up):
+    """A staircase needs both visible nosings and a change in world height.
+    Tiles can have horizontal edges, and a door can have a height change.
+    Do not infer a flight of stairs from either alone.
+    """
+    import cv2
+    if not frame.has_depth:
+        return False
+    x, y, r, b = map(int, det.box)
+    if min(r-x, b-y) < 24:
+        return False
+    roi = np.asarray(frame.image)[y:b, x:r]
+    gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
+    h, w = gray.shape
+    lines = cv2.createLineSegmentDetector().detect(gray)[0]
+    levels = []
+    for x1, y1, x2, y2 in ([] if lines is None else lines[:, 0]):
+        if abs(x2-x1) < .40 * w or abs(y2-y1) > .4 * abs(x2-x1):
+            continue
+        level = (y1+y2) / (2*h)
+        if all(abs(level-other) > .055 for other in levels):
+            levels.append(level)
+    if len(levels) < 3 or max(levels) - min(levels) < .2:
+        return False
+
+    depth = np.asarray(frame.depth, dtype=float)
+    v, u = np.mgrid[y:b:15j, x+.2*w:x+.8*w:13j]
+    z = depth[(v * depth.shape[0] / frame.height).astype(int).clip(0, depth.shape[0]-1),
+              (u * depth.shape[1] / frame.width).astype(int).clip(0, depth.shape[1]-1)]
+    ray = np.stack([u, v, np.ones_like(u)], -1) @ np.linalg.inv(np.asarray(frame.K)).T
+    height = z * (ray @ (np.asarray(frame.c2w)[:3, :3].T @ up))
+    height[(z <= 0) | ~np.isfinite(z)] = np.nan
+    bands = [band[np.isfinite(band)] for band in np.split(height, 3)]
+    if min(map(len, bands)) < 25:
+        return False
+    a, mid, end = map(np.median, bands)
+    # Compare rise with projected size so the test also works without metric scale.
+    required = .15 * h * np.median(z[np.isfinite(height)]) / float(frame.K[1, 1])
+    return bool(min(a, end) < mid < max(a, end) and abs(a-end) > required)
+
+
 class Verifier:
     def __init__(self, model=MODEL):
         import torch
@@ -126,6 +167,8 @@ class Verifier:
 def review(candidates, frames, verify):
     """Return eligible groups, rejected reasons and an audit trail for the builder."""
     kept, rejected, evidence = [], {}, {}
+    up = -np.median([np.asarray(f.c2w)[:3, 1] for f in frames], axis=0)
+    up /= max(np.linalg.norm(up), 1e-8)
     for g in sorted(candidates, key=lambda g: (-len(g.frames), -g.score)):
         shots = views(g, frames)
         votes = verify([crop(frames[d.frame], d) for d in shots])
@@ -134,6 +177,8 @@ def review(candidates, frames, verify):
                            for d, row in zip(shots, votes)]
         if not decision(g.cls, votes):
             rejected[id(g)] = "name not confirmed"
+        elif g.cls == 'stairs' and sum(stair_evidence(frames[d.frame], d, up) for d in shots) < 2:
+            rejected[id(g)] = "steps and height change not confirmed"
         elif any(duplicate(g, other, frames) for other in kept):
             rejected[id(g)] = "same object in other views"
         else:

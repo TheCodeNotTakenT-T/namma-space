@@ -1,5 +1,7 @@
 # Field tests on codex/field-test
 
+**1 · Rules locked before opening either held-out audit.** A proposed staircase also needs three separated long tread edges and a consistent change in height across the box in two source views. Blank areas, lined flat floors and missing depth fail closed in tests. A flight with visible risers passes the synthetic test. The other names, majority threshold, duplicate rule and model stay fixed for both rooms. Run `tests/test_place_check.py`, `test_auto_places.py` and `test_place_evidence.py` (all passed). Revert this change to remove the extra stair check. Revert the earlier verifier commit as well to restore the previous public labels.
+
 The new field build has its own Android ID `com.rpk.nammacapture.field`, launcher name **Namma Field** and folder `Download/NammaField`. This keeps both the regular app and the previous preview separate. The APK and sensor-free walk checks are being tested. Reverting the field package commit returns the debug build to the old preview ID and folder.
 
 Started from `codex/realism` at `90e5cd3`. The first new build confirmed the smoother entrance. Repeated mistakes survived the sighting count. I will keep the existing capture route as the default and test a sideways view in the time already reserved for the close pass. AR stays unchanged.

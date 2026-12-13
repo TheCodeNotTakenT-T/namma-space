@@ -1,9 +1,9 @@
 import {cameraProjector, floorArrow, orientation} from '../../src/ar-camera.js';
 import {cameraFloor,createTracker} from '../../src/ar-track.js';
 import {approach,canStandBeside,floorMarkers} from '../../src/approach.js';
-import {createStepCounter, turnTo, yawOf} from '../../src/ar-guide.js';
-import {pathLength, pointAt} from '../../src/route.js';
-import {h, formatDistance, icon} from './dom.js';
+import {createStepCounter} from '../../src/ar-guide.js';
+import {liveDirection,routeDistance} from '../../src/ar-live.js';
+import {h, icon} from './dom.js';
 import './camera-ar.css';
 import {startXR} from './xr.js';
 import {inNavigation} from '../../src/xr-anchor.js';
@@ -183,10 +183,21 @@ export function cameraAR(root, route, close, fallback=null) {
     for(const [id,button] of buttons) button.hidden=!used.has(id);
   }
 
+  function drawRing(beacon,project) {
+    const ring=Array.from({length:32},(_,i)=>project({x:beacon.x+.28*Math.cos(i*Math.PI/16),
+      y:beacon.y+.03,z:beacon.z+.28*Math.sin(i*Math.PI/16)}));
+    if(ring.some(p=>!p) || !ring.some(p=>p.visible)) return;
+    context.beginPath();
+    ring.forEach(({x,y},i)=>i?context.lineTo(x,y):context.moveTo(x,y));
+    context.closePath();
+    context.lineWidth=7;context.strokeStyle='#15140d';context.stroke();
+    context.lineWidth=4;context.strokeStyle='#ffd400';context.stroke();
+  }
+
   function drawRoute(pose,project,eye,origin,now) {
     if(!goal) return;
     const entry=entries.get(goal.id);
-    if(now-lastRoute>250) {
+    if(now-lastRoute>=200) {
       lastRoute=now;
       const foot=cameraFloor(navigation,eye,eyeHeight);
       onFloor=Boolean(foot);
@@ -202,29 +213,24 @@ export function cameraAR(root, route, close, fallback=null) {
     }
     turn.hidden=!path;
     if(!path) {label(distance,goal.name); label(instruction,onFloor?'No connected path here':'Move to a mapped aisle'); return;}
-    const remaining=pathLength(path);
-    const next=pointAt(path,Math.min(1,remaining)).point;
-    const target=yawOf({x:next.x-eye.x,z:next.z-eye.z});
-    const angle=turnTo(target,Math.atan2(pose.rotation[2][0],pose.rotation[2][2]));
+    const target=destination??goal.point;
+    const blocked=walk.occluded(entry?.raw??walk.toRaw(target),.25,origin);
+    const [x,,z]=pose.rotation[2];
+    const {angle,cue,remaining,near,arrived}=liveDirection(path,eye,{x,z},entry?.nav,blocked);
     turn.style.transform=`rotate(${angle}rad)`;
-    const arrived=remaining<.75;
-    turn.hidden=arrived;
-    const cue=Math.abs(angle)>2.55?'Turn around':Math.abs(angle)>.55?(angle>0?'Turn right':'Turn left'):'Follow the arrows';
-    const blocked=arrived && entry && walk.occluded(entry.raw,.25,origin);
-    label(instruction,arrived?(blocked?'Nearby · view blocked':'Near destination'):cue);
-    label(distance,goal.name+(arrived?'':` · ${formatDistance(remaining)}`));
-    if(xr) {
-      const target=destination??goal.point;
-      const beacon=target && !blocked && !walk.occluded(entry?.raw??walk.toRaw(target),.25,origin)
-        ? {x:entry?.nav.x??target.x,y:target.y,z:entry?.nav.z??target.z} : null;
-      return {beacon:pose.estimated && !pose.manual?null:beacon,markers:arrived?[]:markers};
-    }
-    if(arrived) return;
+    turn.hidden=arrived && cue==='Near destination' || near && blocked;
+    label(instruction,cue);
+    label(distance,goal.name+' · '+routeDistance(remaining));
+    const beacon=!blocked && (!pose.estimated || pose.manual)
+      ? {x:entry?.nav.x??target.x,y:target.y,z:entry?.nav.z??target.z} : null;
+    const visible=near?[]:markers.filter(m=>!walk.occluded(walk.toRaw(m.point),.18,origin));
+    if(xr) return {beacon,markers:visible};
+    if(beacon && !pose.estimated) drawRing(beacon,project);
+    if(near) return;
     let drawn=0;
-    for(const marker of markers) {
+    for(const marker of visible) {
       const polygon=floorArrow(marker,project);
-      if(!polygon || !polygon.some(p=>p.visible && p.y>header.offsetHeight+12 && p.y<height-footer.offsetHeight-12)
-        || walk.occluded(walk.toRaw(marker.point),.18,origin)) continue;
+      if(!polygon || !polygon.some(p=>p.visible && p.y>header.offsetHeight+12 && p.y<height-footer.offsetHeight-12)) continue;
       context.beginPath();
       polygon.forEach(({x,y},i)=>i?context.lineTo(x,y):context.moveTo(x,y));
       context.closePath();

@@ -1,5 +1,9 @@
 # AR on codex/ar-anchor
 
+**3 · Live directions.** The old straight-route helper returned an arrival step at 2.6 m. The new sign follows the phone heading on each frame and refreshes the route from the current mapped floor every 200 ms. It distinguishes a walkable stopping point from the tag itself. A blocked or faraway object cannot count as reached. Camera AR also gets a projected destination ring on a confirmed fix.
+
+Chrome showed “Follow the arrows” at 2.6 m, then 1.6 m after one simulated metre without another image. Three tests cover left, right, turning around, backtracking, bends, obstacles and the last metre. On hardware, check an actual step and a turn in place. Revert the live directions commit to undo.
+
 **2 · Pins and search inside True AR.** A phone can open AR without choosing a destination. Both modes now use the same search, depth and wall checks, selection and pin layout. All local tags are eligible. Overlapping, behind-camera, blocked and uncertain pins stay hidden. The old floating name above the beacon is gone. The overlay says Visual match, Tracking only or Manual estimate. If the browser refuses immersive controls the ordinary camera starts instead.
 
 In headless Chrome I supplied a held-out classroom image as an XR camera texture and no plane hits. The real renderer, asynchronous readback, hash-checked map, worker and controls went from zero interactive labels in the old XR to [two selectable test pins](output/xr-fixture.png). A tap selected Display and searching selected Door 1. Both showed 2.6 m. Simulated tracking loss hid both. Exit removed the view. This screenshot shows the DOM overlay alone. Confirm against the physical objects on a phone. Revert the overlay commit to go back to the previous XR workflow.

@@ -68,26 +68,34 @@ for(const [i,original] of queries.entries()) {
   }
   if(other) {stats.push(i); continue;}
   const angles=[];
+  const actual=camera(pose), expected=camera(ref);
+  const project=cameraProjector(actual,ref.width,ref.height);
+  const rayAt=p=>[p.x-ref.width/2,p.y-ref.height/2,ref.focal];
+  const separation=(a,b)=>Math.acos(Math.min(1,Math.max(-1,
+    dot(a,b)/Math.hypot(...a)/Math.hypot(...b))))*180/Math.PI;
   // Place independent test markers on the known view rays at two scene
   // depths, then compare where the estimated pose draws them in that image.
   for(const depth of [.5*baseline,baseline]) for(const x of [-.25,0,.25]) for(const y of [-.15,0,.21,.29]) {
     const ray=[x*ref.width/ref.focal,y*ref.height/ref.focal,1];
     const p=rotate(transpose(ref.rotation),ray).map((v,k)=>ref.position[k]+depth*v);
-    const after=rotate(pose.rotation,subtract(p,pose.position));
-    const projected=[after[0]*pose.focal/ref.focal,after[1]*pose.focal/ref.focal,after[2]];
-    const cos=dot(ray,projected)/Math.hypot(...ray)/Math.hypot(...projected);
-    const error=Math.acos(Math.min(1,Math.max(-1,cos)))*180/Math.PI;
+    const [nx,ny,nz]=nav(p);
+    const projected=project({x:nx,y:ny,z:nz});
+    const error=projected ? separation(ray,rayAt(projected)) : 180;
     (y>.2?low:errors).push(error);
     angles.push(error);
   }
   // Compare the actual six projected vertices, using a level floor test
   // plane below the known lens. The offset is relative to scene scale.
-  const actual=camera(pose), expected=camera(ref);
   const [x,y,z]=expected.position, [dx,,dz]=expected.rotation[2], len=Math.hypot(dx,dz);
   const direction={x:dx/len,z:dz/len};
-  const project=cameraProjector(actual,ref.width,ref.height);
-  const ideal=cameraProjector(expected,ref.width,ref.height);
-  const ray=p=>[p.x-ref.width/2,p.y-ref.height/2,ref.focal];
+  // Reference independently projected from the solve in raw coordinates.
+  // A sign or focal-length regression in the viewer must not affect truth.
+  const ideal=point=>{
+    const [u,v,z]=rotate(ref.rotation,subtract(nav([point.x,point.y,point.z]),ref.position));
+    if(z<.15) return null;
+    const x=ref.width/2+ref.focal*u/z,y=ref.height/2+ref.focal*v/z;
+    return {x,y,visible:x>=0 && y>=0 && x<ref.width && y<ref.height};
+  };
   for(const d of [.5,.75,1,1.5]) {
     const point={x:x+direction.x*d*baseline,y:y-.18*baseline,z:z+direction.z*d*baseline};
     const marker={point,direction};
@@ -95,8 +103,7 @@ for(const [i,original] of queries.entries()) {
     if(!b) continue;
     if(!a) {missedArrows++;continue;}
     for(let j=0;j<a.length;j++) {
-      const u=ray(a[j]),v=ray(b[j]);
-      arrows.push(Math.acos(Math.min(1,dot(u,v)/Math.hypot(...u)/Math.hypot(...v)))*180/Math.PI);
+      arrows.push(separation(rayAt(a[j]),rayAt(b[j])));
     }
   }
   stats.push([i,pose.inliers,pose.rms.toFixed(2),pose.focal.toFixed(1),quantile(angles,.5).toFixed(2),Math.max(...angles).toFixed(2)]);

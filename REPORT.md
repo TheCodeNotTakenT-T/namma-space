@@ -8,6 +8,8 @@ All changes are local, starting from `1053f9a`. No public site or cloud build ch
 
 **Which site to use.** Run the website stage with this viewer and the original job's solved cameras and images. A successful job reports a positive `ar_views` and includes `scene/ar.json` beside the updated `scene/scene.json`. Both Studio and the command-line build use this stage. The AR map must come from the same solve as the room. A viewer update alone can offer manual alignment using the visitor's last 3D position and heading. Copying a map from another reconstruction of the same room can put every label in the wrong place.
 
+On the Linux builder the resume command is `.venv/bin/python -m namma run --job /path/to/the/original/job --until site`. It checks previous stage records and may repeat work if inputs or settings changed. Use a copy of the job and keep any hand-edited venue file before regenerating the site. Existing public links still serve the old code. The non-ARCore camera path is the one I changed. WebXR still uses its old route mode.
+
 ## What changed in the camera
 
 The previous phone path had zero camera labels, zero floor arrows and one flat pointer gated by a route, Start and a compass reading. On a phone with only relative orientation that gate could stay closed. I cannot determine which condition failed on the realme.
@@ -22,13 +24,17 @@ The full 90-view classroom map took 726,045 bytes or 329,824 bytes zipped. `test
 
 I calibrated 90 frames at 3 fps from our 30-second classroom clip. All 90 registered, with 0.79 px mean reprojection error. I withheld views from the camera map and compared the browser code's projections with projections from those solved poses. Labels use test rays at two depths, arrows use the actual six corners of each floor chevron at four distances on a level test plane. Errors below are angles at the lens, in degrees. They exclude hidden frames. The previous viewer drew neither kind of marker, so there is no previous angular error to compare. The same reconstruction provided geometry and reference poses, so this tests image alignment, not the survey accuracy of a tag, floor or building.
 
-| Query | Shown | Label median / 90th / worst | Arrow median / 90th / worst |
+| Query | Shown | Upper and centre labels, median / 90th / worst | Arrow median / 90th / worst |
 | --- | --- | --- | --- |
 | Classroom, every eighth view repeated to test a stationary hold | 9/12 | 0.067 / 0.236 / 0.703 | 0.041 / 0.185 / 0.511 |
 | Same with 10% cut from each side and brighter pixels | 8/12 | 0.123 / 0.531 / 1.483 | 0.062 / 0.517 / 1.641 |
 | Nine four-frame walking sequences, no motion sensors | 21/36 | 0.106 / 0.347 / 1.833 | 0.058 / 0.273 / 1.856 |
+| Simulated portrait, stationary | 8/12 | 0.136 / 0.392 / 0.783 | 0.065 / 0.252 / 1.361 |
+| Simulated portrait, walking | 11/36 | 0.154 / 0.640 / 1.579 | 0.105 / 0.435 / 1.812 |
 | Public Room test, same stationary procedure | 37/39 | 0.075 / 0.267 / 0.784 | 0.052 / 0.208 / 0.622 |
 | Wrong room, public queries against classroom | 0/39 | no false fixes observed | none drawn |
+
+The replay calls the same projector used on screen. It compares those pixels with an independent projection from the reference cameras. The label column tests a row at image centre and one 15% of the frame height above it. Two extra rows below centre had worst-case errors of 1.884° on the classroom walk and 1.827° on the simulated portrait walk. These errors do not include the location error of an automatic tag. When a tag was placed on the wrong door during reconstruction the camera cannot repair that mistake.
 
 Initially the stationary matcher accepted all 12 classroom views, including one with 8.39° label error. I raised the minimum to 20 matching landmarks. In motion, the first tracker showed 23 frames but one lens estimate jumped 18% and the worst label missed by 6.08°. Rejecting lens changes above 7% and hiding on a missed fix without motion data cut this to 1.83°. In nine short sequences nine first frames must wait for agreement, leaving 21 of 27 subsequent frames shown. All 504 expected arrow vertices on those frames projected. This replay doesn't simulate real sensor timing, hand shake, changing lenses, a different day's light or walking between video frames.
 
@@ -42,7 +48,7 @@ On the three local scenes, 14 of 15 tagged places had a route from the entrance.
 
 `node viewer/scripts/ar-routes.mjs data/scene-library/common-room-366 data/scene-library/classroom-new-pipeline data/scene-library/classroom` rebuilt navigation from the collision meshes. At a test lens height of 1.08 m the first camera floor lookup found 79 of 114 samples. Trying plausible phone heights found all 114. Straight-line interpolation between route corners missed the mesh vertically by up to 15.5 cm. Each chevron now takes its centre height from that mesh. These are mesh coordinates, not measurements against the real floor. Test by searching for the table and approaching from the other side.
 
-With our classroom frame fed through a browser video stream I saw two test pins at 390 × 844, tapped one and saw a 4.4 m sign and yellow chevrons, also at 844 × 390. Search worked and Exit AR ended the video track. This used a fixed simulated orientation, a test path and no obstructions. It verifies the UI only. In a background preview throttled to one frame per second, the overlay without motion data can disappear before repaint. I kept the short timeout. The production build includes a 6.2 KB camera worker. The existing main bundle is still large.
+With our classroom frame fed through a browser video stream I saw two test pins at 390 × 844, tapped one and saw a 4.4 m sign and yellow chevrons, also at 844 × 390. Search worked and Exit AR ended the video track. This used a fixed simulated orientation, a test path and no obstructions. It verifies the UI only. In a background preview throttled to one frame per second, the overlay without motion data can disappear before repaint. I kept the short timeout.
 
 ## Getting into AR on a phone
 
@@ -62,6 +68,8 @@ Each command below is local. For the entire series, revert from the top of this 
 * `git revert 0c49816` removes camera projection and its tests.
 
 ## Studio
+
+Undo the camera status line with `git revert 31dfb2f`.
 
 * Previously, an older site, a site with automatic positioning and a site with manual alignment could all show the same walking information. Now the result tells you which one you have, immediately below the download. In four test jobs the new line distinguished a 90-view map, manual mode, a missing map record and a free-flight build. Only the first said “AR map included”. The download still comes first. Check that the number under the button matches the original build's reference-view count. This checks the saved build record, not a live phone.
 * Studio sample, 1280 × 720. Download moved from y = 2,352 to 305. On a clean start Connect moved from 545 to 244 and Find videos from 861 to 487. I selected two local dummy files in walk order. Build appeared only after selection. I did not start an install or connect cloud services. Check the first screen on the next ordinary session. Undo with `git revert 442357b`.
@@ -86,6 +94,12 @@ I replayed 300 real classroom frames at 10 Hz. At six points I simulated two sec
 * Common room. The table tennis table was the first thing I recognised. After walking and turning to face a door, I tried to find my way back. Both doors had distances. The table had 123 sightings and “No route”.
 * Studio. In a 1280 × 720 window the louder, earlier button was the one I was advised to skip. The sample was finished but the first thing I saw was setup. The download started 2,352 pixels down the page. I would have worried that I needed to reinstall something to get my result.
 * Capture. No phone or emulator image here, so I walked through the Compose screen content. The return guide gives me a place I can recognise. An alarm asks me to film “this part” again but I lose that moment when I stop. On a bad take the first action is destructive.
+
+## Verification limits
+
+* All 90 viewer tests passed with `node --test --test-concurrency=1` in `viewer`. The normal production build passed through the floor-routing changes. A later rebuild after the portrait and narrow-screen changes exhausted Windows virtual memory. A separate Vite check compiled the final source with a 196 MB Node heap by copying the prebuilt renderer and its three workers intact. I verified those files byte for byte, the entry script and the 6.66 KB AR worker reference. This check is under ignored `viewer/output/verified`. The usual production build remains unchanged. Rebuild from source on the Linux builder before using the site.
+* All three Studio tests passed on Windows with an empty module standing in for the unused Linux file-lock import. No locking, backup or online operation ran. The Linux rerun stalled when Windows could not start the WSL relay. The earlier screen checks ran against the local notebook with updates disabled. No install, cloud job, publication or phone installation took place.
+* My local preview test used the same camera map generator and matcher as the pipeline. I did not run a new full training job through deployment. The old preview pages on the web have neither this viewer nor these maps.
 
 ## What didn't work and what is still open
 

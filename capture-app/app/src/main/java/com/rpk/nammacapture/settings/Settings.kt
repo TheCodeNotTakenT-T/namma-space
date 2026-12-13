@@ -306,9 +306,8 @@ object Rules {
     const val SLANT_SECTORS_NEEDED = 6
     /** Pointing below eye level this long while eye level is unfinished: "Lift the phone to eye level". */
     const val LOW_PITCH_NUDGE_S = 6.0
-    /** After this many seconds with fewer steps than WALK_HINT_STEPS but a full turn: "Take a few steps". */
+    /** Earliest time to remind someone turning in place to walk. */
     const val WALK_HINT_AFTER_S = 60.0
-    const val WALK_HINT_STEPS = 8
     /** Once the room is covered: this long for a closer pass along doors, windows and furniture. */
     const val CLOSE_PASS_S = 40.0
     /** "Not filmed yet" hints start after this many seconds. */

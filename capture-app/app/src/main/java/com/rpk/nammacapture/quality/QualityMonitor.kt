@@ -72,6 +72,12 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     /** The walker picked a darker-but-possible Light setting (Dim room, Very dim, Manual): dimness is not a re-film. */
     @Volatile var dimChosen = false
     private var completeAt = Double.NaN
+    private var sideViews = false
+    private var side = SideMotion()
+    private var walk = SideMotion(horizontalOnly = false)
+    private var walkHintAt = Double.NaN
+    private var firstPassEnd = -1.0
+    private var clearTime = 0.0
     private var turnTarget = R.TARGET_TURN
     private var turnFast = R.FAST_TURN
     private var shakeLimit = R.SHAKE
@@ -135,7 +141,13 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         private set
 
     @Synchronized
-    fun start(startNanos: Long, hfovDeg: Double, warnBytes: Long, manualExposure: Boolean = false) {
+    fun start(startNanos: Long, hfovDeg: Double, warnBytes: Long, manualExposure: Boolean = false, sideViews: Boolean = false) {
+        this.sideViews = sideViews
+        side = SideMotion()
+        walk = SideMotion(horizontalOnly = false)
+        walkHintAt = Double.NaN
+        firstPassEnd = -1.0
+        clearTime = 0.0
         exposureLocked = manualExposure
         completeAt = Double.NaN
         turnedDeg = 0.0
@@ -274,7 +286,8 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         set(Issue.HEIGHT_BOBBING, (heightKnown && heightSpread > R.HEIGHT_BOB_M) ||
             (estimated && heightSpread > R.HEIGHT_EST_BOB_M) || mo.bounceMs2 > R.BOUNCE_MS2)
         set(Issue.DARK, m.luma < R.DARK_LUMA)
-        set(Issue.BRIGHT, m.clippedShare > R.CLIPPED)
+        set(Issue.BRIGHT, m.clippedShare > R.CLIPPED_PART)
+        set(Issue.BACKLIT, m.clippedShare > R.CLIPPED_PART && m.shadowShare >= .20)
 
         val bad = listOf(Issue.BLUR, Issue.FAST_TURN, Issue.LOW_DETAIL, Issue.LOW_OVERLAP, Issue.SHAKY, Issue.EXPOSURE_JUMP)
         val good = bad.none { flags.has(it) } && !sideways
@@ -291,6 +304,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         for (issue in Issue.entries) runs.getValue(issue).feed(t, flags.has(issue))
         totalTime += dt
         if (good) goodTime += dt
+        if (good && m.clippedShare <= R.CLIPPED_PART) clearTime += dt
         lumas += m.luma.toFloat()
         clips += m.clippedShare.toFloat()
 
@@ -299,7 +313,12 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         if (good && mo.orientationKnown && band >= 0) coverage[band * R.SECTORS + sector] += dt
         if (mo.gyroKnown) turnedDeg += turn * dt
         lowPitchRun = if (mo.orientationKnown && mo.pitchDeg < R.EYE_PITCH_LOW) lowPitchRun + dt else 0.0
-        if (completeAt.isNaN() && roomComplete()) completeAt = t
+        if (good) walk.add(t, m)
+        if (completeAt.isNaN() && roomComplete() && !returning) completeAt = t
+        if (!completeAt.isNaN() && !returning && t - completeAt < R.CLOSE_PASS_S) {
+            firstPassEnd = t
+            if (sideViews) side.add(t, m)
+        }
 
         // Doorway pause in progress, and the reminder to make one.
         doorways.lastOrNull()?.let { d ->
@@ -335,7 +354,8 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             backAtStartAt = t
         }
 
-        history.addLast(Sample(t, dt, m.luma, turn, flags, good, if (heightKnown || estimated) mo.heightM else Float.NaN))
+        history.addLast(Sample(t, dt, m.luma, turn, flags, good && m.clippedShare <= R.CLIPPED_PART,
+            if (heightKnown || estimated) mo.heightM else Float.NaN))
         while (history.isNotEmpty() && history.first().t < t - R.HEIGHT_WINDOW_S) history.removeFirst()
         publish(t, mo, sector, band, hz)
         val row = TimelineRow(
@@ -423,6 +443,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         pClipped += 0.2 * (m.clippedShare - pClipped)
         val coach = when {
             mo.orientationKnown && abs(mo.rollDeg) > R.SIDEWAYS -> Coach(CoachLevel.WARN, "Turn the phone sideways", "Film in landscape: the wider view overlaps more")
+            pClipped > R.CLIPPED_PART && m.shadowShare >= .20 -> Coach(CoachLevel.WARN, WalkGuide.LIGHT, WalkGuide.SETUP)
             pLuma < R.VERY_DARK_LUMA && !dimChosen -> Coach(CoachLevel.BAD, "Too dark to film", "Turn on more lights, or choose Light: Dim room")
             pLuma < R.VERY_DARK_LUMA -> Coach(CoachLevel.WARN, "Still very dark", "More light helps most; turn very slowly")
             pLuma < R.DARK_LUMA && !dimChosen -> Coach(CoachLevel.WARN, "Dim room", "More light, or Light: Dim room, gives cleaner frames")
@@ -456,7 +477,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         val last5 = history.filter { it.t >= t - 5.0 }
         val window = last5.sumOf { it.dt }
         val liveScore = if (window > 0) 100 * last5.filter { it.good }.sumOf { it.dt } / window else 100.0
-        val overall = if (totalTime > 0) 100 * goodTime / totalTime else 100.0
+        val overall = if (totalTime > 0) 100 * clearTime / totalTime else 100.0
         val door = doorways.lastOrNull()?.takeIf { !it.done && !it.expired }
         val alarm = if (Issue.LOCK_LOST in active) lockEvents.lastOrNull()?.second else null
         live = LiveState(
@@ -469,6 +490,8 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             turnTarget = turnTarget.toFloat(), turnFast = turnFast.toFloat(),
             heightM = mo.heightM, path = path.toFloatArray(), backAtStart = backAtStart,
             loopClosed = loopClosed, loopStrength = loopStrength,
+            passProgress = if (!returning && t - completeAt in 0.0..R.CLOSE_PASS_S)
+                ((t - completeAt) / R.CLOSE_PASS_S).toFloat() else null,
             doorwayHold = door?.let { (it.held / R.DOORWAY_HOLD_S).toFloat().coerceIn(0f, 1f) },
             doorways = doorways.size, analysisHz = hz, ready = true,
         )
@@ -492,34 +515,38 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         }
         if (door != null) return Coach(CoachLevel.INFO, "Doorway: hold here", "Look slowly into the next room")
         if (loopClosed && returning) return Coach(CoachLevel.GOOD, "Loop closed", "You can stop now")
-        if (returning) return Coach(CoachLevel.INFO, "Walk back to the start", "Line up with the faint starting view")
+        if (returning) return Coach(CoachLevel.INFO, WalkGuide.BACK, "Line up with the faint starting view")
         if (backAtStart && t - backAtStartAt < 5.0 && !loopClosed)
             return Coach(CoachLevel.GOOD, "Back near the start", "Face the way you started to close the loop")
         if (fileBytes > fileWarnBytes) return Coach(CoachLevel.INFO, "File nearly 4 GB", "Keep filming: a new file starts by itself")
-        if (t < reminderUntil) return Coach(CoachLevel.INFO, "At a doorway?", "Pause 2–3 s, look into the next room, tap Doorway")
-        if (t < 4) return Coach(CoachLevel.GOOD, "Recording", "Walk slowly along the walls at eye level")
+        if (t < reminderUntil) return Coach(CoachLevel.INFO, "At a doorway?", "Pause 2.5 s, look into the next room, tap Doorway")
+        if (t < 4) return Coach(CoachLevel.GOOD, WalkGuide.EYE, "Walk slowly along the walls at eye level")
         if (mo.turnDegS > turnTarget) return Coach(CoachLevel.INFO, "A little slower", "Aim for a quarter turn in ${quarterTurnS()} seconds")
         val (eye, floor, ceiling) = bandCounts()
-        if (!completeAt.isNaN() && !returning && t - completeAt < R.CLOSE_PASS_S)
-            return Coach(CoachLevel.INFO, CLOSE_PASS, "Pass doors, windows and furniture slowly, about 1.5 m away")
+        if (!completeAt.isNaN() && !returning && t - completeAt < R.CLOSE_PASS_S) {
+            if (sideViews) return if (side.seenAt < 0) Coach(CoachLevel.INFO, WalkGuide.SIDE, WalkGuide.ACROSS)
+                else Coach(CoachLevel.GOOD, WalkGuide.SEEN, "Show the same detail from the other side.")
+            return Coach(CoachLevel.INFO, CLOSE_PASS, WalkGuide.PASS)
+        }
         if (!completeAt.isNaN()) return if (loopClosed) Coach(CoachLevel.GOOD, "Room covered", "You can stop now")
-            else Coach(CoachLevel.GOOD, "Room covered", "Walk back to where you started, then stop")
+            else Coach(CoachLevel.GOOD, WalkGuide.BACK, "Face the way you started, then stop.")
         // The main pass is level: pointing down early on fills only the floor ring and "directions left" never moves
         // (R04 spent its first 4 minutes 30-40° down).
         if (eye < R.EYE_SECTORS_NEEDED && lowPitchRun > R.LOW_PITCH_NUDGE_S)
             return Coach(CoachLevel.WARN, "Lift the phone to eye level", "Film the walls level first; the floor pass comes after")
-        // Only once the pedometer chip has counted something: on the test phone it can stay at 0 through a whole walk
-        // (R09, 7:36), and a hint built on that would nag every take.
-        if (hwSteps > 0 && t > R.WALK_HINT_AFTER_S && hwSteps < R.WALK_HINT_STEPS && turnedDeg > 360)
-            return Coach(CoachLevel.INFO, "Take a few steps", "Walk along the walls: turning on the spot gives no depth")
-        if (t > R.DIRECTIONS_HINT_AFTER_S && eye < R.SECTORS) {
+        // A blank wall can also hide parallax. Give one short reminder, never a forced retake.
+        if (walk.seenAt < 0 && t > R.WALK_HINT_AFTER_S && turnedDeg > 360 && eye < R.EYE_SECTORS_NEEDED) {
+            if (walkHintAt.isNaN()) walkHintAt = t
+            if (t - walkHintAt < 5) return Coach(CoachLevel.INFO, WalkGuide.EYE, "Walk along the walls to show depth.")
+        }
+        if (t > R.DIRECTIONS_HINT_AFTER_S && eye < R.EYE_SECTORS_NEEDED) {
             directionHint(sector)?.let {
                 return Coach(CoachLevel.INFO, "Not filmed yet: $it", "${R.SECTORS - eye} of ${R.SECTORS} directions left at eye level")
             }
         }
         return when {
-            eye >= R.EYE_SECTORS_NEEDED && floor < R.SLANT_SECTORS_NEEDED -> Coach(CoachLevel.INFO, "Next: the floor at a slant", "Tilt down a little and turn a full circle")
-            eye >= R.EYE_SECTORS_NEEDED && ceiling < R.SLANT_SECTORS_NEEDED -> Coach(CoachLevel.INFO, "Next: the wall–ceiling line", "Tilt up slowly and turn a full circle")
+            eye >= R.EYE_SECTORS_NEEDED && floor < R.SLANT_SECTORS_NEEDED -> Coach(CoachLevel.INFO, WalkGuide.FLOOR, "Tilt down a little and turn slowly.")
+            eye >= R.EYE_SECTORS_NEEDED && ceiling < R.SLANT_SECTORS_NEEDED -> Coach(CoachLevel.INFO, WalkGuide.HIGH, "Tilt up a little and turn slowly.")
             else -> Coach(CoachLevel.GOOD, "Looking good", "Keep moving slowly and smoothly")
         }
     }
@@ -567,13 +594,15 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         val (eye, floor, ceiling) = bandCounts()
         val held = doorways.count { it.done }
         return listOf(
-            CheckItem("Every direction at eye level", eye >= R.EYE_SECTORS_NEEDED, "$eye/${R.SECTORS}"),
-            CheckItem("Floor at a slant", floor >= R.SLANT_SECTORS_NEEDED, "$floor/${R.SECTORS}"),
-            CheckItem("Wall–ceiling line", ceiling >= R.SLANT_SECTORS_NEEDED, "$ceiling/${R.SECTORS}"),
+            CheckItem(WalkGuide.EYE, eye >= R.EYE_SECTORS_NEEDED, "$eye/${R.SECTORS}"),
+            CheckItem(WalkGuide.FLOOR, floor >= R.SLANT_SECTORS_NEEDED, "$floor/${R.SECTORS}"),
+            CheckItem(WalkGuide.HIGH, ceiling >= R.SLANT_SECTORS_NEEDED, "$ceiling/${R.SECTORS}"),
+            if (sideViews) CheckItem(WalkGuide.SIDE, side.seenAt >= 0, if (side.seenAt >= 0) WalkGuide.SEEN else WalkGuide.MISSED)
+            else CheckItem(WalkGuide.CLOSE, firstPassEnd > completeAt, if (firstPassEnd > completeAt) "started" else "pending", optional = true),
         ) + (if (doorways.isEmpty()) emptyList() else listOf(
             CheckItem("Doorway pauses", held == doorways.size, "$held/${doorways.size}", optional = true),
         )) + listOf(
-            CheckItem("Back to the start", loopClosed, if (loopClosed) "closed" else if (backAtStart) "near" else "open"),
+            CheckItem(WalkGuide.BACK, loopClosed, if (loopClosed) "closed" else if (backAtStart) "near" else "open"),
         )
     }
 
@@ -595,8 +624,8 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             "Film again without leaving the app. If it happens again, this phone cannot hold its locks.",
             lockEvents.map { it.first to it.first },
         )
-        if (duration < R.MIN_SECONDS) findings += Finding(true, "Too short", "Only ${duration.roundToInt()} s", "Film each room for 2-5 minutes")
-        else if (duration < R.SHORT_SECONDS) findings += Finding(false, "Short clip", "Only ${duration.roundToInt()} s", "Film each room for 2-5 minutes")
+        if (duration < R.MIN_SECONDS) findings += Finding(true, "Too short", "Only ${duration.roundToInt()} s", "Film each room for 3–5 minutes")
+        else if (duration < R.SHORT_SECONDS) findings += Finding(false, "Short clip", "Only ${duration.roundToInt()} s", "Film each room for 3–5 minutes")
 
         fun stretchFinding(issue: Issue, list: List<Pair<Double, Double>>, refilmShare: Double, label: String) {
             if (list.isEmpty()) return
@@ -637,13 +666,14 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         else if (medianLuma < R.DARK_LUMA) findings += Finding(false, "Dim footage", "Median brightness ${medianLuma.roundToInt()}/255 (aim for 55 or more)", Issue.DARK.fix)
         val medianClip = clips.sorted().getOrNull(clips.size / 2)?.toDouble() ?: 0.0
         val clippedShare = if (clips.isEmpty()) 0.0 else clips.count { it > R.CLIPPED_PART }.toDouble() / clips.size
-        if (medianClip > R.CLIPPED) findings += Finding(false, "${(100 * medianClip).roundToInt()}% of a typical frame is pure white", "", Issue.BRIGHT.fix)
-        else if (clippedShare > R.CLIPPED_TAKE_SHARE) findings += Finding(false, "Washed-out highlights in ${(100 * clippedShare).roundToInt()}% of the take",
-            "A window or lamp came out pure white: the model has no detail there",
-            "Draw the curtains or light the dark side, and do the full turn of the light check")
-        // Camera notes not already shown with their control. "Too little light" is judged by the footage itself: a dark
-        // take already has its finding, and a take that came out bright enough (R01: 83/255) needs none.
-        cameraNotes.filterNot { it.startsWith("Too little light") }.forEach { findings += Finding(false, it, "", "") }
+        val backlit = stretches(Issue.BACKLIT)
+        if (backlit.isNotEmpty()) findings += Finding(false, WalkGuide.LIGHT, WalkGuide.SETUP, WalkGuide.EDGE, backlit)
+        else if (medianClip > R.CLIPPED || clippedShare > R.CLIPPED_TAKE_SHARE)
+            findings += Finding(false, "${WalkGuide.GLARE} in ${(100 * clippedShare).roundToInt()}% of the take",
+                WalkGuide.SETUP, WalkGuide.EDGE)
+        if (sideViews && side.seenAt < 0)
+            findings += Finding(false, WalkGuide.MISSED, WalkGuide.SIDE, WalkGuide.ACROSS)
+        cameraNotes.forEach { findings += Finding(false, it, "", "") }
         if (hasBarometer && duration > 30 && lowTime / d > R.LOW_SHARE_LIMIT) findings += Finding(
             false, "Below eye level for ${(100 * lowTime / d).roundToInt()}% of the take",
             "The virtual visitor walks at the height the phone was mostly held", Issue.LOW_TOO_LONG.fix,
@@ -660,7 +690,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             "Finish where you started, facing the same way: it corrects drift")
         val rushed = doorways.count { it.expired }
         if (rushed > 0) findings += Finding(false, "$rushed doorway${if (rushed > 1) "s" else ""} not paused at", "",
-            "Stop 2–3 s at each doorway and look slowly into the next room", doorways.filter { it.expired }.map { it.markedAt to it.markedAt })
+            "Stop 2.5 s at each doorway and look slowly into the next room", doorways.filter { it.expired }.map { it.markedAt to it.markedAt })
         val dropped = droppedTotal ?: droppedFrames
         val expected = duration * 30
         if (expected > 0 && dropped > 0.01 * expected) findings += Finding(false, "$dropped frames dropped",
@@ -674,6 +704,12 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             else -> Verdict.USABLE
         }
         val numbers = linkedMapOf<String, Any>(
+            "walk_motion_s" to walk.seenAt, "path_available" to (steps > 0),
+            "turn_limit_deg_s" to turnFast, "dim_chosen" to dimChosen,
+            "pass" to if (sideViews) WalkGuide.SIDE else WalkGuide.CLOSE,
+            "pass_start_s" to if (completeAt.isNaN()) -1.0 else completeAt,
+            "pass_end_s" to firstPassEnd, "side_seen_s" to side.seenAt,
+            "backlit_s" to r1(seconds(backlit)),
             "duration_s" to r1(duration), "usable_share" to r3(usable), "analysed_frames" to count,
             "analysis_hz" to r1(if (duration > 0) count / duration else 0.0), "analysis_slow_s" to r1(slowRateTime),
             "blur_s" to r1(seconds(blur)),
@@ -696,7 +732,8 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             "height_source" to (if (hasBarometer) "barometer" else "estimated from accelerometer (bobbing only)"),
             "dropped_frames" to dropped, "max_thermal_status" to maxThermal, "lock_events" to lockEvents.size,
         )
-        return Assessment(verdict, (100 * usable).roundToInt(), duration, findings.sortedByDescending { it.refilm }, checklist(), numbers)
+        val clear = if (totalTime > 0) clearTime / totalTime else 0.0
+        return Assessment(verdict, (100 * clear).roundToInt(), duration, findings.sortedByDescending { it.refilm }, checklist(), numbers)
     }
 
     /** Blurred stretches with the pipeline's centred window: below BLUR_REL of the +-5 s median for over BLUR_MIN_S. */
@@ -745,7 +782,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             if (list.size > 4) "  +${list.size - 4} more" else ""
 
     companion object {
-        const val CLOSE_PASS = "Now a closer pass"
+        const val CLOSE_PASS = WalkGuide.CLOSE
     }
 
     private fun log2(x: Double) = ln(x) / ln(2.0)

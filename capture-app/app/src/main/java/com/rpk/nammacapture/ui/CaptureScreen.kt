@@ -71,6 +71,7 @@ import com.rpk.nammacapture.quality.Coach
 import com.rpk.nammacapture.quality.CoachLevel
 import com.rpk.nammacapture.quality.Issue
 import com.rpk.nammacapture.quality.QualityMonitor
+import com.rpk.nammacapture.quality.WalkGuide
 import com.rpk.nammacapture.settings.Rules
 import com.rpk.nammacapture.settings.LightMode
 import com.rpk.nammacapture.quality.clock
@@ -101,8 +102,14 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
         }
     }
     // One buzz when the room is fully covered, so the walker knows without looking.
-    val covered = state.recording && (live.coach.title == QualityMonitor.CLOSE_PASS || live.coach.title == "Room covered")
-    LaunchedEffect(covered) { if (covered) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+    val covered = state.recording && live.coach.title in setOf(QualityMonitor.CLOSE_PASS, WalkGuide.SIDE, WalkGuide.SEEN, "Room covered")
+    var buzzed by remember(state.recording) { mutableStateOf(false) }
+    LaunchedEffect(covered) {
+        if (covered && !buzzed) {
+            buzzed = true
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
     val lightDone = state.lightCheck == LightCheck.AIM
     LaunchedEffect(lightDone) { if (lightDone) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     LaunchedEffect(live.alarm) {
@@ -194,6 +201,7 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
         }
 
         if (state.showSettings) SettingsSheet(
+            sideViews = state.sideViews, onSideViews = vm::setSideViews,
             plan = state.plan, resolution = state.resolution, supports4k = state.supports4k,
             debug = state.debug, note = state.settingsNote, onPlan = vm::setPlan, onResolution = vm::setResolution,
             onDebug = vm::toggleDebug, onClose = vm::closeSettings,
@@ -266,6 +274,7 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (state.recording && Issue.DARK in live.issues) Badge("Low light", Palette.Warn)
+                    if (state.sideViews) Badge(WalkGuide.SIDE, Palette.Accent)
                     if (state.recording && state.plan.mode != LightMode.NORMAL) Badge(state.plan.label, Palette.Accent)
                     if (!state.recording && !metering && !checking) Pill(onClick = vm::openSettings) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -307,7 +316,7 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                     } else Column {
                         CoverageDial(live.coverage, live.headingSector, live.band, size = 84.dp)
                         Spacer(Modifier.height(6.dp))
-                        Text(coverageLabel(live.coverage, live.band), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
+                        Text(coverageLabel(live.coverage), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
                             fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
@@ -351,6 +360,7 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                     metering -> meterProgress
                     checking -> (state.lightDirections.toFloat() / Rules.LIGHT_CHECK_DIRECTIONS).coerceIn(0f, 1f)
                     state.returning -> if (live.loopClosed) 1f else live.loopStrength
+                    state.recording -> live.passProgress
                     else -> null
                 }
                 CoachPill(coach, Modifier.widthIn(max = 560.dp), progress)

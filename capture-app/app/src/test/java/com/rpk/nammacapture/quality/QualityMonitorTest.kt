@@ -15,10 +15,11 @@ class QualityMonitorTest {
     private val start = 1_000_000_000L
 
     private fun frame(sharp: Double = 1000.0, corners: Int = 120, flowPx: Double = 3.0, luma: Double = 120.0,
-                      moving: Int = 0, clipped: Double = 0.0) = FrameMetrics(
+                      moving: Int = 0, clipped: Double = 0.0, shadow: Double = 0.0, spread: Double = 0.0) = FrameMetrics(
         timestampNs = 0, dtSec = 1.0 / hz, sharpness = sharp, flowFrac = flowPx / 320, flowPx = flowPx,
         movingBlocks = moving, blockCount = 480, corners = corners, trackedShare = 0.9, luma = luma, clippedShare = clipped,
         small = ByteArray(0), smallWidth = 320, smallHeight = 180, keypoints = FloatArray(0),
+        shadowShare = shadow, spreadX = spread, shiftX = flowPx,
     )
 
     private fun motion(turn: Float = 10f, pitch: Float = 0f, roll: Float = 0f) =
@@ -293,13 +294,51 @@ class QualityMonitorTest {
         t = q.run(t, 1.0, m = { motion(turn = 5f) })
         assertEquals(QualityMonitor.CLOSE_PASS, q.live.coach.title)
         q.run(t, Rules.CLOSE_PASS_S + 2, m = { motion(turn = 5f) })
-        assertEquals("Room covered", q.live.coach.title)
+        assertEquals(WalkGuide.BACK, q.live.coach.title)
+    }
+
+    @Test fun optionalPassReplacesTheLastFortySeconds() {
+        assertEquals("Desk_take2", WalkGuide.clipName("Desk_SideViews_take2", false))
+        assertEquals("Desk_take2_SideViews", WalkGuide.clipName("Desk_SideViews_take2", true))
+        for (walk in listOf(true, false)) {
+            val q = monitor()
+            q.start(start, 70.0, Long.MAX_VALUE, sideViews = true)
+            var t = 0.0
+            for (pitch in listOf(0f, -30f, 30f)) for (k in 0 until 12)
+                t = q.run(t, 0.8, f = { frame(spread = if (pitch == 0f) 2.0 else 0.0) }, m = {
+                    MotionSnapshot(yawDeg = k * 30f + 15f, turnDegS = 5f, pitchDeg = pitch,
+                        orientationKnown = true, gyroKnown = true)
+                })
+            assertEquals(WalkGuide.SIDE, q.live.coach.title)
+            t = q.run(t, 4.0, f = { frame(spread = if (walk) 2.0 else 0.0) }, m = { motion(turn = 5f) })
+            assertEquals(if (walk) WalkGuide.SEEN else WalkGuide.SIDE, q.live.coach.title)
+            assertTrue(q.live.passProgress!! in 0f..1f)
+            t = q.run(t, 40.0, m = { motion(turn = 5f) })
+            assertEquals(WalkGuide.BACK, q.live.coach.title)
+            assertNull(q.live.passProgress)
+            val a = q.finish(start + (t * 1e9).toLong())
+            val span = a.numbers["pass_end_s"] as Double - (a.numbers["pass_start_s"] as Double)
+            assertEquals(40.0, span, .1)
+            assertEquals(false, a.numbers["path_available"])
+            assertTrue((a.numbers["walk_motion_s"] as Double) > 0)
+            assertEquals(!walk, a.findings.any { it.title == WalkGuide.MISSED && !it.refilm })
+        }
+    }
+
+    @Test fun contrastGuidanceMatchesTake() {
+        val q = monitor()
+        val t = q.run(0.0, 30.0, f = { frame(clipped = .04, shadow = .2) })
+        assertEquals(WalkGuide.EDGE, q.live.coach.fix)
+        assertTrue(q.finish(start + (t * 1e9).toLong()).findings.any { it.title == WalkGuide.LIGHT })
     }
 
     @Test
     fun aSilentStepChipDoesNotNag() {
         val q = monitor()
-        q.run(0.0, 70.0, m = { MotionSnapshot(turnDegS = 8f, orientationKnown = true, gyroKnown = true, hwStepsAvailable = true, hwSteps = 0) })
-        assertFalse(q.live.coach.title == "Take a few steps")
+        val spin = { MotionSnapshot(turnDegS = 8f, orientationKnown = true, gyroKnown = true, hwStepsAvailable = true, hwSteps = 0) }
+        q.run(0.0, 62.0, m = spin)
+        assertEquals(WalkGuide.EYE, q.live.coach.title)
+        q.run(62.0, 8.0, m = spin)
+        assertFalse(q.live.coach.title == WalkGuide.EYE)
     }
 }

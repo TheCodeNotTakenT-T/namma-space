@@ -22,7 +22,8 @@ enum class Issue(val title: String, val fix: String, val priority: Int, val wind
     HEIGHT_BOBBING("Phone moving up and down", "Hold it at a steady height while you walk", 50),
     LOW_TOO_LONG("Low pass is long enough", "Back to eye level for the main pass", 45),
     DARK("Too dark", "Turn the lights on", 40),
-    BRIGHT("Window or sunlight in view", "Turn away from it or draw the curtains", 38),
+    BACKLIT(WalkGuide.LIGHT, WalkGuide.EDGE, 44),
+    BRIGHT(WalkGuide.GLARE, WalkGuide.EDGE, 38),
     DROPPED_FRAMES("Phone is dropping frames", "Close other apps", 35),
 }
 
@@ -68,6 +69,7 @@ data class LiveState(
     val loopStrength: Float = 0f,
     /** 0..1 progress of the doorway pause in progress, or null. */
     val doorwayHold: Float? = null,
+    val passProgress: Float? = null,
     val doorways: Int = 0,
     val analysisHz: Double = 0.0,
     /** True when the phone has no barometer and height is only estimated from the accelerometer. */

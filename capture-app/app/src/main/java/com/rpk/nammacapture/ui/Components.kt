@@ -52,7 +52,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import com.rpk.nammacapture.quality.WalkGuide
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -180,18 +181,16 @@ fun Badge(text: String, color: Color) {
 }
 
 /** Which pass the walker is on and how much of it is left, from the coverage rings. */
-fun coverageLabel(coverage: FloatArray, band: Int): String {
+fun coverageLabel(coverage: FloatArray): String {
     fun left(b: Int) = Rules.SECTORS - (0 until Rules.SECTORS).count { coverage[b * Rules.SECTORS + it] >= 1f }
     val eye = left(Rules.BAND_EYE) - (Rules.SECTORS - Rules.EYE_SECTORS_NEEDED)
     val floor = left(Rules.BAND_FLOOR) - (Rules.SECTORS - Rules.SLANT_SECTORS_NEEDED)
     val ceiling = left(Rules.BAND_CEILING) - (Rules.SECTORS - Rules.SLANT_SECTORS_NEEDED)
     return when {
-        eye <= 0 && floor <= 0 && ceiling <= 0 -> "All passes filmed"
-        band == Rules.BAND_FLOOR && floor > 0 -> "Floor: $floor more"
-        band == Rules.BAND_CEILING && ceiling > 0 -> "Ceiling line: $ceiling more"
-        eye > 0 -> "Eye level: $eye more"
-        floor > 0 -> "Next: floor pass"
-        else -> "Next: ceiling line"
+        eye > 0 -> "${WalkGuide.EYE} · $eye more"
+        floor > 0 -> "${WalkGuide.FLOOR} · $floor more"
+        ceiling > 0 -> "${WalkGuide.HIGH} · $ceiling more"
+        else -> "Three angles covered"
     }
 }
 
@@ -220,14 +219,14 @@ fun CoachPill(coach: Coach, modifier: Modifier = Modifier, progress: Float? = nu
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AnimatedContent(coach, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "coachText") { c ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-                Spacer(Modifier.width(10.dp))
-                Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                if (c.fix.isNotEmpty()) {
-                    Text("  ·  ", color = Color.White.copy(alpha = 0.4f), fontSize = 14.sp)
-                    Text(c.fix, color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                    Spacer(Modifier.width(10.dp))
+                    Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
+                if (c.fix.isNotEmpty()) Text(c.fix, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
+                    lineHeight = 17.sp, textAlign = TextAlign.Center, maxLines = 3)
             }
         }
         if (progress != null) {
@@ -424,7 +423,7 @@ fun DebugOverlay(r: TimelineRow, modifier: Modifier = Modifier) {
         "height $height  bounce ${f(r.bounceMs2.toDouble(), 1)}",
         "bright ${f(r.luma, 0)}  white ${f(100 * r.whiteShare, 1)}%  moving ${r.movingBlocks}/${r.blockCount}",
         "$shutter  ISO ${r.iso}  focus $focus",
-        "dropped ${r.droppedFrames}  steps ${r.steps}",
+        "dropped ${r.droppedFrames}  steps " + if (r.steps > 0) r.steps.toString() else "unavailable",
         "warn " + (r.warnings.joinToString(" ") { it.name.lowercase() }.ifEmpty { "–" }),
     )
     Column(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(horizontal = 8.dp, vertical = 6.dp)) {

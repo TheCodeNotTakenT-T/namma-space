@@ -25,6 +25,7 @@ import com.rpk.nammacapture.camera.RoomLight
 import com.rpk.nammacapture.settings.CaptureSpec
 import com.rpk.nammacapture.settings.ExposurePlan
 import com.rpk.nammacapture.settings.LightMode
+import com.rpk.nammacapture.quality.WalkGuide
 import com.rpk.nammacapture.settings.MANUAL_ISOS
 import com.rpk.nammacapture.settings.ManualShutter
 import com.rpk.nammacapture.settings.Resolution
@@ -82,6 +83,7 @@ data class UiState(
     val lock: LockInfo? = null,
     val live: LiveState = LiveState(),
     val clipName: String = "R01_Room",
+    val sideViews: Boolean = false,
     val bytes: Long = 0,
     val part: Int = 1,
     val freeMinutes: Long = 0,
@@ -230,6 +232,10 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
 
     fun closeSettings() = _state.update { it.copy(showSettings = false) }
 
+    fun setSideViews(enabled: Boolean) {
+        if (!busy()) _state.update { it.copy(sideViews = enabled) }
+    }
+
     fun setPlan(plan: ExposurePlan) {
         if (busy()) return
         controller.plan = plan
@@ -331,7 +337,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     private fun beginMetering() {
         val s = _state.value
         if (s.recording || s.starting || s.camera == null) return
-        clip = sanitize(s.clipName)
+        clip = WalkGuide.clipName(sanitize(s.clipName), s.sideViews)
         analyzer.reset()
         loopRef = null
         lastLoopCheck = 0.0
@@ -368,7 +374,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     fun skipRecovery() = monitor.skipRecovery()
 
     fun newCapture() = _state.update {
-        it.copy(outcome = null, clipName = suggestedClip(), returning = false, ghost = null, freeMinutes = freeMinutes(), freeBytes = freeBytes(), lock = null)
+        it.copy(outcome = null, clipName = suggestedClip(), sideViews = false, returning = false, ghost = null, freeMinutes = freeMinutes(), freeBytes = freeBytes(), lock = null)
     }
 
     fun keepAndRefilm() = _state.update { state ->
@@ -429,7 +435,8 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         recordStartNs = startNanos
         timeline = runCatching { TimelineWriter(getApplication(), SharedFiles.folder(clip), clip) }.getOrNull()
         val s = _state.value
-        monitor.start(startNanos, (s.camera?.hfovDeg ?: 70f).toDouble(), spec.warnFileBytes, s.lock?.manualExposure == true)
+        monitor.start(startNanos, (s.camera?.hfovDeg ?: 70f).toDouble(), spec.warnFileBytes,
+            s.lock?.manualExposure == true, s.sideViews)
         _state.update { it.copy(meteringSince = 0L) }
         _state.update { it.copy(starting = false, recording = true) }
     }
@@ -543,7 +550,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
 
     private fun freeMinutes(): Long = freeBytes() / spec.bytesPerSecond / 60
 
-    /** Camera notes that are not already shown next to their control on the verdict screen (darkness, flicker). */
+    /** Camera notes that are not already shown next to their control on the verdict screen (flicker). */
     private fun extraCameraNotes(): List<String> {
         val lock = _state.value.lock ?: return emptyList()
         val shown = lock.controls.mapNotNull { it.note }.toSet()

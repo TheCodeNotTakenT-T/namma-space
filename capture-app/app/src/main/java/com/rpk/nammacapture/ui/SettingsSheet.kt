@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rpk.nammacapture.settings.ExposurePlan
 import com.rpk.nammacapture.settings.LightMode
+import com.rpk.nammacapture.quality.WalkGuide
 import com.rpk.nammacapture.settings.MANUAL_ISOS
 import com.rpk.nammacapture.settings.ManualShutter
 import com.rpk.nammacapture.settings.Resolution
@@ -47,6 +48,8 @@ import com.rpk.nammacapture.ui.theme.Palette
  */
 @Composable
 fun SettingsSheet(
+    sideViews: Boolean,
+    onSideViews: (Boolean) -> Unit,
     plan: ExposurePlan,
     resolution: Resolution,
     supports4k: Boolean,
@@ -66,6 +69,10 @@ fun SettingsSheet(
                 .clickable(enabled = false) {}.padding(horizontal = 22.dp, vertical = 18.dp),
         ) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Section("Last 40 seconds before returning")
+                Option(WalkGuide.CLOSE, WalkGuide.PASS, !sideViews, "Default") { onSideViews(false) }
+                Option(WalkGuide.SIDE, WalkGuide.ACROSS, sideViews, "Trial") { onSideViews(true) }
+                Text(WalkGuide.SETUP, color = Palette.Muted, fontSize = 12.sp)
                 Section("Light")
                 Text("Fixed for the whole take. Every option is safe under room lights.", color = Palette.Muted, fontSize = 12.sp)
                 LightMode.entries.forEach { mode ->

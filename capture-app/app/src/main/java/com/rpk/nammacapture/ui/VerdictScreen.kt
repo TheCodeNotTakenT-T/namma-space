@@ -86,7 +86,7 @@ fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture
                 Text(a.findings.firstOrNull { it.refilm }?.title ?: a.verdict.subtitle, color = Palette.Muted, fontSize = 15.sp)
                 Spacer(Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                    Stat("${a.score}%", "stable footage", Palette.score(a.score))
+                    Stat("${a.score}%", "clear footage", Palette.score(a.score))
                     Stat(clock(a.durationSec), "length", Palette.Text)
                     Stat("%.2f GB".format(outcome.files.sumOf { it.bytes } / 1e9), files(outcome), Palette.Text)
                 }

@@ -125,6 +125,11 @@ fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture
             item { ChecklistRows(a.checklist) }
             if (controls.isNotEmpty()) {
                 item { Spacer(Modifier.height(6.dp)); Heading("Camera") }
+                if ("peak_white_pct" in a.numbers) item {
+                    Text("Up to ${a.numbers["peak_white_pct"]}% white in one frame\n" +
+                        "${a.numbers["dim_frames_pct"]}% of checked frames were dim",
+                        color = Palette.Text, fontSize = 13.sp)
+                }
                 items(controls) { ControlRow(it) }
             }
             item { Spacer(Modifier.height(6.dp)); Heading("Saved on this phone") }

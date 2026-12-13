@@ -780,6 +780,11 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             "height_source" to (if (hasBarometer) "barometer" else "estimated from accelerometer (bobbing only)"),
             "dropped_frames" to dropped, "max_thermal_status" to maxThermal, "lock_events" to lockEvents.size,
         )
+        // Separate the worst single frame from the duration of a problem. Neither is a preview prediction.
+        if (clips.isNotEmpty()) {
+            numbers["peak_white_pct"] = r3(100.0 * clips.max())
+            numbers["dim_frames_pct"] = r1(100.0 * lumas.count { it < R.DARK_LUMA } / lumas.size)
+        }
         val clear = if (totalTime > 0) clearTime / totalTime else 0.0
         return Assessment(verdict, (100 * clear).roundToInt(), duration, findings.sortedByDescending { it.refilm }, checklist(), numbers)
     }

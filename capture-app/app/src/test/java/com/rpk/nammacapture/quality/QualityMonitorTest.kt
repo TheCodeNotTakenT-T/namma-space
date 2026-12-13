@@ -293,9 +293,22 @@ class QualityMonitorTest {
         }
         val clear = take(.025)
         assertEquals(clear.findings.toString(), Verdict.USABLE, clear.verdict)
+        assertEquals(2.5, clear.numbers["peak_white_pct"])
         val clipped = take(.09)
         assertEquals(Verdict.WEAK_SPOTS, clipped.verdict)
+        assertEquals(9.0, clipped.numbers["peak_white_pct"])
         assertTrue(clipped.findings.any { it.title.startsWith("Washed-out highlights") })
+    }
+
+    @Test fun verdictKeepsTheWorstViewAndCountsOnlyRecordedDimFrames() {
+        val q = monitor()
+        var t = q.run(0.0, 1.0, f = { frame(luma = 41.0) })
+        t = q.run(t, 3.0, f = { frame(luma = Rules.DARK_LUMA, clipped = .02222) })
+        t = q.run(t, 1.0, f = { frame(clipped = .0251) })
+        val a = q.finish(start + (t * 1e9).toLong())
+        assertEquals(2.51, a.numbers["peak_white_pct"])
+        assertEquals(20.0, a.numbers["dim_frames_pct"])
+        assertFalse("peak_white_pct" in monitor().finish(start).numbers)
     }
 
     @Test

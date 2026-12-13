@@ -1,5 +1,9 @@
 # Camera start on codex/camera-start
 
+**Further checks on 3, 5 and 6.** All four synthetic rooms now run through the same 25°/s gyroless sweep and confirmation as the app, with the difficult views last. A fourth window, already clipped across one sixth of the preview, held the simulated result to 2.22% white at ISO 1231. Dark detail was only 41/255 in that case. There is no promise of a simultaneous lift in every room.
+
+A test caught “Looking good” on the first backlit frame, before a sustained warning took effect. The same frame now prompts “Bright window, dark detail” and “Keep the window at the edge.” Each automatic bypass now explicitly says “No check” with the cause and action. All 72 tests passed including the single-line width checks. Revert this follow-up commit to undo the extra coverage and immediate glare cue.
+
 **8 · A record of the light check.** The old CSV had eight general fields. JSON only counted directions when there was a room exposure. Both now use the same eight extra fields, under `light_check` in the report. They include mode, measured and total headings, the measured sector mask, shutter time in nanoseconds, ISO, app or camera control and the reason for skipping. A blank skip reason means a full check. Unknown exposure readings are null in JSON and blank in CSV. The camera readback takes precedence when present. For app control with no readback the chosen settings are recorded. The timeline remains the place to check changes while filming.
 
 Three unit tests cover all six skip reasons, a full 12/12 result, two measured directions, missing metadata, names with commas and quotes, and keeping earlier eight-column rows. The verdict flags a failed report or log save. Check both files in Downloads on the phone after a Normal take and a Manual take. Revert the light logging commit to restore the old format before collecting new clips.

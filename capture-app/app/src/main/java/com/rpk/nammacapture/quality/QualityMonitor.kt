@@ -504,9 +504,13 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         val door = doorways.lastOrNull()?.takeIf { !it.done && !it.expired }
         val alarm = if (Issue.LOCK_LOST in active) lockEvents.lastOrNull()?.second else null
         val instruction = coach(active, t, door, sector, mo)
+        // A first poorly lit frame can arrive before the sustained warning or score reacts.
+        val latest = history.last().flags
         val message = when {
             instruction.level != CoachLevel.GOOD -> instruction
-            history.last().flags.has(Issue.DARK) -> lowLight()
+            latest.has(Issue.BACKLIT) -> Coach(CoachLevel.WARN, WalkGuide.LIGHT, WalkGuide.EDGE)
+            latest.has(Issue.DARK) -> lowLight()
+            latest.has(Issue.BRIGHT) -> Coach(CoachLevel.WARN, WalkGuide.GLARE, WalkGuide.EDGE)
             liveScore.roundToInt() < R.QUALITY_GOOD && instruction.title == "Looking good" ->
                 Coach(CoachLevel.WARN, "Steady the phone", "Move slowly with edges in view.")
             liveScore.roundToInt() < R.QUALITY_GOOD -> instruction.copy(level = CoachLevel.INFO)

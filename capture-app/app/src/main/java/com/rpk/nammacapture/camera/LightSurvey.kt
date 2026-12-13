@@ -12,10 +12,10 @@ enum class Phase { IDLE, WAIT, TURN, READY, METERING }
 
 enum class SkipReason(val cue: String) {
     MANUAL("Manual skips check. Aim first."),
-    CAMERA_AUTO("Auto only. Aim into the room."),
-    NO_HEADING("No heading. Aim into the room."),
-    NO_METER("No meter. Aim into the room."),
-    NO_PREVIEW("No frames. Cancel and retry."),
+    CAMERA_AUTO("No check · auto only. Aim first."),
+    NO_HEADING("No check · no heading. Aim first."),
+    NO_METER("No check · no meter. Aim first."),
+    NO_PREVIEW("No check · no frames. Aim first."),
     USER("Check skipped. Aim first."),
 }
 

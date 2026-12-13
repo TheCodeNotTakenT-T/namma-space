@@ -223,6 +223,15 @@ class QualityMonitorTest {
         assertTrue(a.findings.any { it.refilm && it.title == "Too dark to build well" })
     }
 
+    @Test fun noPraiseWhileEnteringGlareEvenBeforeTheSustainedWarning() {
+        val q = monitor()
+        val t = q.run(0.0, 9.0, m = { motion(turn = 4f) })
+        assertEquals("Looking good", q.live.coach.title)
+        q.run(t, 0.1, f = { frame(clipped = 0.12, shadow = 0.3) }, m = { motion(turn = 4f) })
+        assertEquals(WalkGuide.LIGHT, q.live.coach.title)
+        assertEquals(WalkGuide.EDGE, q.live.coach.fix)
+    }
+
     @Test fun recentPoorQualityCannotGetPraiseDuringRecovery() {
         val q = monitor()
         var t = q.run(0.0, 9.0, m = { motion(turn = 4f) })

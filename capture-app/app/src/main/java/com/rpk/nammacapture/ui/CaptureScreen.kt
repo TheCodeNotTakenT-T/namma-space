@@ -142,8 +142,7 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
             Text("Close the loop first?", color = Palette.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Walk back to where you started and face the same way. The starting view shows faintly to line up with: " +
-                    "returning lets the reconstruction correct its drift.",
+                "Walk back and line up with the faint start view.",
                 color = Palette.Muted, fontSize = 14.sp,
             )
             Spacer(Modifier.height(16.dp))
@@ -272,7 +271,7 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Tune, "Settings", tint = Color.White, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (compact) state.plan.mode.label else "${state.resolution.label} · ${state.plan.label}",
+                        Text(if (compact || manual) state.plan.mode.label else "${state.resolution.label} · ${state.plan.label}",
                             color = if (manual) Palette.Warn else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }

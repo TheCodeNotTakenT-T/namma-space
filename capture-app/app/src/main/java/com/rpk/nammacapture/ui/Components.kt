@@ -165,7 +165,7 @@ fun LockSummary(controls: List<Control>, exposure: String) {
     }
 }
 
-/** A small coloured badge for a lasting condition (low light) that should not take over the coaching line. */
+/** A small badge for the selected light mode or pass. Corrections belong in the coach. */
 @Composable
 fun Badge(text: String, color: Color) {
     Row(

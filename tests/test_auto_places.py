@@ -126,6 +126,21 @@ def main():
             assert result.returncode == 0 and result.stdout.strip() == "3", result.stderr
             print("viewer validation: ok")
 
+        # A model load or inference failure retains the three suggestions for
+        # local review, without leaking unchecked names into the website.
+        from unittest.mock import patch
+        for failure in (OSError("no weights"), MemoryError("out of memory")):
+            with patch("namma.place_check.Verifier") as model:
+                if isinstance(failure, OSError):
+                    model.side_effect = failure
+                else:
+                    model.return_value.side_effect = failure
+                failed, paths = places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=mesh_ray)
+                assert failed["places"] == 0 and failed["warnings"] and "error" not in failed, failed
+                assert not json.loads(paths[0].read_text())["pois"]
+                review = json.loads((root / "places" / "review.json").read_text())
+                assert sum(g["reason"] == "verification unavailable" for g in review) == len(names)
+
         # Turned off: an empty venue, nothing detected
         cfg.places.enabled = False
         metrics3, _ = places.run(ws, cfg, detector=detector, frames=frames, mesh_ray=mesh_ray)

@@ -398,9 +398,9 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None, verif
         # pins need verification. No second pass through the entire recording.
         del detector
         if chosen and verifier is not False:
-            from namma.place_check import Verifier, review as verify_names
-            ws.status(stage="places", message="Checking place names against close views", progress=None)
             try:
+                from namma.place_check import Verifier, review as verify_names
+                ws.status(stage="places", message="Checking place names against close views", progress=None)
                 chosen, reasons, evidence = verify_names(chosen, frames, verifier or Verifier())
             except Exception as error:
                 ws.log(f"WARNING places: verification failed ({type(error).__name__})")

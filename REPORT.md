@@ -1,5 +1,9 @@
 # Field tests on codex/field-test
 
+**2 · Cost and fallback.** Local RTX 3050, cached weights, the project’s pinned Transformers 4.44.2 and Tokenizers 0.19.1. I timed just the extra stage including loading a new model, cropping, scoring and checking geometry, synchronising CUDA on both sides. Compared with skipping it, Kitchen added 42.33 s (40.85 s loading), Bonsai 10.86 s (10.31 s loading in the same process), and development Room with 14 candidates 35.77 s (33.71 s loading in a fresh process). Budget roughly 35–45 seconds for a fresh process on this laptop. Peak additional live GPU allocations were 953–959 MiB. Process resident memory rose by 765–890 MiB at peak, sampled every 20 ms. CPU and GPU figures are separate. The one-time 813 MB weight download, CUDA driver overhead and molab timing are outside this measurement. No extra load for zero candidates.
+
+Import, model load and inference failures leave unchecked suggestions in `places/review.json`, issue a warning and allow the website to build without automatic pins. Both missing-weights and out-of-memory fault injections wrote valid empty venues and retained all three local suggestions. No Python exception handler can recover if the host itself kills the process. Check the places stage and its warning on the next fresh build. Revert this commit to undo the extended failure handling and tests.
+
 **1 · Held-out result.** Code frozen in `5f9f7c2`, visual key in `cb5d2ee`, then scored without retuning. These counts are unique right names / wrong names / extra copies of the same object.
 
 | Public data | Before | After |

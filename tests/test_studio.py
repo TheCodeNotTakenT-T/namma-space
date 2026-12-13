@@ -13,6 +13,19 @@ from namma.workspace import write_json
 
 
 class StudioTest(unittest.TestCase):
+    @patch("namma.studio.driver.MAX_VIDEO_BYTES", 4_000_000_000)
+    def test_size_warning_at_discovery(self):
+        files = [{"name": "ok", "bytes": 4_000_000_000}, {"name": "<big>", "bytes": 4_000_000_001}]
+        html = studio.footage("", "", files, ["tick1", "tick2"], "", None)
+        self.assertEqual(html.count("Over the 4 GB limit"), 1)
+        self.assertLess(html.index("&lt;big&gt;"), html.index("Over the 4 GB limit"))
+        self.assertTrue(studio.selection_problem(files, [True, True]))
+        self.assertTrue(studio.selection_problem(files, [False, False]))
+        self.assertFalse(studio.selection_problem(files, [True, False]))
+        with patch("namma.studio.driver.MAX_VIDEO_BYTES", 5_000_000_000):
+            self.assertFalse(studio.selection_problem(files, [True, True]))
+            self.assertNotIn("limit per video", studio.walk(files, ["", ""]))
+
     @patch("namma.studio.session.running", return_value=False)
     def test_result_distinguishes_camera_maps_from_walkable_floors(self, _running):
         with tempfile.TemporaryDirectory() as folder:

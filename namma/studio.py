@@ -11,7 +11,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from namma import publish, session
+from namma import driver, publish, session
 from namma.config import Config
 from namma.pipeline import SECTIONS
 from namma.workspace import STAGES, read_json
@@ -314,6 +314,19 @@ def engine(setup, drive, button=""):
         f'<div class="ns-row">{button}</div></div></details>')
 
 
+def oversized(video):
+    return int(video.get("bytes") or 0) > driver.MAX_VIDEO_BYTES
+
+
+def selection_problem(videos, picks):
+    chosen = [v for v, tick in zip(videos, picks) if tick]
+    if not chosen:
+        return "Choose at least one video in step 02."
+    if any(map(oversized, chosen)):
+        return "Replace or untick the oversized videos in step 02."
+    return ""
+
+
 def walk(videos, checks):
     """Videos as stops on the walk, in the order they are joined (file name order)."""
     if not videos:
@@ -322,8 +335,13 @@ def walk(videos, checks):
     for k, (video, check) in enumerate(zip(videos, checks), 1):
         join = ('<div class="ns-join">starts the walk</div>' if k == 1 else
                 f'<div class="ns-join">must begin where {esc(videos[k - 2]["name"])} ended</div>')
+        warning = ""
+        if oversized(video):
+            warning = notice(f'Over the {driver.MAX_VIDEO_BYTES / 1e9:g} GB limit per video. '
+                             'Export at a lower bitrate or split in walking order, then find videos again. '
+                             'Untick only if the walk still connects.', bad=True)
         items.append(f'<li><span class="ns-stop">{k}</span><div><div class="ns-file">{esc(video["name"])}</div>'
-                     f'<div class="ns-meta">{size(video["bytes"])}</div>{join}</div><div>{check}</div></li>')
+                     f'<div class="ns-meta">{size(video["bytes"])}</div>{warning}{join}</div><div>{check}</div></li>')
     return f'<ol class="ns-walk">{"".join(items)}</ol>'
 
 

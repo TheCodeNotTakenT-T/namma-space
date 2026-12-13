@@ -312,7 +312,8 @@ def _(Path, folder, mo, videos):
 
 @app.cell(hide_code=True)
 def _(find, folder, mo, picks, problem, studio, title, videos):
-    mo.Html(studio.section(2, "Choose footage", "done" if videos else "active",
+    _ready = not studio.selection_problem(videos, picks.value)
+    mo.Html(studio.section(2, "Choose footage", "done" if _ready else "active",
                            studio.footage(folder.text, find.text, videos, [p.text for p in picks], title.text, problem)))
     return
 
@@ -329,11 +330,11 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(build, cf_remember, cf_token, get_web, mo, overrides, ppisp, studio, videos):
-    _body = studio.build_head(build.text if videos else "", ppisp.text, overrides.text, cf_token.text,
+def _(build, cf_remember, cf_token, get_web, mo, overrides, picks, ppisp, studio, videos):
+    _blocked = studio.selection_problem(videos, picks.value)
+    _body = studio.build_head("" if _blocked else build.text, ppisp.text, overrides.text, cf_token.text,
                               cf_remember.text, get_web())
-    mo.Html(studio.section(3, "Build", "active" if videos else "todo", _body,
-                           note="" if videos else "Choose footage to unlock the build"))
+    mo.Html(studio.section(3, "Build", "todo" if _blocked else "active", _body, note=_blocked))
     return
 
 
@@ -378,13 +379,13 @@ def _(BACKUPS, JOBS, REPO, os, session, subprocess, sys):
 
 @app.cell(hide_code=True)
 def _(BACKUPS, REPO, build, cf_token, json, mo, overrides, picks, ppisp, publish, session, set_launch, start_driver,
-      title, videos):
+      studio, title, videos):
     mo.stop(not build.value)
     _chosen = [v["path"] for v, _ticked in zip(videos, picks.value) if _ticked]
     _local = bool(_chosen) and _chosen[0].startswith("/")
     _problems = []
-    if not _chosen:
-        _problems.append("Find your videos (step 02) and keep at least one ticked.")
+    if _blocked := studio.selection_problem(videos, picks.value):
+        _problems.append(_blocked)
     if session.setup_state(REPO)["state"] not in ("ready", "running"):
         _problems.append("Install the engine (step 01) first.")
     if not _local and not session.drive_connected():

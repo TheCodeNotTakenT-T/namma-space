@@ -149,7 +149,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   /** Follow the active route in AR, starting from where the walker stands and the way it faces. */
   function startAR() {
     const player = walk.player();
-    if (!player || !runtime || (!active && arMode !== 'sensor')) return;
+    if (!player || !runtime) return;
     setGuiding(false);
     const points = active ? walk.navigation().route(player.point, active.target) ?? active.points : [];
     // In another room: AR leads to the door, which is as far as this room's model goes.
@@ -184,7 +184,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       toast('Camera access requires HTTPS or localhost. Open a secure link on your phone.', 'error');
       return;
     }
-    if (mode === 'sensor') {
+    if (mode) {
       if (runtime) startAR();
       else toast('Open a space with a walking entrance to use camera directions.', 'error');
       return;
@@ -218,7 +218,6 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       if (!minimap.isOpen()) minimap.toggleSize();
       toast('Tap the spot you want to go to on the map.');
     } }, 'Pick a spot on the map'));
-    if (mode) parts.push(h('p', { class: 'wf-ar-sheet-tip' }, 'Stand where the 3D view shows you and face the same way: that first moment ties the model to the real room.'));
     arSheet.replaceChildren(...parts);
     arSheet.hidden = false;
   }

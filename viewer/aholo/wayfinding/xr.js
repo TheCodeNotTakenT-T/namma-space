@@ -1,0 +1,138 @@
+import * as THREE from 'three';
+import {createXRAnchor,xrSample} from '../../src/xr-anchor.js';
+import {anchorFrames,rotateYaw} from '../../src/ar-guide.js';
+import {visualUpdates} from './xr-image.js';
+
+// Labels, controls and search live in the DOM overlay. Only the actual
+// world-space markers are drawn in the immersive framebuffer.
+function world(scene) {
+  const signal = 0xffd400;
+  const reticle = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: signal }));
+  reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+  const chevronShape = new THREE.Shape([new THREE.Vector2(-0.16, -0.1), new THREE.Vector2(0, 0.08), new THREE.Vector2(0.16, -0.1),
+      new THREE.Vector2(0.16, -0.02), new THREE.Vector2(0, 0.16), new THREE.Vector2(-0.16, -0.02)]);
+  const chevronGeometry = new THREE.ShapeGeometry(chevronShape).rotateX(-Math.PI / 2);   // points along -z after rotation
+  chevronGeometry.rotateY(Math.PI); // now along +z, yaw 0
+  const chevronMaterial = new THREE.MeshBasicMaterial({ color: signal, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false });
+  const chevrons = Array.from({ length: 16 }, () => {
+    const mesh = new THREE.Mesh(chevronGeometry, chevronMaterial); mesh.visible = false; scene.add(mesh); return mesh;
+  });
+  const beacon = new THREE.Group();
+    beacon.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 16).translate(0, 1.1, 0), new THREE.MeshBasicMaterial({ color: signal, transparent: true, opacity: 0.75 })));
+    beacon.add(new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: signal, side: THREE.DoubleSide })));
+  beacon.visible=false; scene.add(beacon);
+  return {reticle,paint(frames,route) {
+    beacon.visible=!!route?.beacon;
+    if(beacon.visible) beacon.position.copy(frames.toAR(route.beacon));
+    chevrons.forEach((mesh,i)=>{
+      const marker=route?.markers[i];
+      mesh.visible=!!marker;
+      if(!marker) return;
+      mesh.position.copy(frames.toAR(marker.point));
+      mesh.position.y+=.035;
+      const d=rotateYaw(marker.direction,frames.turn);
+      mesh.rotation.set(0,Math.atan2(d.x,d.z),0);
+    });
+  }};
+}
+
+export function startXR({root,route,draw,report,align,close,fallback}) {
+  const anchor=createXRAnchor();
+  const scene=new THREE.Scene(), layer=world(scene);
+  const camera=new THREE.PerspectiveCamera(70,1,.02,100);
+  let session,renderer,updates,hits,reference,ended=false,manual=false;
+  let started, latest=null, floor=null;
+  function reset() {
+    anchor.reset();updates?.invalidate();manual=false;floor=latest=null;
+    layer.reticle.visible=false;
+    layer.paint(null,null);
+    draw(performance.now(),null);
+  }
+  function dispose() {
+    if(ended) return;
+    ended=true;
+    session?.removeEventListener('end',close);
+    session?.removeEventListener('visibilitychange',reset);
+    reference?.removeEventListener('reset',reset);
+    renderer?.setAnimationLoop(null);
+    try { hits?.cancel(); } catch { /* already ended */ }
+    updates?.dispose();
+    scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    renderer?.dispose();
+    session?.end().catch(()=>{});
+  }
+  align.onclick=()=>{
+    if(manual) {reset();return;}
+    if(!floor || !latest || performance.now()-latest.time>250) return;
+    const {position:[x,,z],rotation:[,,[dx,,dz]]}=latest.sample;
+    if(Math.hypot(dx,dz)<.28) return;
+    anchor.manual(anchorFrames({nav:route.startNav,navYaw:route.startYaw,ar:{x,y:floor.y,z},arYaw:Math.atan2(dx,dz)}));
+    manual=true;layer.reticle.visible=false;
+  };
+
+  function tick(_,frame) {
+    if(ended || !frame) return;
+    const now=performance.now(),elapsed=now-started;
+    const tracked=frame.getViewerPose(reference);
+    const view=tracked?.views[0];
+    if(!view || tracked.emulatedPosition || session.visibilityState==='hidden') {
+      reset();report('Tracking paused','Hold still facing a detailed surface.');renderer.render(scene,camera);return;
+    }
+    const sample=xrSample(view);
+    latest={sample,time:now};
+    updates.sample(view,sample,now);
+    const located=anchor.current(sample,now);
+    let routeLayer=null;
+    layer.reticle.visible=false;
+    if(located) {
+      manual=!!located.pose.manual;
+      report(manual?'Manual estimate':located.confident?'Visual match':'Tracking only',
+        manual?'Approximate arrows. Reset if they drift.':located.confident?'':'Face a detailed part of the room to check alignment.',
+        manual?'Reset':null);
+      routeLayer=draw(now,located.pose);
+    } else {
+      draw(now,null);
+      const pose=hits && frame.getHitTestResults(hits)[0]?.getPose(reference);
+      floor=pose?.transform.position;
+      const offer=updates.failed || elapsed>6500;
+      if(offer && pose) {
+        layer.reticle.visible=true;
+        layer.reticle.matrix.fromArray(pose.transform.matrix);
+      }
+      report(offer?'No match yet':'Finding your position',offer?
+        'For manual placement, stand at the 3D starting point, face the same way and aim at the floor.':
+        'Face furniture or a doorway. Hold still for a moment.',offer && floor?'Place':null);
+    }
+    layer.paint(located?.frames,routeLayer);
+    renderer.render(scene,camera);
+  }
+
+  async function run() {
+    const active=await navigator.xr.requestSession('immersive-ar',{
+      requiredFeatures:['dom-overlay'],optionalFeatures:['camera-access','hit-test'],domOverlay:{root},
+    });
+    if(ended) {await active.end();return;}
+    session=active;
+    session.addEventListener('end',close);
+    session.addEventListener('visibilitychange',reset);
+    renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+    renderer.xr.enabled=true;
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    if(ended) return;
+    reference=renderer.xr.getReferenceSpace();
+    reference.addEventListener('reset',reset);
+    updates=visualUpdates(renderer,route.walk,route.map,anchor);
+    started=performance.now();
+    renderer.setAnimationLoop(tick);
+    // A visual match already locates the model floor. Never block it on a plane.
+    try {
+      const space=await session.requestReferenceSpace('viewer');
+      const source=await session.requestHitTestSource({space});
+      if(ended) source.cancel(); else hits=source;
+    } catch { /* hit testing is optional */ }
+  }
+  report('True AR','Starting camera…');
+  run().catch(()=>{if(!ended) fallback();});
+  return dispose;
+}

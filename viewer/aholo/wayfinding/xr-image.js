@@ -24,8 +24,8 @@ export function imageReader(renderer) {
         quad.material.uniforms.image.value=texture;
         renderer.setRenderTarget(target);
         renderer.render(quad,camera);
-        renderer.readRenderTargetPixels(target,0,0,width,height,rgba);
-        return rgba;
+        // Submit the copy in-frame, but keep drawing while the GPU finishes.
+        return renderer.readRenderTargetPixelsAsync(target,0,0,width,height,rgba);
       } finally {
         quad.material.uniforms.image.value=null;
         renderer.setRenderTarget(old);
@@ -60,11 +60,13 @@ export function visualUpdates(renderer,walk,map,anchor) {
         const texture=renderer.xr.getCameraTexture(view.camera);
         if(!texture?.sourceTexture) return;
         reader??=imageReader(renderer);
-        const rgba=reader.read(texture,sample);
+        const result=reader.read(texture,sample);
         const {width,height,focal,cx,cy,aspect}=sample;
         last=time;
         pending={time,sample};
-        worker.postMessage({rgba,width,height,lens:{focal,cx,cy,aspect}},[rgba.buffer]);
+        result.then(rgba=>{
+          if(pending && !failed) worker.postMessage({rgba,width,height,lens:{focal,cx,cy,aspect}},[rgba.buffer]);
+        }).catch(unavailable);
       } catch { unavailable(); }
     },
     get lastImage(){return last;},

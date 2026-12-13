@@ -5,10 +5,13 @@ import {createStepCounter, turnTo, yawOf} from '../../src/ar-guide.js';
 import {pathLength, pointAt} from '../../src/route.js';
 import {h, formatDistance, icon} from './dom.js';
 import './camera-ar.css';
+import {startXR} from './xr.js';
+import {inNavigation} from '../../src/xr-anchor.js';
 
 const label = (element, text) => { if (element.textContent !== text) element.textContent = text; };
 
-export function cameraAR(root, route, close) {
+export function cameraAR(root, route, close, fallback=null) {
+  const xr=Boolean(fallback);
   const {walk,entries,search,map}=route;
   const navigation=walk.navigation(), eyeHeight=walk.eyeHeight();
   const tracker=createTracker({...route,eyeHeight,navigation});
@@ -29,7 +32,8 @@ export function cameraAR(root, route, close) {
   const pins=h('div',{class:'cam-pins'});
   const header=h('header',{},h('div',{class:'cam-search'},h('span',{html:icon('search',18)}),input,leave),results,sign);
   const footer=h('footer',{},h('div',{},status,note),align);
-  layer.append(video,canvas,pins,header,footer);
+  if(!xr) layer.append(video,canvas);
+  layer.append(pins,header,footer);
   root.append(layer);
 
   let done=false, stream, worker, frame, sensor=null, latestSensor=0, sample=null, ready=false;
@@ -50,10 +54,11 @@ export function cameraAR(root, route, close) {
     lastRoute=-Infinity; path=destination=null;
   }
   function select(entry) {
+    if(!entry) return;
     choose({id:entry.place.id,name:entry.place.name,point:entry.target?.point});
   }
   function find() {
-    const matches=search.search(input.value,{limit:30});
+    const matches=search.search(input.value,{limit:30}).filter(({entry})=>entries.has(entry.id));
     results.replaceChildren(...matches.map(({entry})=>h('button',{type:'button',onclick:()=>select(entries.get(entry.id))},
       h('span',{html:icon(entry.category,18)}),entry.name)));
     if(!matches.length) results.append(h('p',{},input.value?'No matching places':'No places tagged yet'));
@@ -74,6 +79,16 @@ export function cameraAR(root, route, close) {
   layer.addEventListener('pointerdown',event=>{
     if(!header.contains(event.target)) { input.blur(); results.hidden=true; sign.hidden=!goal; }
   });
+
+  if(xr) {
+    const report=(title,hint,action)=>{
+      label(status,title);label(note,hint);
+      align.hidden=!action;
+      if(action) label(align,action);
+    };
+    const stop=startXR({root,route,draw,report,align,close,fallback});
+    return ()=>{done=true;stop();layer.remove();};
+  }
 
   // Relative deviceorientation is enough. Never switch between north and
   // relative frames halfway through a walk.
@@ -106,8 +121,7 @@ export function cameraAR(root, route, close) {
         const at=sample;
         sample=null;
         if (!at || at.invalid || document.hidden) return;
-        const pose=data.pose && performance.now()-at.time<=1100 && {...data.pose,...at,position:walk.toNav(data.pose.position).toArray(),
-          rotation:data.pose.rotation.map(walk.axisToNav)};
+        const pose=data.pose && performance.now()-at.time<=1100 && {...inNavigation(data.pose,walk),...at};
         if(tracker.observe(pose)) manual=false;
         // The next animation frame can be later than a sensor-free
         // fix's lifetime on a busy phone. Present the fresh pose now.
@@ -199,6 +213,12 @@ export function cameraAR(root, route, close) {
     const blocked=arrived && entry && walk.occluded(entry.raw,.25,origin);
     label(instruction,arrived?(blocked?'Nearby · view blocked':'Near destination'):cue);
     label(distance,goal.name+(arrived?'':` · ${formatDistance(remaining)}`));
+    if(xr) {
+      const target=destination??goal.point;
+      const beacon=target && !blocked && !walk.occluded(entry?.raw??walk.toRaw(target),.25,origin)
+        ? {x:entry?.nav.x??target.x,y:target.y,z:entry?.nav.z??target.z} : null;
+      return {beacon:pose.estimated && !pose.manual?null:beacon,markers:arrived?[]:markers};
+    }
     if(arrived) return;
     let drawn=0;
     for(const marker of markers) {
@@ -236,11 +256,12 @@ export function cameraAR(root, route, close) {
     draw(now);
   }
 
-  function draw(now) {
-    const pose=tracker.current(currentSensor(),now);
-    context.clearRect(0,0,width,height);
+  function draw(now,pose=tracker.current(currentSensor(),now)) {
+    if(xr) {width=layer.clientWidth;height=layer.clientHeight;}
+    else context.clearRect(0,0,width,height);
     if(!pose) {
       pins.hidden=true;
+      if(xr) {sign.hidden=true;lastRoute=-Infinity;destination=null;return;}
       if(manual) manual=false;
       align.hidden=!currentSensor() || (visual && now-started<6000);
       label(align,'Match view');
@@ -255,18 +276,21 @@ export function cameraAR(root, route, close) {
       }
       return;
     }
-    pins.hidden=false;
+    pins.hidden=!!(pose.estimated || pose.manual);
+    if(!xr) {
     align.hidden=!manual;
     label(align,'Reset');
     label(status,pose.manual?'Manual estimate':pose.estimated?'Position estimated':'Visual match');
     label(note,pose.manual?'Based on your last 3D view. Reset if labels drift.':pose.estimated?'Hold still to check your position.':
       goal?'':!entries.size?'No places tagged yet.':'Tap a label or search for directions.');
+    }
     const [x,y,z]=pose.position, eye={x,y,z};
     const project=cameraProjector(pose,width,height), origin=walk.toRaw(eye);
     if(results.hidden) {
       sign.hidden=!goal;
-      drawRoute(pose,project,eye,origin,now);
-      drawPins(pose,project,origin);
+      const routeLayer=drawRoute(pose,project,eye,origin,now);
+      if(!pins.hidden) drawPins(pose,project,origin);
+      return routeLayer;
     } else pins.hidden=true;
   }
 

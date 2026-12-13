@@ -130,6 +130,13 @@ export function createEffects({ getSplat, walk, dirty }) {
     },
     /** Draw only what lies inside a wall-aligned box (from `roomBox`); null draws everything again. */
     setBox(next) { box = next; push(); },
+    /** Every effect off at once, for a room just entered. */
+    reset() {
+      tweens.clear(); box = null;
+      now.reveal.radius = now.ceiling = FAR;
+      now.pulse.radius = -FAR; now.pulse.strength = now.focus.amount = 0;
+      push();
+    },
     /** Advance running effects. Returns true while anything is animating. */
     frame(seconds) {
       if (!tweens.size) return false;

@@ -1,4 +1,4 @@
-import { init, NavMeshQuery, getNavMeshPositionsAndIndices } from 'recast-navigation';
+import { init, NavMeshQuery, getNavMeshPositionsAndIndices, exportNavMesh, importNavMesh } from 'recast-navigation';
 import { generateSoloNavMesh } from 'recast-navigation/generators';
 import { Vector3 } from 'three';
 
@@ -149,11 +149,26 @@ export function fillFloor(positions, indices, {cell = 0.1, close = 1.25} = {}) {
   return patched > 0;
 }
 
+/** A navigation as bytes, to hand it to another thread, and back. */
+export const packNavigation = navigation => exportNavMesh(navigation.mesh);
+export async function unpackNavigation(bytes) {
+  await init();
+  return new Navigation(importNavMesh(bytes).navMesh);
+}
+
 export class Navigation {
   constructor(mesh) { this.mesh = mesh; this.query = new NavMeshQuery(mesh); }
   nearest(point) {
     const r = this.query.findClosestPoint(point, { halfExtents: { x: 0.4, y: 0.35, z: 0.4 } });
     return r.success && r.polyRef && new Vector3().copy(r.point).distanceTo(point) < 0.45 ? r : null;
+  }
+  /** Walkable floor inside a box around a point: {point, polyRef}, or null. */
+  floorNear(centre, halfExtents) {
+    const r = this.query.findClosestPoint(centre, { halfExtents });
+    // Detour takes every polygon whose own box touches the search box, so check the point it found.
+    if (!r.success || !r.polyRef || Math.abs(r.point.x - centre.x) > halfExtents.x || Math.abs(r.point.z - centre.z) > halfExtents.z ||
+      Math.abs(r.point.y - centre.y) > halfExtents.y) return null;
+    return { point: new Vector3().copy(r.point), polyRef: r.polyRef };
   }
   route(start, end) {
     const target = this.nearest(end);
@@ -174,6 +189,22 @@ export class Navigation {
       if (r.success && r.polyRef) return { point: new Vector3().copy(r.point), polyRef: r.polyRef };
     }
     return null;
+  }
+  /**
+   * As `target`, but a spot that can be walked to from `from`: a large table top is a walkable patch of its own, and a place
+   * tagged on it would otherwise be "reached" up there. Falls back to `target` when nothing around can be reached.
+   */
+  reachableTarget(point, from) {
+    const nearest = this.target(point);
+    if (!nearest || this.route(from, nearest.point)) return nearest;
+    const step = 0.2, reach = 3.5, n = Math.round(reach / step), cells = [];
+    for (let i = -n; i <= n; i++) for (let k = -n; k <= n; k++) if (Math.hypot(i, k) <= n) cells.push([i * step, k * step]);
+    cells.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+    for (const [x, z] of cells) {
+      const floor = this.floorNear({ x: point.x + x, y: point.y - 1, z: point.z + z }, { x: step / 2, y: 2, z: step / 2 });
+      if (floor && this.route(from, floor.point)) return floor;
+    }
+    return nearest;
   }
   /** Route from a walkable start to a tagged place. Returns the path points, or null when unreachable. */
   routeTo(start, place) {

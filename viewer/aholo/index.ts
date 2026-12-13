@@ -7,6 +7,7 @@ import {
     Color,
     SplatLoader,
     SplatUtils,
+    Events,
     ToneMapping,
 } from '@manycore/aholo-viewer';
 import { CameraControl } from './camera-control.js';
@@ -59,6 +60,7 @@ let currentCentroid = new Vector3(0, 0, 0);
 let currentBoundingDim = 2.0;
 // Up to 200,000 splat centres (x, y, z triples), kept to work out where the walls are.
 let splatSample: Float32Array | null = null;
+let currentMeasures: any = null;
 let needsRender = true;
 let currentBgColor = new Color(0.043, 0.059, 0.09); // #0b0f17
 let baseSpeed = 0.5;
@@ -190,7 +192,7 @@ function resetCameraView() {
 }
 
 // A room is tens of megabytes: show how much has arrived so a slow connection does not look frozen.
-async function downloadWithProgress(response: Response, expected: number, before = 0): Promise<ArrayBuffer> {
+async function downloadWithProgress(response: Response, onProgress: (received: number) => void): Promise<ArrayBuffer> {
     const reader = response.body?.getReader();
     if (!reader) return response.arrayBuffer();
     const chunks: Uint8Array[] = [];
@@ -200,14 +202,75 @@ async function downloadWithProgress(response: Response, expected: number, before
         if (done) break;
         chunks.push(value);
         received += value.length;
-        loadingSubtitle.textContent = `Downloading ${((before + received) / 1e6).toFixed(1)} of ${(expected / 1e6).toFixed(1)} MB`;
-        setLoadingProgress((before + received) / expected * 0.85);
+        onProgress(received);
     }
     const bytes = new Uint8Array(received);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-    loadingSubtitle.textContent = 'Checking the download';
     return bytes.buffer;
+}
+
+/** Download a room's splat file (in parts when it was split for hosting) and check it against the manifest. */
+async function downloadRoomSplat(source: string, displayName: string, pairing: any, onProgress: (received: number) => void = () => {}) {
+    const urls = pairing.splatParts
+        ? Array.from({length: pairing.splatParts}, (_, i) => `${source}.${String(i).padStart(3, '0')}`) : [source];
+    const pieces: Uint8Array[] = [];
+    let received = 0;
+    for (const url of urls) {
+        const response = await fetch(url);
+        if (!response.ok) throw Error('Room visual file is unavailable.');
+        const piece = new Uint8Array(await downloadWithProgress(response, now => onProgress(received + now)));
+        pieces.push(piece);
+        received += piece.byteLength;
+    }
+    const bytes = pieces.length === 1 ? pieces[0] : new Uint8Array(received);
+    if (pieces.length > 1) { let offset = 0; for (const piece of pieces) { bytes.set(piece, offset); offset += piece.byteLength; } }
+    if (bytes.byteLength !== pairing.splatBytes) throw Error('Room visual file is incomplete.');
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+    if (digest !== pairing.splatHash) throw Error('Room visual file changed. Re-import the matching result.');
+    return new File([bytes], displayName);
+}
+
+/** What the viewer needs to know about a splat besides drawing it: its extent and a sample of its centres. */
+function measureSplat(data: any) {
+    const count = data.counts;
+    const centers = new Float32Array(count * 3);
+    data.fillCenters(centers);
+
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    let sumX = 0, sumY = 0, sumZ = 0;
+
+    for (let i = 0; i < count; i++) {
+        const x = centers[i * 3];
+        const y = centers[i * 3 + 1];
+        const z = centers[i * 3 + 2];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        sumX += x; sumY += y; sumZ += z;
+    }
+
+    const stride = Math.max(1, Math.ceil(count / 200000));
+    const sample = new Float32Array(Math.floor(count / stride) * 3);
+    for (let i = 0, j = 0; j + 2 < sample.length; i += stride, j += 3) { sample[j] = centers[i * 3]; sample[j + 1] = centers[i * 3 + 1]; sample[j + 2] = centers[i * 3 + 2]; }
+    return {count, sample, centroid: new Vector3(sumX / count, sumY / count, sumZ / count),
+        size: Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 2.0};
+}
+
+function useMeasures({count, sample, centroid, size}: ReturnType<typeof measureSplat>) {
+    splatCountEl.textContent = `(${count.toLocaleString()} splats)`;
+    infoSplats.textContent = count.toLocaleString();
+    splatSample = sample;
+    currentCentroid = centroid;
+    currentBoundingDim = size;
+    baseSpeed = Math.max(0.1, size * 0.15);
+}
+
+function freeSplat(splat: any) {
+    viewer.getScene().remove(splat);
+    if (typeof splat.freeAllGpuResourceOwned === 'function') splat.freeAllGpuResourceOwned();
+    else if (typeof splat.freeGPU === 'function') splat.freeGPU();
 }
 
 async function loadSplatSource(source: string | File, displayName: string, fileSizeStr: string, pairing: any = null) {
@@ -219,23 +282,12 @@ async function loadSplatSource(source: string | File, displayName: string, fileS
     try {
         let input = source;
         if (typeof source === 'string' && pairing?.splatHash) {
-            const urls = pairing.splatParts
-                ? Array.from({length: pairing.splatParts}, (_, i) => `${source}.${String(i).padStart(3, '0')}`) : [source];
-            const pieces: Uint8Array[] = [];
-            let received = 0;
-            for (const url of urls) {
-                const response = await fetch(url);
-                if (!response.ok) throw Error('Room visual file is unavailable.');
-                const piece = new Uint8Array(await downloadWithProgress(response, pairing.splatBytes, received));
-                pieces.push(piece);
-                received += piece.byteLength;
-            }
-            const bytes = pieces.length === 1 ? pieces[0] : new Uint8Array(received);
-            if (pieces.length > 1) { let offset = 0; for (const piece of pieces) { bytes.set(piece, offset); offset += piece.byteLength; } }
-            if (bytes.byteLength !== pairing.splatBytes) throw Error('Room visual file is incomplete.');
-            const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
-            if (digest !== pairing.splatHash) throw Error('Room visual file changed. Re-import the matching result.');
-            input = new File([bytes], displayName);
+            const expected = pairing.splatBytes;
+            input = await downloadRoomSplat(source, displayName, pairing, received => {
+                loadingSubtitle.textContent = received < expected
+                    ? `Downloading ${(received / 1e6).toFixed(1)} of ${(expected / 1e6).toFixed(1)} MB` : 'Checking the download';
+                setLoadingProgress(received / expected * 0.85);
+            });
         }
         let fileType = SplatLoader.SplatFileType.PLY;
         const nameLower = displayName.toLowerCase();
@@ -257,12 +309,7 @@ async function loadSplatSource(source: string | File, displayName: string, fileS
 
         // Remove old splat if exists
         if (currentSplat) {
-            viewer.getScene().remove(currentSplat);
-            if (typeof currentSplat.freeAllGpuResourceOwned === 'function') {
-                currentSplat.freeAllGpuResourceOwned();
-            } else if (typeof currentSplat.freeGPU === 'function') {
-                currentSplat.freeGPU();
-            }
+            freeSplat(currentSplat);
             currentSplat = null;
         }
 
@@ -271,39 +318,10 @@ async function loadSplatSource(source: string | File, displayName: string, fileS
         currentSplat = splat;
         walkingTools?.setSource(pairing || null);
 
-        // Compute centroid & bounding box
-        const count = data.counts;
-        splatCountEl.textContent = `(${count.toLocaleString()} splats)`;
-        infoSplats.textContent = count.toLocaleString();
+        const measures = measureSplat(data), count = measures.count;
+        useMeasures(measures);
+        currentMeasures = measures;
         infoFormat.textContent = fileType === SplatLoader.SplatFileType.PLY ? 'PLY (3D Gaussian Splat)' : '3DGS Format';
-
-        const centers = new Float32Array(count * 3);
-        data.fillCenters(centers);
-
-        let minX = Infinity, minY = Infinity, minZ = Infinity;
-        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-        let sumX = 0, sumY = 0, sumZ = 0;
-
-        for (let i = 0; i < count; i++) {
-            const x = centers[i * 3];
-            const y = centers[i * 3 + 1];
-            const z = centers[i * 3 + 2];
-            if (x < minX) minX = x; if (x > maxX) maxX = x;
-            if (y < minY) minY = y; if (y > maxY) maxY = y;
-            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-            sumX += x; sumY += y; sumZ += z;
-        }
-
-        const stride = Math.max(1, Math.ceil(count / 200000));
-        splatSample = new Float32Array(Math.floor(count / stride) * 3);
-        for (let i = 0, j = 0; j + 2 < splatSample.length; i += stride, j += 3) { splatSample[j] = centers[i * 3]; splatSample[j + 1] = centers[i * 3 + 1]; splatSample[j + 2] = centers[i * 3 + 2]; }
-        currentCentroid = new Vector3(sumX / count, sumY / count, sumZ / count);
-        const sizeX = maxX - minX;
-        const sizeY = maxY - minY;
-        const sizeZ = maxZ - minZ;
-        currentBoundingDim = Math.max(sizeX, sizeY, sizeZ) || 2.0;
-
-        baseSpeed = Math.max(0.1, currentBoundingDim * 0.15);
         control.moveSpeed = baseSpeed * Number(rangeSpeed.value);
 
         resetCameraView();
@@ -614,7 +632,8 @@ function setupUI() {
 }
 
 // Bootstrap
-async function loadRoomManifest(url: URL, {library = false} = {}) {
+/** Read and check a room's manifest: what to download, how to walk it and where its places are. */
+async function readRoomManifest(url: URL, {library = false} = {}) {
     if (url.origin !== location.origin) throw Error('Room manifest must be hosted with this viewer.');
     const response = await fetch(url);
     if (!response.ok) throw Error('Room manifest is unavailable.');
@@ -623,18 +642,24 @@ async function loadRoomManifest(url: URL, {library = false} = {}) {
          collisionUrl: new URL(manifest.collision.file, url).href,
          collisionHash: manifest.collision.sha256, initialView: manifest.initialView,
          walkingSetup: manifest.walkingSetup};
-    await loadSplatSource(new URL(manifest.splat.file, url).href, manifest.title + '.spz',
-        (manifest.splat.bytes / 1024 / 1024).toFixed(1) + ' MB', pairing);
     // Places and zones travel with the scene as venue.json. The local scene library always answers for it
     // (and accepts saves); a packaged site lists it in the manifest when it exists, and a published one
     // accepts saves made with its edit key.
     const venueUrl = library || manifest.venue ? new URL('venue.json', url).href : undefined;
-    await wayfinding.setScene({identity: sceneIdentity(pairing), title: manifest.title, venueUrl,
+    const scene = {identity: sceneIdentity(pairing), title: manifest.title, venueUrl,
         saveUrl: library || editKey ? venueUrl : undefined, saveKey: library ? undefined : editKey ?? undefined,
-        drafts: studioAllowed});
+        drafts: studioAllowed};
+    return {pairing, scene, splatUrl: new URL(manifest.splat.file, url).href, fileName: manifest.title + '.spz',
+        fileSize: (manifest.splat.bytes / 1024 / 1024).toFixed(1) + ' MB'};
+}
+
+async function loadRoomManifest(url: URL, options = {}) {
+    const room = await readRoomManifest(url, options);
+    await loadSplatSource(room.splatUrl, room.fileName, room.fileSize, room.pairing);
+    await wayfinding.setScene(room.scene);
     // A scene with a saved walking setup opens straight into the walk: no setup panel, no extra click.
     if (walkingTools.hasSavedSetup()) {
-        updateLoadingState(true, manifest.title, 'Working out where you can walk');
+        updateLoadingState(true, room.scene.title, 'Working out where you can walk');
         setLoadingProgress(0.98);
         try {
             await walkingTools.resumeSaved();
@@ -646,6 +671,73 @@ async function loadRoomManifest(url: URL, {library = false} = {}) {
     }
     // Without a saved walking setup the setup tools are needed; with one, the wayfinding view has taken over.
     document.getElementById('app')?.classList.remove('wf-boot');
+    return room;
+}
+
+// ---- Building mode: walking through linked doors into other rooms. ?scene=<id>&building=1 for the scene library while
+// developing, ?building=<building.json>&room=<id> for a published building ----
+
+/** Get a room ready beside the one on screen, without showing it. */
+async function prepareRoom(id: string, source: any, computeSolid: any) {
+    const room = await readRoomManifest(source.manifest(id), {library: source.library});
+    const [venue, file] = await Promise.all([wayfinding.loadVenue(room.scene), downloadRoomSplat(room.splatUrl, room.fileName, room.pairing)]);
+    const solid = await walkingTools.prepare(room.pairing, computeSolid);
+    try {
+        const data = await SplatLoader.parseSplatData(SplatLoader.SplatFileType.SPZ, file, SplatLoader.SplatPackType.Compressed);
+        const measures = measureSplat(data);
+        return {...room, id, venue, solid, measures, splat: await SplatUtils.createSplat(data) as any};
+    } catch (error) { walkingTools.release(solid); throw error; }
+}
+
+/**
+ * Put a prepared room on screen, standing in one of its doorways. Returns the room left behind, still prepared.
+ * Resolves once the new room can be looked at: its splats are sorted for this viewpoint and drawn.
+ */
+async function showRoom(room: any, doorway: any, leaving: any) {
+    const {room: manifest, id} = leaving;
+    const left = {...manifest, id, venue: wayfinding.venue(), splat: currentSplat, measures: currentMeasures, solid: null as any};
+    left.solid = walkingTools.enter(room.solid, doorway);          // the camera first, so the first sort is the right one
+    viewer.getScene().remove(currentSplat);
+    const sorted = new Promise<void>(resolve => {
+        const late = setTimeout(resolve, 2500);
+        room.splat.once(Events.SplatSortedEvent, () => { clearTimeout(late); resolve(); });
+    });
+    viewer.getScene().add(room.splat);
+    currentSplat = room.splat; currentMeasures = room.measures;
+    useMeasures(room.measures);
+    fileNameEl.textContent = room.fileName; infoSize.textContent = room.fileSize;
+    await wayfinding.setScene(room.scene, room.venue);
+    viewer.getScene().notifySceneChange(); needsRender = true;
+    await sorted;
+    for (let i = 0; i < 2; i++) { needsRender = true; await new Promise(resolve => requestAnimationFrame(resolve)); }
+    return left;
+}
+
+function releaseRoom(room: any) {
+    freeSplat(room.splat);
+    walkingTools.release(room.solid);
+}
+
+async function readBuilding(source: any) {
+    const response = await fetch(source.building);
+    if (!response.ok) throw Error((await response.text()) || 'The building is unavailable.');
+    return response.json();
+}
+
+async function startBuilding(source: any, building: any, id: string, room: any, onRoom: (id: string) => void) {
+    const [{createBuildingWalk}, {computeSolid}] = await Promise.all([import('./building/walk.js'), import('./building/solid.js')]);
+    const current = {id, room};
+    createBuildingWalk({
+        app: document.getElementById('app') as HTMLElement, container, source, building, start: {id, title: room.scene.title},
+        walk: walkingTools, wayfinding, toast: showToast, releaseRoom,
+        prepareRoom: (next: string) => prepareRoom(next, source, computeSolid),
+        async showRoom(next: any, doorway: any) {
+            const left = await showRoom(next, doorway, current);
+            current.id = next.id; current.room = next;
+            onRoom(next.id);
+            return left;
+        },
+    });
 }
 
 async function init() {
@@ -666,7 +758,8 @@ async function init() {
     fileNameEl.textContent = 'Choose a room file';
     splatCountEl.textContent = '';
     const portable = new URLSearchParams(location.search).get('manifest');
-    const opening = portable || (import.meta.env.DEV && new URLSearchParams(location.search).get('scene'));
+    const published = new URLSearchParams(location.search).get('building');
+    const opening = portable || (published && published !== '1') || (import.meta.env.DEV && new URLSearchParams(location.search).get('scene'));
     if (!opening) document.getElementById('app')?.classList.remove('wf-boot');
     if (portable) {
         const roomTools = document.querySelector('.namma-status a') as HTMLElement;
@@ -676,6 +769,18 @@ async function init() {
             await loadRoomManifest(new URL(portable, location.href));
         }
         catch (error: any) { document.getElementById('app')?.classList.remove('wf-boot'); showToast(error.message, 'error'); }
+        return;
+    }
+    if (published && published !== '1') {
+        sidebar.classList.add('hidden');
+        try {
+            const {publishedSource} = await import('./building/source.js');
+            const source = publishedSource(new URL(published, location.href)), building = await readBuilding(source);
+            const params = new URLSearchParams(location.search), asked = params.get('room') ?? '';
+            const id = building.rooms.includes(asked) ? asked : building.rooms[0];
+            const room = await loadRoomManifest(source.manifest(id));
+            await startBuilding(source, building, id, room, next => { params.set('room', next); history.replaceState(null, '', `?${params}${location.hash}`); });
+        } catch (error: any) { updateLoadingState(false); document.getElementById('app')?.classList.remove('wf-boot'); showToast(error.message, 'error'); }
         return;
     }
     if (import.meta.env.DEV) {
@@ -694,11 +799,15 @@ async function init() {
             }
             list.value = selected || '';
         } catch (error: any) { showToast(error.message, 'error'); }
-        list.onchange = () => { if (list.value) location.href = '/aholo/?scene=' + encodeURIComponent(list.value); };
+        const {librarySource} = await import('./building/source.js');
+        const inBuilding = new URLSearchParams(location.search).has('building');
+        const address = (id: string) => '/aholo/?scene=' + encodeURIComponent(id) + (inBuilding ? '&building=1' : '');
+        list.onchange = () => { if (list.value) location.href = address(list.value); };
         if (selected) {
             try {
-                const base = '/__scenes/' + encodeURIComponent(selected);
-                await loadRoomManifest(new URL(base + '/scene.json', location.href), {library: true});
+                const room = await loadRoomManifest(librarySource.manifest(selected), {library: true});
+                // Reloading the page opens the room you are in, not the one you started from.
+                if (inBuilding) await startBuilding(librarySource, await readBuilding(librarySource), selected, room, id => { list.value = id; history.replaceState(null, '', address(id)); });
             } catch (error: any) { document.getElementById('app')?.classList.remove('wf-boot'); showToast(error.message, 'error'); }
         } else if (!list.options.length) {
             showToast('No rooms imported yet. Import a trained result first (see viewer/README.md), or use Open File.', 'success');

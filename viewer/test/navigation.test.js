@@ -100,3 +100,16 @@ test('floating noise above 1.2 m and bumps under 30 cm do not block walking',asy
   try{assert.ok(nav.route(new Vector3(0,0,-3),new Vector3(0,0,3)),'walker passes under the blob and over the bump');}
   finally{nav.dispose();}
 });
+
+test('a place tagged on a large table top is reached from the floor beside it', async () => {
+  const root = new Group(), add = (w, h, d, y) => { const mesh = new Mesh(new BoxGeometry(w, h, d), new MeshBasicMaterial()); mesh.position.y = y; root.add(mesh); };
+  add(7, .2, 6, -.1); add(4, .8, 3, .4);
+  const nav = await buildNavigation(root, {fillHoles: false});
+  try {
+    const from = new Vector3(3.2, 0, 2.6), place = new Vector3(0.5, .85, 0);
+    assert.ok(nav.target(place).point.y > .7, 'the nearest walkable patch is the table top');
+    const beside = nav.reachableTarget(place, from);
+    assert.ok(beside.point.y < .2 && nav.route(from, beside.point));
+    assert.ok(Math.abs(Math.abs(beside.point.z) - 1.7) < .3, 'at the nearer long side');
+  } finally { nav.dispose(); }
+});

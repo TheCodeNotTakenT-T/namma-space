@@ -8,7 +8,7 @@
  * Frames: places are stored in reconstruction coordinates ("raw", arrays). Everything spatial here works in
  * the walking frame (metres, +y up), obtained through walk.toNav / walk.toRaw.
  */
-import { validateVenue, emptyVenue, upsertPoi, upsertZone, removePlace, anchorOf } from '../../src/venue.js';
+import { validateVenue, emptyVenue, upsertPoi, upsertZone, removePlace, anchorOf, places as placesOf } from '../../src/venue.js';
 import { createSearchIndex } from '../../src/search.js';
 import { SpatialIndex } from '../../src/spatial-index.js';
 import { describeRoute, progressAlong, pathLength, pointAt } from '../../src/route.js';
@@ -25,6 +25,8 @@ import { createJoystick } from './joystick.js';
 import { boundaryEdges } from '../../src/route.js';
 import { dominantAngle, roomBox } from '../../src/room.js';
 import { bestOrder, tourLength } from '../../src/tour.js';
+import { explore, tripTo, lengthOf } from '../../src/building-route.js';
+import { relative, toBuilding } from '../../src/floor-plan.js';
 
 const OFF_ROUTE = 1.2;      // metres off the line before the route is recalculated
 const ARRIVED = 0.75;       // metres from the destination that count as arriving
@@ -36,6 +38,7 @@ const POI_LABEL_LIFT = 0.12;
 const ZONE_LABEL_HEIGHT = 1.35;
 const PROGRESS_BACK = 2;    // metres: how far back along the route the walker is looked for
 const PROGRESS_AHEAD = 4;   // metres: and how far ahead (keeps a route that doubles back in order)
+const THROUGH = 0.6;        // metres the line runs on through a door, and a guided walk gets to it before it is opened
 const DWELL = 1.4;          // seconds a guided visit pauses at each stop, facing it
 
 
@@ -50,6 +53,10 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   let rerouteAfter = 0, lastPose = '', fade = null;
   let visit = [], visitPlan = null;   // place ids of a visit with several stops, and its plan
   let spotlightTimer = 0;
+  // In a building (see building/walk.js): the other rooms, and the way to a place in one of them.
+  let building = null;     // {links, plans, group, current, titleOf, doorName, venueOf, exits, through}
+  let remote = new Map();  // "room/place" => {place, room, id}: what can be searched in the other rooms
+  let trip = null;         // {id, guiding}: a place in another room being walked to; it outlives the rooms on the way
 
   // Controls reminder: shown on arrival, steps back once you have walked a few metres.
   const hint = app.appendChild(Object.assign(document.createElement('div'), { className: 'wf-hint', hidden: true }));
@@ -113,7 +120,8 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
 
   const path = createPathLayer({ scene: viewer.getScene(), walk, dirty });
   const labels = createLabels({ app, container, camera, walk, onSelect: place => select(place.id) });
-  const minimap = createMinimap({ app, onPickPlace: id => select(id), onPickFloor: point => walkTo({ x: point.x, y: 0, z: point.z }) });
+  const minimap = createMinimap({ app, onPickPlace: id => select(id), onPickFloor: point => walkTo({ x: point.x, y: 0, z: point.z }),
+    onPickRoom: id => select(`${id}/`) });
   const panel = createPanel({
     app,
     actions: {
@@ -143,9 +151,11 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     if (!active || !player) return;
     setGuiding(false);
     const points = walk.navigation().route(player.point, active.target) ?? active.points;
+    // In another room: AR leads to the door, which is as far as this room's model goes.
+    const destination = active.exit ? `${active.exit.name}, the way to ${active.place.name}` : active.place.name;
     const heading = walk.heading();
     ar.open({
-      points, steps: describeRoute(points, { destination: active.place.name }).steps, destination: active.place.name,
+      points, steps: describeRoute(points, { destination }).steps, destination,
       startNav: { x: player.point.x, y: player.point.y, z: player.point.z }, startYaw: Math.atan2(heading.x, heading.z),
     });
   }
@@ -306,10 +316,26 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
    * @param {{identity: string|null, title: string, venueUrl?: string, saveUrl?: string, saveKey?: string, drafts?: boolean}} next
    *   `saveKey`: the published site's edit key (saves go to its live places)
    *   `drafts`: this browser may hold unsaved tagging work for the scene (studio sessions only)
+   * @param known  its places, when they have been loaded already (loadVenue)
    */
-  async function setScene(next) {
+  async function setScene(next, known = null) {
     scene = next;
+    const going = known && trip;                           // through a door, on the way to another room
     clearSelection();
+    trip = going || null;
+    // Everything seen from the room before is gone; rebuild and setBuilding follow with this one.
+    building = null; remote = new Map(); runtime = null;
+    panel.reset();
+    clearTimeout(spotlightTimer); effects.reset();
+    visit = []; visitPlan = null;                          // place ids belong to the room they were picked in
+    venue = known ?? await loadVenue(next);
+    panel.setTitle(next.title);
+    studio.setVisible(studioMode && walk.ready());
+    rebuild();
+  }
+
+  /** The places of a scene (see setScene). */
+  async function loadVenue(next) {
     let loaded = emptyVenue(next.title);
     if (next.venueUrl) {
       try {
@@ -321,10 +347,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       // An unsaved draft from this browser wins over the packaged file, so tagging survives a reload.
       try { const draft = localStorage.getItem(storageKey()); if (draft) loaded = validateVenue(JSON.parse(draft)); } catch { /* damaged draft: ignore */ }
     }
-    venue = loaded;
-    panel.setTitle(next.title);
-    studio.setVisible(studioMode && walk.ready());
-    rebuild();
+    return loaded;
   }
 
   // ---- indexes -------------------------------------------------------------------------------------
@@ -356,13 +379,12 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     }
     for (const entry of entries.values()) {
       entry.place.levelName = venue.levels.length > 1 ? levelName.get(entry.place.level) : undefined;
-      entry.target = navigation.target(entry.nav);
+      entry.target = navigation.reachableTarget(entry.nav, walk.player().point);
       entry.place.reachable = Boolean(entry.target);       // some walkable floor lies beside the place
     }
 
-    const list = [...entries.values()].map(entry => entry.place);
-    runtime = { entries, spatial, search: createSearchIndex(list, { synonyms: venue.synonyms }), room: measureRoom(navigation) };
-    distances = { origin: null, values: new Map() };
+    runtime = { entries, spatial, search: null, room: measureRoom(navigation) };
+    indexPlaces();
 
     labels.setPlaces([...entries.values()].map(entry => ({ place: entry.place, raw: entry.labelRaw, sight: entry.raw })));
     minimap.setWalkable(navigation.walkableMesh());
@@ -370,18 +392,41 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       venue.zones.map(zone => ({ name: zone.name, polygon: entries.get(zone.id).polygon })),
       venue.pois.map(poi => ({ id: poi.id, name: poi.name, x: entries.get(poi.id).nav.x, z: entries.get(poi.id).nav.z })));
     minimap.setCaption(venue.name);
-    panel.setCategories(new Set(list.map(place => place.category)));
     panel.show();
-    panel.refresh();
     visit = visit.filter(id => entries.has(id));
     renderVisit();
     studio.setCounts(venue.pois.length, venue.zones.length);
     studio.setVisible(studioMode);
-    if (selected && !entries.has(selected)) clearSelection();
+    if (selected && !entries.has(selected) && !remote.has(selected)) clearSelection();
     else if (selected) select(selected);
     updatePlayer();
     lastPose = '';
     dirty();
+  }
+
+  /** What can be searched: the places of this room and, in a building, the other rooms and their places. */
+  function indexPlaces() {
+    remote = new Map();
+    const synonyms = { ...venue.synonyms };
+    for (const room of building?.group.places.keys() ?? []) {
+      if (room === building.current) continue;
+      const roomTitle = building.titleOf(room), other = building.venueOf(room);
+      remote.set(`${room}/`, { room, id: null, place: { id: `${room}/`, name: roomTitle, category: 'room', kind: 'room', aliases: [], reachable: true } });
+      for (const place of placesOf(other)) remote.set(`${room}/${place.id}`, { room, id: place.id, place: { ...place, id: `${room}/${place.id}`, roomTitle, reachable: true } });
+      for (const [word, others] of Object.entries(other.synonyms)) synonyms[word] = [...(synonyms[word] ?? []), ...others];
+    }
+    const list = [...runtime.entries.values(), ...remote.values()].map(entry => entry.place);
+    runtime.search = createSearchIndex(list, { synonyms });
+    distances = { origin: null, values: new Map() };
+    panel.setCategories(new Set(list.map(place => place.category)));
+    panel.refresh();
+  }
+
+  /** The other rooms of the building, or null. Called again in each room. */
+  function setBuilding(next) {
+    building = next;
+    minimap.setBuilding(next);
+    if (runtime) indexPlaces();
   }
 
   /** Where the walls are, from a sample of the splat centres: the bird's-eye view draws only what is inside. */
@@ -396,11 +441,15 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
 
   /** Walking distance in metres from the walker to a place; Infinity when no route exists. Cached while standing still. */
   function distanceTo(id) {
-    const player = walk.player(), entry = runtime?.entries.get(id);
-    if (!player || !entry?.target) return Infinity;
+    const player = walk.player(), entry = runtime?.entries.get(id), other = remote.get(id);
+    if (!player || !(entry?.target || other)) return Infinity;
     const origin = distances.origin;
     if (!origin || Math.hypot(origin.x - player.point.x, origin.z - player.point.z) > 0.4) {
       distances = { origin: { x: player.point.x, z: player.point.z }, values: new Map() };
+    }
+    if (!distances.values.has(id) && other) {
+      distances.reach ??= exploreFrom(player.point);
+      distances.values.set(id, tripTo(distances.reach, building.plans, { room: other.room, place: other.id })?.metres ?? Infinity);
     }
     if (!distances.values.has(id)) {
       const points = walk.navigation().route(player.point, entry.target.point);
@@ -409,11 +458,22 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     return distances.values.get(id);
   }
 
+  /** How far every door of the building is from a point in this room. */
+  function exploreFrom(point) {
+    const starts = new Map(building.exits().map(({ door, doorway }) => {
+      const points = walk.navigation().route(point, doorway.spot);
+      return [door, points ? pathLength(points) : Infinity];
+    }));
+    return explore(building.links, building.plans, building.current, starts);
+  }
+
   // ---- selection and routes ------------------------------------------------------------------------
 
   function select(id) {
+    if (runtime && remote.has(id)) { selectElsewhere(id); return; }
     const entry = runtime?.entries.get(id);
     if (!entry) return;
+    trip = null;
     selected = id; lastPose = '';
     labels.select(id); minimap.select(id);
     const shown = startRoute(id, { panel: false });
@@ -422,11 +482,25 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     dirty();
   }
 
+  /** A place in another room: its card says which room and which door, and the line shows the way there. */
+  function selectElsewhere(id) {
+    const { place } = remote.get(id);
+    selected = id; lastPose = '';
+    minimap.select(null);
+    const shown = startTrip(id, { panel: false });
+    labels.select(shown ? active.exit.door : null);
+    if (shown && !dollhouse.isFlying()) pingFrom(active.exit.doorway.spot, 6);
+    const names = shown ? active.doors.map(door => building.doorName(door)) : [];
+    panel.showPlace(place, { distance: shown ? active.description.length : Infinity, studio: false,
+      way: !shown ? 'No way there was found through the linked doors' : names.length === 1 ? `Through ${names[0]}` : `Through ${names[0]}, then ${names.length - 1} more door${names.length > 2 ? 's' : ''}` });
+    dirty();
+  }
+
   /** A ring of light across the room from a point: "here", or "this way". */
   function pingFrom(point, reach = 14) { effects.pulse({ x: point.x, y: point.y + 0.6, z: point.z }, reach); }
 
   function clearSelection() {
-    selected = null; active = null; lastPose = '';
+    selected = null; active = null; trip = null; lastPose = '';
     path.clear(); labels.select(null); minimap.select(null); minimap.setRoute(null); minimap.setStatus('');
     panel.closeCard(); panel.closeDirections();
     dirty();
@@ -435,7 +509,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   /** Directions to a place: route, sign and a ring of light from you. */
   function startDirections(id) {
     if (dollhouse.isActive()) dollhouse.close();
-    if (!startRoute(id, { panel: true })) return false;
+    if (remote.has(id) ? !startTrip(id, { panel: true }) : !startRoute(id, { panel: true })) return false;
     pingFrom(walk.player().point);
     return true;
   }
@@ -455,6 +529,65 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     return true;
   }
 
+  /**
+   * The way to a place in another room: the line runs through the first door on the way. `continueTrip` carries on from there
+   * in each room, so leaving through another door only finds a new way.
+   */
+  function startTrip(id, { panel: openPanel }) {
+    const goal = remote.get(id), player = walk.player(), navigation = walk.navigation();
+    const before = active;
+    const fail = () => { path.clear(); minimap.setRoute(null); active = null; trip = null; return false; };
+    if (!goal || !player) return fail();
+    const way = tripTo(exploreFrom(player.point), building.plans, { room: goal.room, place: goal.id });
+    const exit = way && building.exits().find(({ door }) => door === way.doors[0].door);
+    const local = exit && navigation.route(player.point, exit.doorway.spot);
+    if (!local) return fail();
+    const { spot, outward } = exit.doorway;
+    const points = [...local, { x: spot.x + outward.x * THROUGH, y: spot.y, z: spot.z + outward.z * THROUGH }];
+    // Steps: to the door, through it, and on in every room after it. A leg's own last step becomes the next door.
+    const description = { length: way.metres, seconds: way.metres / 1.3, steps: [] };
+    const addLeg = (leg, at, door) => {
+      const { steps, length } = describeRoute(leg, { destination: goal.place.name });
+      if (door) {
+        const to = building.titleOf(door.to.room);
+        steps.splice(-1, 1, { type: 'entrance', at: at === 0 ? length + 1 : length, distance: 0, text: `Go through ${building.doorName(door)} to ${to}`, sign: `Go through ${building.doorName(door)}` });
+      }
+      for (const step of steps) description.steps.push({ ...step, at: at + step.at });
+    };
+    addLeg(points, 0, way.doors[0]);
+    let at = pathLength(points) + 1;
+    way.legs.forEach((leg, i) => { addLeg(leg.points.map(([x, z]) => ({ x, y: 0, z })), at, leg.door ? way.doors[i + 1] : null); at += lengthOf(leg.points); });
+    const same = before?.place.id === id;
+    active = { place: goal.place, target: spot, points, description, travelled: 0, guiding: Boolean(same && before.guiding), arrived: false,
+      live: openPanel || Boolean(same && before.live), exit, doors: way.doors, rest: Math.max(0, way.metres - pathLength(local)) };
+    trip = { id, guiding: active.guiding, live: active.live };
+    path.show(points);
+    const here = building.group.places.get(building.current);
+    minimap.setRoute([...points, ...way.legs.flatMap(leg => leg.points.map(point => {
+      const [x, z] = toBuilding(relative(here, building.group.places.get(leg.room)), point);
+      return { x, z };
+    }))]);
+    if (openPanel) panel.showDirections({ name: goal.place.roomTitle ? `${goal.place.name} in ${goal.place.roomTitle}` : goal.place.name }, description);
+    updateProgress();
+    return true;
+  }
+
+  /** In a new room: carry on to the place being walked to, through the next door or to the place itself. */
+  function continueTrip() {
+    if (!trip || !building || !runtime) return;
+    const { id, guiding, live } = trip, slash = id.indexOf('/'), room = id.slice(0, slash), place = id.slice(slash + 1);
+    if (room !== building.current) {
+      if (startTrip(id, { panel: live })) { selected = id; labels.select(active.exit.door); if (guiding) setGuiding(true); }
+      return;
+    }
+    trip = null;
+    if (!place) { if (live) toast(`You have arrived at ${building.titleOf(room)}`); return; }
+    if (!live) { select(place); return; }
+    if (!startRoute(place, { panel: true })) { toast('The last part of the way could not be found.', 'error'); select(place); return; }
+    selected = place; labels.select(place); minimap.select(place);
+    if (guiding) setGuiding(true);
+  }
+
   /** Route to an untagged spot on the floor (a click on the minimap or a double click in the room). */
   function walkTo(point) {
     const player = walk.player(), target = walk.navigation()?.target(point);
@@ -462,6 +595,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     const points = walk.navigation().route(player.point, target.point);
     if (!points) { toast('That spot cannot be reached on foot.', 'error'); return; }
     const place = { id: '', name: 'Dropped pin', category: 'info', kind: 'pin' };
+    trip = null;
     selected = null; labels.select(null); minimap.select(null);
     active = { place, target: target.point, points, description: describeRoute(points, { destination: 'the pin' }), travelled: 0, guiding: false, arrived: false, live: true };
     path.show(points); minimap.setRoute(points);
@@ -474,6 +608,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     if (!active) return;
     if (on && active.arrived) return;
     active.guiding = on;
+    if (trip) trip.guiding = on;
     updateProgress();
     dirty();
   }
@@ -525,7 +660,10 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       if (active.guiding) { active.dwell = DWELL; active.dwellAt = stop.nav; }
     }
 
-    if (!active.arrived && progress.remaining < ARRIVED && progress.offRoute < OFF_ROUTE) {
+    // At a door on the way to another room: a guided walk goes through it, otherwise you do.
+    if (active.exit) {
+      if (active.guiding && progress.remaining < THROUGH * 1.7) building.through(active.exit);
+    } else if (!active.arrived && progress.remaining < ARRIVED && progress.offRoute < OFF_ROUTE) {
       active.arrived = true; active.guiding = false;
       const name = visiting ? visiting.stops.at(-1).place.name : active.place.name;
       toast(visiting ? `Visit complete: ${name} was the last stop` : `You have arrived at ${name}`);
@@ -534,15 +672,16 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       path.clear();                                       // the beacon would fill the view at arrival
     }
     const goal = visiting ? visiting.stops[visiting.next].place.name : active.place.name;
-    minimap.setStatus(`${goal} \u00b7 ${Math.max(1, Math.round(progress.remaining))} m`);
+    const left = active.exit ? Math.max(0, progress.remaining - THROUGH) + active.rest : progress.remaining;
+    minimap.setStatus(`${goal} \u00b7 ${Math.max(1, Math.round(left))} m`);
     // Instructions for a stop already reached are behind you, even if its exact point is a few steps ahead.
     const reached = visiting && visiting.next > 0 ? visiting.ends[visiting.next - 1] + 0.01 : -Infinity;
     const step = active.description.steps.find(candidate => candidate.at > Math.max(progress.travelled + 0.3, reached)) ?? active.description.steps.at(-1);
-    const untilTurn = Math.max(0, step.at - progress.travelled);
-    const base = step.text.replace(/ in \d+ m$| for \d+ m$/, '');
-    const text = step.type === 'arrive' ? base + (untilTurn >= 2 ? ` in ${Math.round(untilTurn)} m` : '') : base + (untilTurn >= 1 ? ` in ${Math.round(untilTurn)} m` : ' now');
+    const untilTurn = Math.max(0, step.at - progress.travelled - (step.type === 'entrance' ? 1 + THROUGH : 0));
+    const base = (step.sign ?? step.text).replace(/ in \d+ m$| for \d+ m$/, '');
+    const text = step.type === 'arrive' || step.type === 'entrance' ? base + (untilTurn >= 2 ? ` in ${Math.round(untilTurn)} m` : '') : base + (untilTurn >= 1 ? ` in ${Math.round(untilTurn)} m` : ' now');
     const destination = visiting ? `${goal} \u00b7 ${visiting.done + visiting.next + 1} of ${visiting.total}` : undefined;
-    if (active.live) panel.updateDirections({ remaining: progress.remaining, step: { ...step, text }, guiding: active.guiding, arrived: active.arrived, destination });
+    if (active.live) panel.updateDirections({ remaining: left, step: { ...step, text }, guiding: active.guiding, arrived: active.arrived, destination });
     return progress;
   }
 
@@ -606,7 +745,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     visit = plan.stops.map(stop => stop.place.id);
     visitPlan = { length: plan.length, saved: plan.saved };
     renderVisit();
-    selected = null; labels.select(null); minimap.select(null);
+    selected = null; trip = null; labels.select(null); minimap.select(null);
     const last = plan.stops.at(-1);
     active = {
       place: { id: '', name: last.place.name, category: 'info', kind: 'visit' }, target: last.target.point,
@@ -650,6 +789,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
       rerouteAfter = performance.now() + 350;
       const { place, guiding, live } = active;
       if (active.visit) rerouteVisit();
+      else if (active.exit) startTrip(place.id, { panel: false });
       else if (place.id) { startRoute(place.id, { panel: false }); if (active) { active.guiding = guiding; active.live = live; } } else {
         const points = walk.navigation().route(walk.player().point, active.target);
         if (points) { active.points = points; active.travelled = 0; active.description = describeRoute(points, { destination: 'the pin' }); path.show(points); minimap.setRoute(points); }
@@ -696,7 +836,18 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
         const aim = pointAt(active.points, progress.travelled + 0.5).point;
         const dx = aim.x - player.point.x, dz = aim.z - player.point.z, gap = Math.hypot(dx, dz);
         const step = Math.min(GUIDE_SPEED * seconds, progress.remaining);
-        if (gap > 1e-4 && step > 0) walk.advance({ x: dx / gap * step, z: dz / gap * step });
+        if (gap > 1e-4 && step > 0) {
+          const from = { x: player.point.x, z: player.point.z };
+          walk.advance({ x: dx / gap * step, z: dz / gap * step }, false);
+          const now = walk.player()?.point, corner = active?.guiding && Math.hypot(now.x - from.x, now.z - from.z) < step * 0.3
+            ? walk.navigation().route(now, aim)?.find(point => Math.hypot(point.x - now.x, point.z - now.z) > 0.02) : null;
+          // Aiming a little ahead cuts corners; where the edge of the floor stops that, go to the corner itself first.
+          if (corner) {
+            const cx = corner.x - now.x, cz = corner.z - now.z, length = Math.hypot(cx, cz), short = Math.min(step, length);
+            walk.advance({ x: cx / length * short, z: cz / length * short }, false);
+          }
+          if (!active?.guiding) return true;                   // that step arrived, or went through a door
+        }
         const ahead = pointAt(active.points, progress.travelled + LOOK_AHEAD);
         const look = progress.remaining > 0.6 ? { x: ahead.point.x - player.point.x, z: ahead.point.z - player.point.z } : ahead.direction;
         walk.setHeading(look, 1 - Math.exp(-seconds * 5));
@@ -753,7 +904,9 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   setupMode();
 
   const api = {
-    setScene, frame,
+    setScene, loadVenue, frame,
+    /** Show the whole building on the map (see minimap.js). */
+    setBuilding, continueTrip, stopGuiding: () => setGuiding(false),
     /** Move one of the viewer's own controls (scene list, open file) into the corner tools. */
     adoptTool(element) { element.classList.add('wf-tool'); element.classList.remove('btn'); tools.prepend(element); },
     setStudio(on) {

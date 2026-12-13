@@ -49,10 +49,13 @@ export function createPanel({ app, actions }) {
         onmousedown: event => event.preventDefault(), onclick: () => choose(place),
       },
       h('span', { class: 'wf-tile', html: icon(place.kind === 'zone' ? 'zone' : place.category, 17) }),
-      h('span', { class: 'wf-result-text' }, h('strong', {}, place.name), h('small', {}, [kind.label, place.zoneName].filter(Boolean).join(' · '))),
+      h('span', { class: 'wf-result-text' }, h('strong', {}, place.name), h('small', {}, whereOf(place, kind))),
       h('span', { class: 'wf-result-distance' }, Number.isFinite(result.distance) ? formatDistance(result.distance) : ''));
     }));
   }
+
+  /** "Seating · Front rows", or in a building "In Common Room": another room is what matters most about a place. */
+  const whereOf = (place, kind) => (place.kind === 'room' ? ['Another room'] : [place.roomTitle && `In ${place.roomTitle}`, kind.label, place.zoneName, place.levelName]).filter(Boolean).join(' · ');
 
   function choose(place) {
     input.value = place.name; clear.hidden = false; shortcut.hidden = true;
@@ -90,26 +93,27 @@ export function createPanel({ app, actions }) {
       }, h('span', { html: icon(id, 14) }), kind.label)));
   }
 
-  /** Show one place: what it is, how far, and what you can do with it. */
-  function showPlace(place, { distance, studio, inVisit = false } = {}) {
+  /** Show one place: what it is, how far, and what you can do with it. `way`: the doors to a place in another room. */
+  function showPlace(place, { distance, studio, inVisit = false, way = '' } = {}) {
     const kind = categoryOf(place.category);
     const reachable = Number.isFinite(distance), here = reachable && distance < 1.2;
-    const meta = [kind.label, place.zoneName, place.levelName].filter(Boolean).join(' · ');
+    const meta = whereOf(place, kind), elsewhere = Boolean(place.roomTitle) || place.kind === 'room';
     card.replaceChildren(...[
       h('header', { class: 'wf-card-head' },
         h('span', { class: 'wf-tile large', html: icon(place.kind === 'zone' ? 'zone' : place.category, 22) }),
         h('div', { class: 'wf-card-title' }, h('h2', {}, place.name), h('p', {}, meta)),
         h('button', { class: 'wf-icon-button', type: 'button', title: 'Close (Esc)', html: icon('close', 16), onclick: () => actions.clearSelection() })),
+      way ? h('p', { class: 'wf-card-way' }, h('span', { html: icon('entrance', 16) }), way) : null,
       place.description ? h('p', { class: 'wf-card-description' }, place.description) : null,
       h('dl', { class: 'wf-facts' },
         h('div', {}, h('dt', {}, 'Distance'), h('dd', {}, here ? 'You are here' : reachable ? formatDistance(distance) : 'No route')),
         h('div', {}, h('dt', {}, 'On foot'), h('dd', {}, here || !reachable ? '–' : formatDuration(distance / 1.3)))),
       h('div', { class: 'wf-actions' },
         h('button', { class: 'wf-button primary', type: 'button', disabled: !reachable || here, onclick: () => actions.directions(place) }, h('span', { html: icon('route', 17) }), 'Directions'),
-        h('button', { class: 'wf-button', type: 'button', disabled: !place.reachable, title: 'Skip the walk and stand in front of it', onclick: () => actions.jump(place) }, h('span', { html: icon('jump', 16) }), 'Jump there')),
-      h('button', { class: `wf-button quiet wide${inVisit ? ' added' : ''}`, type: 'button', disabled: !place.reachable && !inVisit, onclick: () => actions.toggleVisit(place) },
+        elsewhere ? null : h('button', { class: 'wf-button', type: 'button', disabled: !place.reachable, title: 'Skip the walk and stand in front of it', onclick: () => actions.jump(place) }, h('span', { html: icon('jump', 16) }), 'Jump there')),
+      elsewhere ? null : h('button', { class: `wf-button quiet wide${inVisit ? ' added' : ''}`, type: 'button', disabled: !place.reachable && !inVisit, onclick: () => actions.toggleVisit(place) },
         h('span', { html: icon(inVisit ? 'check' : 'plus', 15) }), inVisit ? 'In your visit · remove' : 'Add to a visit with several stops'),
-      studio ? h('div', { class: 'wf-actions quiet' },
+      studio && !elsewhere ? h('div', { class: 'wf-actions quiet' },
         h('button', { class: 'wf-button quiet', type: 'button', onclick: () => actions.edit(place) }, h('span', { html: icon('edit', 15) }), 'Edit'),
         h('button', { class: 'wf-button quiet danger', type: 'button', onclick: () => actions.remove(place) }, h('span', { html: icon('trash', 15) }), 'Delete')) : null,
     ].filter(Boolean));
@@ -189,6 +193,8 @@ export function createPanel({ app, actions }) {
     closeCard() { card.hidden = true; renderResults(); },
     closeDirections() { sign.hidden = true; renderResults(); },
     refresh: runSearch,
+    /** A new room: nothing typed or filtered in the one before stays behind. */
+    reset() { input.value = ''; category = null; input.blur(); card.hidden = true; runSearch(); },
     focus() { input.focus(); input.select(); },
     isTyping: () => document.activeElement === input,
   };

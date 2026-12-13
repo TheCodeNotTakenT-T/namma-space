@@ -92,7 +92,60 @@ How it works, in `src/` (plain modules with unit tests in `test/`):
 Routes are checked in tests against an exhaustive grid search (within 2% of the shortest path) and for
 clearance from the edge of the walkable area.
 
-## 4. Package a browser demo
+## 4. Link rooms into a building
+
+With `npm run dev` running, open `http://127.0.0.1:5174/building/`. It lists every imported room with its doors
+(places of the kind *Entrances & exits*, without exit signs). Pick a door, then the door of another room it leads to;
+the link works both ways and is saved at once in `data/building.json` (ignored by Git, like the rooms). Rooms are only
+read: no retraining, no change to their files. Links name the room and the door's id, so renaming or moving a door
+keeps its link; a deleted door, or a room imported again under a new id, shows as missing until it is unlinked.
+
+Importing a result does not bring the places found automatically. For a room that is already online, open
+`https://<its address>/scene/venue.json`, save it, then **Tag places** > **Import** > **Save** in the local room.
+
+**Walk from here** opens a room with its doors working (`/aholo/?scene=<id>&building=1`; without `building=1` a room
+opens on its own, as before). Walk into a linked door: the screen fades, and you stand in the other door, facing the
+room, with its name on screen. A door without a link is part of the wall.
+
+- `src/building.js` holds the links: `leadsTo(building, {room, door})` gives the door you come out of, or null.
+- `src/doorway.js` works out a doorway from the door's position, its wall and the floor around it: you
+  arrive at least 0.6 m inside where a step forward is possible, and you face into the room: straight in, leaning up to 25°
+  towards the middle of the floor, and turned further only when something within 3 m blocks the view. A step towards the door within 0.75 m of it goes through. The movement that took you through never
+  takes you back; a new one does.
+- `aholo/building/walk.js` gets the room behind a linked door ready within 6 m of the door and drops it beyond 8 m, so
+  at most two rooms are in memory. The heavy work runs in a worker (`solid-worker.js`). The fade lifts when the renderer
+  has sorted the new room.
+
+**Floor plan.** The Building page places linked rooms side by side, and the minimap shows that plan while you walk, with the
+room you are in lit. Only the walkable floor and the collision mesh are used, never the splats.
+
+- `src/floor-plan.js`: a link is one real door seen from two sides, so the two door points are put together and the second
+  room is turned to face the other way. Further rooms follow from link to link. Rooms that overlap (over 0.3 m²) and loops
+  of doors that do not close (over 0.5 m or 10°) are drawn in red and said in words; rooms without a link are drawn apart.
+- The way a door faces comes from the wall it is in (`doorFacing` in `src/doorway.js`): the mesh around the door, lined up
+  with the room's walls, with the floor saying which side is the room. Walking through the door uses the same direction.
+- Floors and door directions are saved in `data/floor-plan.json` and measured again (in the worker) only when a room's
+  mesh, walking setup or doors change.
+
+**Search across rooms.** Search covers every linked room and says which one a place is in. Directions lead to the door, through
+it and on to the place; **Walk me there** goes through the doors by itself.
+
+- `src/building-route.js` finds the doors to take. Only the room you are in is loaded, so the paths in the others come from
+  their saved plans: from every door to every other place. The way is found again in each room, so a wrong turn only costs
+  the detour. In AR, directions lead as far as the door.
+
+**One website.** `npm run build`, then
+
+```bash
+node scripts/package-building.mjs --title "My building" --start ROOM_ID --output ../output/my-building
+```
+
+writes the linked rooms, the door links and the floor plan as one static site (rooms without a link stay out). Host it
+anywhere; on Cloudflare Pages: `npx wrangler pages project create NAME --production-branch main` once, then
+`npx wrangler pages deploy ../output/my-building --project-name NAME --branch main`. Places are
+as packaged: tagging on the live site is not saved for buildings yet, so edit locally, package and deploy again.
+
+## 5. Package a browser demo
 
 The studio notebook's website stage does this by itself: it imports the result, derives the walking setup
 (`scripts/walking-setup.mjs`: floor from the pipeline's estimate, scale from the depth model or the phone's

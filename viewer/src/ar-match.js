@@ -1,4 +1,4 @@
-import {estimatePose} from './ar-pose.js';
+import {estimatePose,consensus} from './ar-pose.js';
 
 // A bounded corner detector and binary descriptor shared by the camera
 // worker and the offline replay. Inputs are greyscale, long edge 448 px.
@@ -46,7 +46,7 @@ function bits(v) {
 const WORDS=6, TABLES=12, BUCKETS=4096;
 const hash=(code,i,t)=>(code[i+(t>>1)]>>>(t%2*16)) & (BUCKETS-1);
 
-export function createMatcher(map) {
+export function createMatcher(map,{useNeighbours=true}={}) {
   if(map.version!==1 || map.pairs.length!==192 || map.views.length>128) throw Error('Invalid camera map');
   const count=map.views.reduce((n,v)=>n+v.codes.length/WORDS,0);
   if (!count || count>128*240) throw Error('Invalid landmark count');
@@ -67,7 +67,7 @@ export function createMatcher(map) {
     }
   });
 
-  function match(gray,width,height,lens) {
+  function match(gray,width,height,lens,combine=false) {
     const {keep,blur}=corners(gray,width,height,18);
     const groups=map.views.map(()=>[]), code=new Uint32Array(WORDS);
     const seen=new Int32Array(count);
@@ -119,6 +119,18 @@ export function createMatcher(map) {
       if(pose && (!best || pose.inliers>best.inliers)) best=pose;
       if(best?.inliers>=28) break;
     }
+    if(combine && (!best || best.inliers<28)) {
+      // A narrow phone view can contain parts of several reference views.
+      // Fit a single pose to distinct image corners in their common 3D frame.
+      const pixels=new Set();
+      const pool=ranked.slice(0,5).flatMap(row=>row.matches);
+      const shared=(best?consensus(best,pool,5):pool).sort((a,b)=>a.score-b.score)
+        .filter(m=>!pixels.has(m.pixel) && pixels.add(m.pixel));
+      if(shared.length>=28) {
+        const extra=estimatePose(best??map.views[ranked[0].id],shared,width,height,lens);
+        if(extra?.inliers>=28 && extra.rms<=1.8) return extra;
+      }
+    }
     return best;
   }
 
@@ -140,7 +152,7 @@ export function createMatcher(map) {
       }
     }
     const alt=match(scaled,w,h,lens && {...lens,focal:lens.focal*zoom,
-      cx:w/2+(lens.cx-width/2)*zoom,cy:h/2+(lens.cy-height/2)*zoom});
+      cx:w/2+(lens.cx-width/2)*zoom,cy:h/2+(lens.cy-height/2)*zoom},useNeighbours);
     // The crop has less independent image detail. Require proportionally
     // stronger support before extrapolating its pose to the whole display.
     if(!alt || alt.inliers<28 || alt.focal/zoom<.58*height) return pose;

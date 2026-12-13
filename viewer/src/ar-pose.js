@@ -61,7 +61,7 @@ function refine(initial,matches,iterations,lens=false) {
   return pose;
 }
 
-function consensus(pose, matches, threshold) {
+export function consensus(pose, matches, threshold) {
   const good=[];
   for (const m of matches) {
     const [u,v,z]=project(pose,m);

@@ -315,7 +315,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         if (s.lightCheck == LightCheck.NONE && s.meteringSince == 0L) return
         val mo = motion.snapshot
         if (mo.turnDegS < Rules.LIGHT_CHECK_MAX_TURN)
-            roomLight.add(mo.yawRaw, m.luma, m.highlight, controller.liveExposureNs, controller.liveIso)
+            roomLight.add(mo.yawRaw, m.luma, m.highlight, controller.liveExposureNs, controller.liveIso, m.windowHighlight)
         val seen = roomLight.directions
         when (s.lightCheck) {
             LightCheck.TURN -> if (seen >= Rules.LIGHT_CHECK_DIRECTIONS) {

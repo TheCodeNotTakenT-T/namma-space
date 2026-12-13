@@ -1,3 +1,13 @@
+# Camera start on codex/camera-start
+
+From `codex/field-test` at `6d37627`. Camera app only. No phone recordings were needed or opened.
+
+**3 · Exposure and coverage.** The old sweep stopped at 9/12 headings and the old exposure could only go down from the middle view. All 12 are now required for a full result. Keep the existing highlight protection, then use spare ISO to lift the darkest direction towards 60/255 only when the brightness below the top 2.5% leaves headroom. The limit is taken across the sweep. A small lamp can occupy 2% without holding the whole room down.
+
+The synthetic 50 Hz test runs actual luma planes through the analyser, room chooser and shutter calculation, then re-exposes them with a 2.2 gamma curve. With a ceiling lamp, dark wardrobe and window the earlier lamp limit implied ISO 1182 and about 41/255 on the dark side. Now ISO 2776 yielded 60/255. A brighter, wider window limited ISO to 1720 and the dark side to 48. A darker room with headroom used all 3200 and reached 53. All used 1/100 s and at most 2.22% white. All original exposure tests passed. This is a model, not a 2.5% guarantee on a real sensor. Already clipped detail, tone mapping and the available ISO limit matter. Recheck a window and dark furniture on the phone. Revert the exposure commit after its dependent start changes to undo.
+
+---
+
 # Field tests on codex/field-test
 
 13 December 2026 · Based on `codex/realism` at `90e5cd3`. Local only. AR, training settings and room joining are unchanged.

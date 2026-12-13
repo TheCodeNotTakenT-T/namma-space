@@ -40,6 +40,9 @@ class FrameMetrics(
     val keypoints: FloatArray,
     /** The brightness (0..255) at which the brightest Rules.HIGHLIGHT_SHARE of the frame starts. */
     val highlight: Int = 0,
+    /** First brightness below the brightest 2.5%. A small lamp can fill the
+     * brighter 1.5% even if the rest of the image has exposure headroom. */
+    val windowHighlight: Int = highlight,
     val shadowShare: Double = 0.0,
     val shiftX: Double = 0.0,
     val spreadX: Double = 0.0,
@@ -144,6 +147,8 @@ class FrameAnalyzer {
         var highlight = 255
         var above = histogram[255]
         while (highlight > 0 && above < Rules.HIGHLIGHT_SHARE * small.size) above += histogram[--highlight]
+        var windowHighlight = highlight
+        while (windowHighlight > 0 && above <= Rules.WHITE_BUDGET * small.size) above += histogram[--windowHighlight]
         val pyramid = Pyramid(Img(SMALL_WIDTH, sh, pixels))
         val points = corners(pyramid.levels[0])
 
@@ -202,7 +207,7 @@ class FrameAnalyzer {
             trackedShare = share, luma = sum.toDouble() / small.size, clippedShare = clipped.toDouble() / small.size,
             small = small, smallWidth = SMALL_WIDTH, smallHeight = sh, keypoints = points,
             highlight = highlight,
-            shadowShare = (0..45).sumOf { histogram[it] }.toDouble() / small.size,
+            windowHighlight = windowHighlight, shadowShare = (0..45).sumOf { histogram[it] }.toDouble() / small.size,
             shiftX = shiftX.toDouble(), spreadX = spreadX, spreadY = spreadY,
         )
     }

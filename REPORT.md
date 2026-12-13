@@ -1,3 +1,17 @@
+# Realism study on codex/realism
+
+Starting at `astra` (`f64723a`). The earlier report follows below. AR is untouched.
+
+## First walk, before inspecting the pipeline
+
+- Church opened beside a smeared arch. I could pick out lamps and slats beyond melted pews. A dark hole was visible at the far end. Stepping and turning brought a translucent curtain across the doorway. Search sent me to a red doorway for a table tennis table it had seen in just three images.
+- Classroom looked convincing across the desks. Stepping right kept the window frames sharp. Turning left and approaching the blackboard turned the board and clock to fog.
+- Common Room briefly showed a black wall behind the table as the model filled in. The wall came back. The table edge and net held up much better than the door and window when seen from the side.
+
+I want two independent checks. Can the model predict actual photographs taken beyond the training cameras, and how much of its detail survives the trip to the visitor? I will keep ordinary interleaved test views separate from a region withheld by camera position. The published church score uses different conditions and cannot say which stage failed here.
+
+---
+
 # Namma Space • results on astra
 
 All changes are local, starting from `1053f9a`. No public site or cloud build changed. The most important result is the new camera mode for phones without ARCore. It worked on recorded images. **It still needs a real phone in the mapped room.**

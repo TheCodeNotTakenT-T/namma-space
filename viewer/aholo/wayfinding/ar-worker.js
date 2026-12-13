@@ -18,7 +18,7 @@ self.onmessage = async ({data}) => {
     const {width,height,rgba} = data;
     const gray = new Uint8Array(width*height);
     for (let i=0,j=0;i<gray.length;i++,j+=4) gray[i]=(77*rgba[j]+150*rgba[j+1]+29*rgba[j+2])>>8;
-    self.postMessage({pose:match(gray,width,height)});
+    self.postMessage({pose:match(gray,width,height,data.lens)});
   } catch {
     self.postMessage({failed:true});
   }

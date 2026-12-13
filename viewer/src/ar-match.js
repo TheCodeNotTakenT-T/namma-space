@@ -67,7 +67,7 @@ export function createMatcher(map) {
     }
   });
 
-  function match(gray,width,height) {
+  function match(gray,width,height,lens) {
     const {keep,blur}=corners(gray,width,height,18);
     const groups=map.views.map(()=>[]), code=new Uint32Array(WORDS);
     const seen=new Int32Array(count);
@@ -97,7 +97,8 @@ export function createMatcher(map) {
         }
         for(const {j,score} of accepted) if(score<=best+6) {
           const id=owner[j], k=(j-offset[id])*3;
-          groups[id].push({u:x+.5-width/2,v:y+.5-height/2,point:map.views[id].points.slice(k,k+3),score,pixel,j});
+          groups[id].push({u:x+.5-(lens?.cx ?? width/2),v:(y+.5-(lens?.cy ?? height/2))*(lens?.aspect ?? 1),
+            point:map.views[id].points.slice(k,k+3),score,pixel,j});
         }
       }
     }
@@ -114,15 +115,15 @@ export function createMatcher(map) {
     }).sort((a,b)=>b.weight-a.weight);
     let best=null;
     for(const {id,matches} of ranked.slice(0,5)) {
-      const pose=estimatePose(map.views[id],matches,width,height);
+      const pose=estimatePose(map.views[id],matches,width,height,lens);
       if(pose && (!best || pose.inliers>best.inliers)) best=pose;
       if(best?.inliers>=28) break;
     }
     return best;
   }
 
-  return (gray,width,height)=>{
-    const pose=match(gray,width,height);
+  return (gray,width,height,lens=null)=>{
+    const pose=match(gray,width,height,lens);
     if(width>=height || pose?.inliers>=20) return pose;
     // A landscape map may only overlap the central band of an upright
     // phone view. Try that band at a second resolution before giving up.
@@ -138,7 +139,8 @@ export function createMatcher(map) {
           b*((1-a)*gray[k+width]+a*gray[k+width+1]));
       }
     }
-    const alt=match(scaled,w,h);
+    const alt=match(scaled,w,h,lens && {...lens,focal:lens.focal*zoom,
+      cx:w/2+(lens.cx-width/2)*zoom,cy:h/2+(lens.cy-height/2)*zoom});
     // The crop has less independent image detail. Require proportionally
     // stronger support before extrapolating its pose to the whole display.
     if(!alt || alt.inliers<28 || alt.focal/zoom<.58*height) return pose;

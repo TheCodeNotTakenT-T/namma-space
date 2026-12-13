@@ -35,12 +35,13 @@ export function alignYaw(rotation, yaw) {
 
 // Account for the actual crop used by object-fit:cover. Never clamp a
 // behind-camera or off-screen label to the nearest object at the edge.
-export function cameraProjector({position, rotation, focal, width, height}, w, h) {
-  const scale = focal * Math.max(w/width,h/height);
+export function cameraProjector({position, rotation, focal, width, height, cx, cy, aspect}, w, h) {
+  const scale = Math.max(w/width,h/height);
   return point => {
     const [u,v,depth] = rotate(rotation, subtract(xyz(point), position));
     if (depth < 0.15) return null;
-    const x = w/2+scale*u/depth, y = h/2+scale*v/depth;
+    const x = w/2+scale*((cx??width/2)-width/2+focal*u/depth);
+    const y = h/2+scale*((cy??height/2)-height/2+focal*v/depth/(aspect??1));
     return { x, y, depth, visible: x>=0 && y>=0 && x<w && y<h };
   };
 }

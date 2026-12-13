@@ -71,7 +71,7 @@ function consensus(pose, matches, threshold) {
   return good;
 }
 
-export function estimatePose(view,matches,width,height) {
+export function estimatePose(view,matches,width,height,lens=null) {
   if (matches.length<10) return null;
   const size=Math.max(width,height);
   let seed=31847, best=null, group=[];
@@ -80,7 +80,7 @@ export function estimatePose(view,matches,width,height) {
   for (let i=0;i<64;i++) {
     const sample=new Set(), pool=Math.min(matches.length,10+i);
     while (sample.size<5) sample.add(matches[Math.floor(random()*pool)]);
-    const initial={rotation:view.rotation,position:view.position,focal:size*[.91,1.06,.76][i%3]};
+    const initial={rotation:view.rotation,position:view.position,focal:lens?.focal ?? size*[.91,1.06,.76][i%3]};
     const pose=refine(initial,sample,5);
     if(!pose) continue;
     const agree=consensus(pose,matches,6);
@@ -89,8 +89,8 @@ export function estimatePose(view,matches,width,height) {
   }
   if(group.length<9) return null;
   for(const tolerance of [4.5,3.5,3]) {
-    best=refine(best,group,6,true);
-    if (!best || best.focal<size*.58 || best.focal>size*1.5) return null;
+    best=refine(best,group,6,!lens);
+    if (!best || (!lens && (best.focal<size*.58 || best.focal>size*1.5))) return null;
     group=consensus(best,matches,tolerance);
     if(group.length<9) return null;
   }

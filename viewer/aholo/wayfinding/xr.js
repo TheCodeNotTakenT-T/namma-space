@@ -50,18 +50,19 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
     layer.paint(null,null);
     draw(performance.now(),null);
   }
-  function dispose() {
+  function onEnd() {session=null;close();}
+  async function dispose() {
     if(ended) return;
     ended=true;
-    session?.removeEventListener('end',close);
+    session?.removeEventListener('end',onEnd);
     session?.removeEventListener('visibilitychange',reset);
     reference?.removeEventListener('reset',reset);
     renderer?.setAnimationLoop(null);
     try { for(const source of sources) source.cancel(); } catch { /* already ended */ }
     updates?.dispose();
     scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    try {await session?.end();} catch { /* already ended */ }
     renderer?.dispose();
-    session?.end().catch(()=>{});
   }
   align.onclick=()=>{
     if(manual) {reset();return;}
@@ -125,7 +126,7 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
     });
     if(ended) {await active.end();return;}
     session=active;
-    session.addEventListener('end',close);
+    session.addEventListener('end',onEnd);
     session.addEventListener('visibilitychange',reset);
     renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
     renderer.xr.enabled=true;

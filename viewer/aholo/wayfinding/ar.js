@@ -36,10 +36,16 @@ export function createAR({app,toast,onClose=()=>{}}) {
     document.documentElement.classList.add('ar-active');
     function launch(kind) {
       root.dataset.mode=kind;
-      dispose=cameraAR(root,route,close,kind==='xr'?()=>{
-        dispose?.();
-        launch('sensor');
+      const stop=cameraAR(root,route,close,kind==='xr'?async()=>{
+        if(dispose!==stop) return;
+        // An immersive session can own the rear camera until end() resolves.
+        // A close or new launch while waiting cancels this handoff.
+        const switching=()=>{};
+        dispose=switching;
+        await stop();
+        if(dispose===switching) launch('sensor');
       }:null);
+      dispose=stop;
     }
     launch(which);
     return true;

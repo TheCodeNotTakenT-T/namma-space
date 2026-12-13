@@ -108,7 +108,7 @@ export function cameraAR(root, route, close, fallback=null) {
       if(action) label(align,action);
     };
     const stop=startXR({root,route,draw,report,align,close,fallback});
-    return ()=>{done=true;editor?.dispose();stop();layer.remove();};
+    return ()=>{done=true;editor?.dispose();layer.remove();return stop();};
   }
 
   // Relative deviceorientation is enough. Never switch between north and

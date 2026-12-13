@@ -40,6 +40,10 @@ class FrameMetrics(
     val keypoints: FloatArray,
     /** The brightness (0..255) at which the brightest Rules.HIGHLIGHT_SHARE of the frame starts. */
     val highlight: Int = 0,
+    val shadowShare: Double = 0.0,
+    val shiftX: Double = 0.0,
+    val spreadX: Double = 0.0,
+    val spreadY: Double = 0.0,
 )
 
 /**
@@ -145,6 +149,8 @@ class FrameAnalyzer {
 
         var flow = Double.NaN
         var flowPx = 0.0
+        var spreadX = 0.0
+        var spreadY = 0.0
         var shiftX = 0f
         var shiftY = 0f
         var share = 0.0
@@ -179,6 +185,8 @@ class FrameAnalyzer {
                     flow = flowPx / SMALL_WIDTH
                     shiftX = xs[xs.size / 2]
                     shiftY = ys[ys.size / 2]
+                    spreadX = (xs[4 * xs.size / 5] - xs[xs.size / 5]).toDouble()
+                    spreadY = (ys[4 * ys.size / 5] - ys[ys.size / 5]).toDouble()
                 }
             }
         }
@@ -194,6 +202,8 @@ class FrameAnalyzer {
             trackedShare = share, luma = sum.toDouble() / small.size, clippedShare = clipped.toDouble() / small.size,
             small = small, smallWidth = SMALL_WIDTH, smallHeight = sh, keypoints = points,
             highlight = highlight,
+            shadowShare = (0..45).sumOf { histogram[it] }.toDouble() / small.size,
+            shiftX = shiftX.toDouble(), spreadX = spreadX, spreadY = spreadY,
         )
     }
 

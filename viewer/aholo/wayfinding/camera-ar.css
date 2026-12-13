@@ -29,6 +29,19 @@
 .wf-ar[data-mode="xr"] .cam header { top: calc(env(safe-area-inset-top, 0px) + 12px); }
 .wf-ar[data-mode="xr"] .cam footer { pointer-events: none; }
 .cam-search:focus-within + .cam-xr-actions { display: none; }
+.cam button:disabled { opacity: .56; cursor: default; }
+.cam button.cam-tag, .cam-tag-form button:first-of-type { background: var(--signal); color: var(--signal-ink); }
+.cam button.cam-target { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; background: transparent; cursor: crosshair; }
+.cam-preview { position: absolute; top: -9px; left: -9px; width: 18px; height: 18px; border: 2px solid #111; border-radius: 50%; background: var(--signal); pointer-events: none; }
+.cam-tag-panel { margin-top: 6px; background: var(--ink); border-radius: 8px; padding: 10px; }
+.cam-tag-panel p { margin: 0; font-size: 14px; }
+.cam-tag-form { display: flex; gap: 6px; flex-wrap: wrap; }
+.cam-tag-form:has(:not([hidden])) { margin-top: 8px; }
+.cam-tag-form input { width: 0; min-width: 94px; flex: 1; padding: 8px; color: var(--ink); background: white; font-size: 16px; user-select: text; }
+.cam.tagging :is(.cam-xr-actions,.cam-results,.cam-search input,.cam-tag) { display: none; }
+.cam.tagging .cam-search { justify-content: end; }
+.cam.tagging .cam-search > span { display: none; }
+.cam.tagging footer { pointer-events: none; }
 .cam-pins button { position: absolute; pointer-events: auto; top: 0; left: 0; height: 40px; min-height: 40px; max-width: 60vw; white-space: nowrap; background: var(--ink); box-shadow: var(--shadow); }
 .cam-pins button span { display: block; text-overflow: ellipsis; overflow: hidden; }
 .cam-pins button::after { content: ''; position: absolute; left: var(--pin); top: 100%; width: 3px; height: 12px; background: var(--signal); box-shadow: 0 1px 3px black; }

@@ -20,6 +20,7 @@ import { createStudio } from './studio.js';
 import { createEffects } from './effects.js';
 import { createDollhouse } from './dollhouse.js';
 import { createAR } from './ar.js';
+import { canTag, saveARTag } from '../../src/ar-tag.js';
 import { h, icon, formatDistance } from './dom.js';
 import { createJoystick } from './joystick.js';
 import { boundaryEdges } from '../../src/route.js';
@@ -155,10 +156,18 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
     // In another room: AR leads to the door, which is as far as this room's model goes.
     const destination = active?.exit ? `${active.exit.name}, the way to ${active.place.name}` : active?.place.name;
     const heading = walk.heading();
+    const opened=scene;
     ar.open({
       points, steps: describeRoute(points, { destination }).steps, destination,
       goal: active && { id: active.place.id, name: destination, point: active.target },
       walk, entries: runtime.entries, search: runtime.search, map: scene?.arMap,
+      saveTag: canTag(opened,location.origin) ? async (name,raw)=>{
+        if(opened!==scene) throw Error('This room has changed. Reopen AR.');
+        const next=await saveARTag(opened,venue,name,raw,location.origin);
+        if(opened!==scene) throw Error('Saved in the previous room.');
+        commit(next);
+        return runtime;
+      } : null,
       startNav: { x: player.point.x, y: player.point.y, z: player.point.z }, startYaw: Math.atan2(heading.x, heading.z),
     });
   }

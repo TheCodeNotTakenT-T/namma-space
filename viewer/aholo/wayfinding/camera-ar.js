@@ -6,13 +6,15 @@ import {liveDirection,routeDistance} from '../../src/ar-live.js';
 import {h, icon} from './dom.js';
 import './camera-ar.css';
 import {startXR} from './xr.js';
+import {tagEditor} from './ar-editor.js';
 import {inNavigation} from '../../src/xr-anchor.js';
 
 const label = (element, text) => { if (element.textContent !== text) element.textContent = text; };
 
 export function cameraAR(root, route, close, fallback=null) {
   const xr=Boolean(fallback);
-  const {walk,entries,search,map}=route;
+  const {walk,map}=route;
+  let {entries,search}=route;
   const navigation=walk.navigation(), eyeHeight=walk.eyeHeight();
   const tracker=createTracker({...route,eyeHeight,navigation});
   const layer=h('section',{class:'cam', 'aria-label':'Camera directions'});
@@ -44,6 +46,12 @@ export function cameraAR(root, route, close, fallback=null) {
   const sampling=document.createElement('canvas');
   const pixels=sampling.getContext('2d',{willReadFrequently:true});
   const buttons=new Map();
+  const editor=route.saveTag && tagEditor(layer,header,route,updated=>{
+    if(done) return;
+    entries=route.entries=updated.entries;
+    search=route.search=updated.search;
+    pins.replaceChildren();buttons.clear();
+  });
   const currentSensor=()=>performance.now()-latestSensor<1500 ? sensor : null;
   function choose(next) {
     goal=next;
@@ -92,7 +100,7 @@ export function cameraAR(root, route, close, fallback=null) {
       if(action) label(align,action);
     };
     const stop=startXR({root,route,draw,report,align,close,fallback});
-    return ()=>{done=true;stop();layer.remove();};
+    return ()=>{done=true;editor?.dispose();stop();layer.remove();};
   }
 
   // Relative deviceorientation is enough. Never switch between north and
@@ -270,6 +278,8 @@ export function cameraAR(root, route, close, fallback=null) {
   function draw(now,pose=tracker.current(currentSensor(),now)) {
     if(xr) {width=layer.clientWidth;height=layer.clientHeight;}
     else context.clearRect(0,0,width,height);
+    editor?.update(pose,now);
+    if(editor?.active) {pins.hidden=sign.hidden=true;return;}
     if(!pose) {
       pins.hidden=true;
       if(xr) {sign.hidden=true;lastRoute=-Infinity;destination=null;return;}
@@ -335,6 +345,7 @@ export function cameraAR(root, route, close, fallback=null) {
   begin();
   return ()=>{
     done=true;
+    editor?.dispose();
     cancelAnimationFrame(frame);
     worker?.terminate();
     document.removeEventListener('visibilitychange',clearPosition);

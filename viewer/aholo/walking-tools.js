@@ -265,6 +265,14 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     const end=new THREE.Vector3().copy(anchor).applyMatrix4(navToRaw);
     return !surface.blocked(eye.toArray(),end.toArray(),0.15/scale);
   }
+  /** A tap in AR starts at the real phone, independent of the desktop walker. */
+  function pickFrom(eye,direction){
+    if(!surface||!scale)return null;
+    const origin=new THREE.Vector3(...eye).applyMatrix4(navToRaw).toArray();
+    const ray=new THREE.Vector3(...direction).transformDirection(navToRaw).toArray();
+    const hit=surface.raycast(origin,ray,12/scale);
+    return hit?{raw:hit.point,distance:hit.distance*scale}:null;
+  }
   /** Put the walker on the walkable spot nearest to a point and, optionally, face another point. */
   function teleport(point,toward=null){
     if(!state)return false;
@@ -368,7 +376,7 @@ export function createWalkingTools({viewer,camera,control,container,dirty,onWalk
     toRaw:point=>new THREE.Vector3(point.x,point.y,point.z).applyMatrix4(navToRaw).toArray(),
     upRaw:()=>new THREE.Vector3(0,1,0).transformDirection(navToRaw).toArray(),
     metresPerUnit:()=>scale,eyeHeight:()=>eyeHeight,hasSurfaces:()=>drawables.length>0,
-    pickSurface,occluded,canSee,teleport,advance,heading,setHeading,
+    pickSurface,pickFrom,occluded,canSee,teleport,advance,heading,setHeading,
     prepare,doorway,enter,release,hold,
   };
   function drawMap(){ctx.clearRect(0,0,240,180);if(!bounds)return;const size=bounds.getSize(new THREE.Vector3());const k=Math.min(220/Math.max(size.x,.1),160/Math.max(size.z,.1));

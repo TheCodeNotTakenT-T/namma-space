@@ -7,6 +7,8 @@ import argparse
 from pathlib import Path
 import json
 import shutil
+import time
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -60,18 +62,90 @@ def cache_views(ws, config, detector, depth, prior_cache):
     write_json(ws.root / 'cache.json', dict(boxes=boxes, scale=scale))
 
 
-def replay(ws, config, check):
+def timed_review(original, model):
+    """Isolate the cost added inside places.run, including a new model load per scene."""
+    def measure(groups, frames, _):
+        import torch
+        from namma.place_check import Verifier
+        from threading import Event, Thread
+
+        def rss():
+            return int(Path('/proc/self/status').read_text().split('VmRSS:')[1].split()[0]) / 1024
+
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        before = torch.cuda.memory_allocated()
+        initial = rss()
+        samples = [initial]
+        done = Event()
+
+        def sample():
+            while not done.wait(.02):
+                samples.append(rss())
+
+        monitor = Thread(target=sample)
+        monitor.start()
+        try:
+            start = time.perf_counter()
+            verify = Verifier(model) if model else Verifier()
+            torch.cuda.synchronize()
+            loaded = time.perf_counter()
+            result = original(groups, frames, verify)
+            torch.cuda.synchronize()
+            end = time.perf_counter()
+        finally:
+            done.set()
+            monitor.join()
+        print(dict(candidates=len(groups), load_s=round(loaded-start, 2), total_s=round(end-start, 2),
+                   peak_gpu_MiB=round((torch.cuda.max_memory_allocated()-before)/2**20),
+                   sampled_rss_increase_MiB=round(max(samples+[rss()])-initial)), flush=True)
+        return result
+    return measure
+
+
+def contact_sheet(ws, groups, frames, chosen):
+    """Show the three original views for every group before running SigLIP."""
+    from namma.place_check import views
+    rows = []
+    for i, group in enumerate(groups):
+        cards = []
+        for det in views(group, frames):
+            image = cv2.imread(str(ws.dataset / 'images' / frames[det.frame].name))
+            h, w = image.shape[:2]
+            x, y, r, b = map(round, det.box)
+            cv2.rectangle(image, (x, y), (r, b), (0, 255, 255), max(2, w//400))
+            card = cv2.resize(image, (360, 240), interpolation=cv2.INTER_AREA)
+            label = f"{i} {group.cls} {'public' if any(group is g for g in chosen) else 'review'}"
+            cv2.putText(card, label, (4, 231), 0, .65, (0, 0, 0), 4)
+            cv2.putText(card, label, (4, 231), 0, .65, (255, 255, 255), 1, cv2.LINE_AA)
+            cards.append(card)
+        rows.append(np.hstack(cards))
+    if rows:
+        cv2.imwrite(str(ws.root/'groups.jpg'), np.vstack(rows))
+
+
+def replay(ws, config, check, additional=False):
     data = json.loads((ws.root / 'cache.json').read_text())
     frames = trainer.load_dataset(ws)[0]
     for frame in frames:
         frame.c2w[:3, 3] /= data['scale']
     names = iter(data['boxes'])
-    metrics, _ = places.run(ws, config, detector=lambda rgb, threshold: data['boxes'][next(names)],
-                            frames=frames, verifier=check)
-    if 'error' in metrics:
-        raise ValueError(metrics['error'])
+    choose = places.choose
+    def select(groups, maximum):
+        chosen = choose(groups, maximum)
+        if not check:
+            contact_sheet(ws, groups, frames, chosen)
+        # Separate diagnostic on groups suppressed by the older rules. Never
+        # mix these with the original public pin counts.
+        return groups if additional else chosen
+    def detect(rgb, threshold):
+        return data['boxes'][next(names)]
+    with patch.object(places, 'choose', select):
+        metrics, _ = places.run(ws, config, detector=detect, frames=frames, verifier=check)
+    if 'error' in metrics or metrics.get('warnings'):
+        raise ValueError(metrics)
     details = json.loads((ws.root / 'places/detections.json').read_text())
-    label = 'score' if check else 'audit'
+    label = 'additional' if additional else 'score' if check else 'audit'
     write_json(ws.root / (label + '.json'), details)
     print(ws.root.name, label, [(p['name'], p['frames']) for p in details], flush=True)
     cards = []
@@ -97,7 +171,7 @@ def replay(ws, config, check):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['cache', 'audit', 'score'])
+    parser.add_argument('action', choices=['cache', 'audit', 'score', 'additional'])
     parser.add_argument('root', type=Path)
     parser.add_argument('scenes', nargs='+')
     parser.add_argument('--source', type=Path)
@@ -113,13 +187,14 @@ if __name__ == '__main__':
     if args.action == 'cache':
         detector = places.Detector(args.detector)
         depth = None if args.prior_cache else priors._DepthAnything(args.depth)
-    elif args.action == 'score':
-        from namma.place_check import Verifier
-        check = Verifier(args.check_model) if args.check_model else Verifier()
+    elif args.action in ('score', 'additional'):
+        from namma import place_check
+        check = True
+        patch.object(place_check, 'review', timed_review(place_check.review, args.check_model)).start()
     for scene in args.scenes:
         job = prepare(args.root, scene, args.source)
         if args.action == 'cache':
             cache_views(job, cfg, detector, depth, args.prior_cache)
         else:
             cfg.places.max_views = len(json.loads((job.root / 'cache.json').read_text())['boxes'])
-            replay(job, cfg, check)
+            replay(job, cfg, check, args.action == 'additional')

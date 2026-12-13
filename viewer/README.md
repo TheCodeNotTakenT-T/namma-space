@@ -31,8 +31,8 @@ either name (the SHA-256 check still applies).
 
 ## 2. Look around and walk
 
-The viewer runs at `http://127.0.0.1:5174/aholo/?scene=<id>` (`npm run dev` starts it; the launcher does this
-for you). Free flight: **WASD** to move, drag to look. To walk with collisions, open **Walking setup**:
+Run `npm run dev` and open `http://127.0.0.1:5173/aholo/?scene=<id>`. If that port is busy, use the port Vite prints.
+The launcher starts the server for you. Use **WASD** to move and drag to look. For collisions, open **Walking setup**.
 
 1. **Load matching collision estimate**, then **Pick three floor points** on the floor.
 2. Enter one real distance in metres and **Pick measurement endpoints** for it.

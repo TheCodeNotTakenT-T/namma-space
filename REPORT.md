@@ -1,5 +1,7 @@
 # Field tests on codex/field-test
 
+**10 · Viewer address.** Corrected the README from 5174 to 5173. I started the local dev script with strict port checking, saw Vite 6.4.5 serve 127.0.0.1 on 5173, then stopped it. Follow the printed address if the port is occupied. Reverting this documentation commit restores the old URL.
+
 **9 · Training explanation.** I couldn't reproduce the 700-frame sentence in the current notebook source. That value still exists for old job compatibility. Advanced settings now explicitly describes new builds from the loaded configuration. Splitting is considered above 3,000 registered frames and, when scale is known, at least 25 m camera span. No training code or defaults changed. All five studio tests passed, including substitution of 1,234 and switching splitting off. Check the advanced panel in the next updated studio. Revert this commit to hide the guidance.
 
 **8 · File size at discovery.** Before, a file even one byte over the limit got as far as Build. Now its own row warns immediately, and Build stays locked until the selection is valid. No silent omission. The UI uses the driver’s byte limit including any local override. The four studio tests, video size guard and notebook check passed locally, including exactly 4 GB, +1 byte, a mixed selection and an override. No live account used. Revert this commit to move the check back to copy time only.

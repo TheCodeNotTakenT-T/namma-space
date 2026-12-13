@@ -181,12 +181,34 @@ def group(detections, min_views):
     return groups
 
 
+def publication_issue(g, groups):
+    """A detector cluster is a suggestion. Be more conservative with public pins.
+
+    Keep short glimpses of route landmarks. A distinctive fixture like a lectern
+    repeated all across a single room is often a bank of seats or desks. Look at
+    the original groups *before* the support cut, and don't count other rooms
+    at the opposite end of a building.
+    """
+    if VOCABULARY[g.cls][1] in {"desk", "info", "utility", "display"} and len(g.frames) < 12:
+        local = sum(other.cls == g.cls and np.linalg.norm(other.position - g.position) <= 12
+                    for other in groups)
+        if local > ROWS_LIMIT:
+            return "repeated nearby"
+    category = VOCABULARY[g.cls][1]
+    needed = 4 if category in {"entrance", "stairs", "safety", "washroom"} else 6
+    if len(g.frames) < needed:
+        return "few sightings"
+    return None
+
+
 def choose(groups, max_places):
     """Leave out crowded row classes, merge same-kind places in one spot, keep the best `max_places`."""
     counts = {}
     for g in groups:
         counts[g.cls] = counts.get(g.cls, 0) + 1
-    kept = [g for g in groups if VOCABULARY[g.cls][1] is not None and not (VOCABULARY[g.cls][4] and counts[g.cls] > ROWS_LIMIT)]
+    kept = [g for g in groups if VOCABULARY[g.cls][1] is not None
+            and not (VOCABULARY[g.cls][4] and counts[g.cls] > ROWS_LIMIT)
+            and not publication_issue(g, groups)]
     kept.sort(key=lambda g: (-len(g.frames), -g.score))
     chosen = []
     for g in kept:
@@ -302,6 +324,7 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
     out = ws.root / "places"
     out.mkdir(parents=True, exist_ok=True)
     venue_path, detail_path = out / "venue.json", out / "detections.json"
+    (out / "review.json").write_text("[]")
     title = ws.job.get("title") or ws.job.get("job_id", "Namma Space")
     started = time.time()
     if not pc.enabled:
@@ -366,6 +389,12 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
                 detections.append(Detection(cls, score, int(i), point, box, (box[2] - box[0]) * distance / K[0, 0]))
         groups = group(detections, pc.min_views)
         chosen = choose(groups, pc.max_places)
+        # Local review only. Never copy uncertain labels to the website or its search index.
+        review = [{"class": g.cls, "reason": issue, "frames": len(g.frames),
+                   "position": g.position.tolist(), "best_frame": frames[g.best.frame].name,
+                   "best_box": [round(x) for x in g.best.box]}
+                  for g in groups if (issue := publication_issue(g, groups))]
+        (out / "review.json").write_text(json.dumps(review, indent=1))
         venue = to_venue(chosen, title)
         venue_path.write_text(json.dumps(venue, indent=1))
         detail_path.write_text(json.dumps([{"name": p["name"], "class": g.cls, "frames": len(g.frames),
@@ -378,7 +407,7 @@ def run(ws, cfg, detector=None, frames=None, mesh_ray=None, rendered=None):
         ws.log(f"places: {len(picks)} frames, {boxes} boxes, {len(detections)} placed in 3D, {len(groups)} seen in "
                f">= {pc.min_views} frames, {len(chosen)} places: " + ", ".join(p["name"] for p in venue["pois"]))
         return {"enabled": True, "frames": int(len(picks)), "boxes": boxes, "detections": len(detections),
-                "groups": len(groups), "places": len(chosen), "by_kind": found_classes,
+                "groups": len(groups), "places": len(chosen), "by_kind": found_classes, "review": len(review),
                 "seconds": round(time.time() - started, 1)}, [venue_path, detail_path]
     except Exception as error:  # a website without automatic places is still a website
         ws.log(f"WARNING places: automatic places failed ({type(error).__name__}: {error}); none added")

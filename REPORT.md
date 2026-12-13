@@ -10,6 +10,12 @@ Starting at `astra` (`f64723a`). The earlier report follows below. AR is untouch
 
 I want two independent checks. Can the model predict actual photographs taken beyond the training cameras, and how much of its detail survives the trip to the visitor? I will keep ordinary interleaved test views separate from a region withheld by camera position. The published church score uses different conditions and cannot say which stage failed here.
 
+## Fewer guesses on the map
+
+Three sightings used to be enough for a public destination. Route landmarks now require four. Other suggestions require six, rising to twelve for clusters of more than three matching fixtures within 12 scene units. Candidates that miss these checks stay in the builder's `places/review.json` with the frame and box for review. Hand edits are unaffected.
+
+Replaying the published positions and counts through this decision cut Church from 15 pins to 5. All five podiums and the three-frame table dropped out. The two doors, two desks and one notice board still need visual verification. Common Room kept 3 of 3, including the 123-frame table. Classroom kept 4 of 6 including the projector and both doors, losing the printer and bin. A brief view of a real fixture can also disappear. This is a support check on existing results. I could not rerun OWLv2 here. Review the flagged frames in the next build. Both `tests/test_place_evidence.py` and `tests/test_auto_places.py` passed including viewer validation. Undo by reverting the public pin commit and rebuilding places and site.
+
 ---
 
 # Namma Space • results on astra

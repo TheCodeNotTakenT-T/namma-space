@@ -13,6 +13,19 @@ from namma.workspace import write_json
 
 
 class StudioTest(unittest.TestCase):
+    def test_split_guidance_follows_the_running_engine(self):
+        cfg = Config()
+        def text():
+            return studio.build_head("Build", "", "", "", "")
+        self.assertIn(f"{cfg.train.part_frames:,} registered frames", text())
+        self.assertIn(f"{cfg.train.part_min_extent:g} m", text())
+        self.assertNotIn("700 frames", text())
+        with patch("namma.studio.Config", return_value=cfg):
+            cfg.train.part_frames = 1234
+            self.assertIn("1,234 registered frames", text())
+            cfg.train.part_frames = 0
+            self.assertNotIn("train in parts", text())
+
     @patch("namma.studio.driver.MAX_VIDEO_BYTES", 4_000_000_000)
     def test_size_warning_at_discovery(self):
         files = [{"name": "ok", "bytes": 4_000_000_000}, {"name": "<big>", "bytes": 4_000_000_001}]

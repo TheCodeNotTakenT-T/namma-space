@@ -378,6 +378,13 @@ then <i>Custom token</i>: <i>Get started</i>, and name it <code>Namma Space</cod
 
 
 def build_head(button, ppisp, overrides, token, remember, web=False):
+    train = Config().train
+    split = ""
+    if train.strategy == "mcmc" and train.part_frames > 0:
+        extent = (f" With a measured scale the camera positions must also span at least {train.part_min_extent:g} m."
+                  if train.part_min_extent > 0 else "")
+        split = (f'<p class="ns-hint">New builds use one model by default. Above {train.part_frames:,} registered '
+                 f'frames the space may train in parts.{extent}</p>')
     action = "Publish automatically · change Cloudflare token" if web else "Get a public link · connect Cloudflare"
     online = (f'<details class="ns-advanced" style="margin:0 0 14px"><summary>{action}</summary>'
               '<div class="ns-plate"><p class="ns-lede">Use a free Cloudflare account. With a valid token, '
@@ -388,7 +395,7 @@ def build_head(button, ppisp, overrides, token, remember, web=False):
         return online
     output = "This space will go online automatically." if web else "Download the website when it’s ready."
     return (f'{online}<div class="ns-row">{button}<span>{output} Keep this tab open.</span></div>'
-            f'<details class="ns-advanced"><summary>Advanced settings</summary><div class="ns-plate">{ppisp}'
+            f'<details class="ns-advanced"><summary>Advanced settings</summary><div class="ns-plate">{split}{ppisp}'
             f'<p class="ns-hint">Settings overrides (JSON), for experiments only:</p>{overrides}</div></details>')
 
 

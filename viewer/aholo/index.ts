@@ -1,5 +1,6 @@
 import {
     createViewer,
+    Events,
     setViewerConfig,
     PerspectiveCamera,
     BackgroundMode,
@@ -12,6 +13,7 @@ import {
 import { CameraControl } from './camera-control.js';
 import {createWalkingTools} from './walking-tools.js';
 import {ResolutionBudget} from './performance.js';
+import {watchOpening} from './opening.js';
 import {validateViewerManifest, sceneIdentity} from './saved-walk.js';
 import {createWayfinding} from './wayfinding/index.js';
 
@@ -55,6 +57,7 @@ let viewer: ReturnType<typeof createViewer>;
 let camera: PerspectiveCamera;
 let control: CameraControl;
 let currentSplat: any = null;
+let opening: ReturnType<typeof watchOpening> | null = null;
 let currentCentroid = new Vector3(0, 0, 0);
 let currentBoundingDim = 2.0;
 // Up to 200,000 splat centres (x, y, z triples), kept to work out where the walls are.
@@ -267,6 +270,7 @@ async function loadSplatSource(source: string | File, displayName: string, fileS
         }
 
         const splat = await SplatUtils.createSplat(data);
+        if (pairing?.walkingSetup) opening = watchOpening(splat, Events);
         viewer.getScene().add(splat);
         currentSplat = splat;
         walkingTools?.setSource(pairing || null);
@@ -324,13 +328,16 @@ async function loadSplatSource(source: string | File, displayName: string, fileS
             }
         }
         applyViewerPipeline();
-        updateLoadingState(false);
+        // Keep the same loading frame through the handoff to walking. Otherwise
+        // the first, partially sorted splats flash through while venue.json loads.
+        if (!pairing?.walkingSetup) updateLoadingState(false);
         if (!pairing) showToast(`Loaded ${displayName} (${count.toLocaleString()} splats)`, 'success');
     } catch (err: any) {
         console.error('Failed to load splat:', err);
         updateLoadingState(false);
         fileStatusDot.className = 'file-status-dot error';
         splatCountEl.textContent = '(Error)';
+        if (pairing) throw err;
         showToast(err?.message || 'Failed to load point cloud', 'error');
     }
 }
@@ -615,10 +622,30 @@ function setupUI() {
 
 // Bootstrap
 async function loadRoomManifest(url: URL, {library = false} = {}) {
+    try {
+        await openRoom(url, library);
+    } finally {
+        opening?.dispose();
+        opening = null;
+        updateLoadingState(false);
+        const poster = loadingOverlay.querySelector('.opening-frame');
+        if (poster) setTimeout(() => poster.remove(), 450); // let the overlay fade out
+    }
+}
+
+async function openRoom(url: URL, library: boolean) {
     if (url.origin !== location.origin) throw Error('Room manifest must be hosted with this viewer.');
     const response = await fetch(url);
     if (!response.ok) throw Error('Room manifest is unavailable.');
     const manifest = validateViewerManifest(await response.json());
+    if (manifest.opening) {
+        const image = new Image();
+        image.alt = '';
+        image.className = 'opening-frame';
+        image.fetchPriority = 'high';
+        image.src = new URL('opening.jpg', url).href;
+        loadingOverlay.prepend(image);
+    }
     const pairing = {title: manifest.title, splatHash: manifest.splat.sha256, splatBytes: manifest.splat.bytes, splatParts: manifest.splat.parts,
          collisionUrl: new URL(manifest.collision.file, url).href,
          collisionHash: manifest.collision.sha256, initialView: manifest.initialView,
@@ -637,13 +664,12 @@ async function loadRoomManifest(url: URL, {library = false} = {}) {
     if (walkingTools.hasSavedSetup()) {
         updateLoadingState(true, manifest.title, 'Working out where you can walk');
         setLoadingProgress(0.98);
-        try {
-            await walkingTools.resumeSaved();
-            // The first frames at the entrance still show the previous depth order; reveal the room once
-            // the renderer has re-sorted for this viewpoint (about a second, measured).
-            await new Promise(resolve => setTimeout(resolve, 1000));
-        } finally { updateLoadingState(false); }
-        wayfinding.arrive();
+        await walkingTools.resumeSaved();
+        needsRender = true;
+        if (opening) await opening.presented();
+        else await new Promise(resolve => setTimeout(resolve, 1000));
+        // Crossfade directly to the complete model. The old radial reveal
+        // hid the far wall for up to 2.8 s after the entrance was ready.
     }
     // Without a saved walking setup the setup tools are needed; with one, the wayfinding view has taken over.
     document.getElementById('app')?.classList.remove('wf-boot');

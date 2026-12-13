@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import torch
 
-from namma.opening import select
+from namma.opening import select, write_preview
 from namma.workspace import write_json
 
 
@@ -47,6 +47,8 @@ def replay(d):
     images = []
     for key, index in [('before', 0), ('after', scores['selected'])]:
         pixels, alpha = draw(poses[index], 1280, 720)
+        if key == 'after':
+            write_preview(d, poses[index], pixels)
         image = (pixels[:, :, :3].clip(0, 1) * 255).round().astype(np.uint8)[:, :, ::-1]
         cv2.imwrite(str(d / (key + ".png")), image)
         # Independent of the ranker: count full-size pixels below half opacity.

@@ -2,7 +2,17 @@
 
 Starting at `astra` (`f64723a`). The earlier report follows below. AR is untouched.
 
-**The strongest measured result so far** is that the model starts with too little coverage on short runs. With the same 101,808 points, same 238 training views and a second seed at 3,000 steps, the larger starting radius improved 39 of 39 distant views. It reduced holes more reliably than it recovered fine detail. The original cloud runs use depth, more steps and many more splats, so the full-size check below gates that change.
+**For the next unseen room** use the ordinary build on this branch. It picks an entrance by rendering the room, keeps that picture in place until walking is ready, and requires stronger evidence for suggested places. The production training settings are unchanged. No `sparse_preview` or extra optical-flow seeds. The full-size classroom experiment is on hold.
+
+## First picture through first step
+
+The old viewer could expose the unready model between downloads. It also explicitly hid distant surfaces for up to 2.8 seconds after arriving. In a local reload I saw the altar go black even after waiting for the renderer. The new viewer shows a 1280 × 720 render from the chosen eye (77–157 kB across these rooms), starts the 3D camera there, waits for sorting and two stable frames with a six-second escape, and crossfades without erasing the far wall.
+
+I repackaged the three published models locally and checked all three in the browser. The church kept its altar on initial entry and reload. The Common Room kept the rear wall and the table label. I stepped right in Classroom. The production viewer built and 92 tests passed. Local replays used `tests/opening_replay.py` and `tests/replay_site.py`. A fresh phone visit still needs checking. Revert the handoff commit to remove the preview, leaving the selected walking entrance in place.
+
+## Short-run evidence only
+
+With the same 101,808 points, same 238 training views and a second seed at 3,000 steps, the larger starting radius improved 39 of 39 distant views. It reduced holes more reliably than it recovered fine detail. The effect shrank with training time. This is **not** a recommendation for 30,000 steps with depth.
 
 | Room, 3,000 steps | PSNR before → after | SSIM before → after | Pixels below half opacity | PSNR wins |
 |---|---:|---:|---:|---:|
@@ -39,7 +49,9 @@ I replayed the three published SPZ files with gsplat. The comparison pictures ar
 
 All three passed the original website packager and walking setup validator. Check a freshly built site on a phone. A narrow portrait frame can crop differently. Undo by reverting the opening commit and rebuilding site.
 
-## Full-size check for Claude
+## Parked experiment, not part of a normal build
+
+Do not run this for the new room. These are reproduction notes for a future full-size comparison only.
 
 Use this checkout of `codex/realism` in a prepared molab GPU environment. Supply the team's full **classroom** capture as a local file. Run from the repo root. The runner needs its normal Pages credential supplied privately as the environment variable `CLOUDFLARE_API_TOKEN`. No login files, repository sync or Drive operations are part of this script.
 

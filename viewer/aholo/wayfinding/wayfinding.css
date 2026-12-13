@@ -265,6 +265,11 @@ kbd {
 /* ---- loading ---- */
 .loading-overlay { background: #0b0c0e !important; backdrop-filter: none !important; align-items: center; justify-content: center; }
 .loading-overlay .spinner { display: none; }
+.opening-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.loading-overlay:has(.opening-frame) { justify-content: flex-end; overflow: hidden; }
+.opening-frame ~ .loading-block { position: relative; isolation: isolate; padding-bottom: max(42px, env(safe-area-inset-bottom)); }
+.opening-frame ~ .loading-block::before { content: ''; position: absolute; inset: -120px -100vw 0; z-index: -1;
+  background: linear-gradient(transparent, rgba(9,10,12,.84) 57%, #090a0c); }
 .loading-block { width: min(420px, calc(100vw - 64px)); display: flex; flex-direction: column; gap: 14px; font-family: var(--font-ui); }
 .loading-wordmark { font: 700 15px/1 var(--font-sign); letter-spacing: 0.16em; text-transform: uppercase; color: var(--signal); }
 .loading-title { font: 600 44px/1 var(--font-sign) !important; letter-spacing: 0.005em; color: var(--paper) !important; text-wrap: balance; }

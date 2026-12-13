@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {watchOpening} from '../aholo/opening.js';
+
+test('waits for a sort and two stable frames at the walking camera, even when the first sort was fast', async t => {
+  const events = {SplatSortedEvent: 'sorted', SplatRenderingStabilityChangedEvent: 'stable'};
+  const listeners = new Map();
+  let next;
+  globalThis.requestAnimationFrame = tick => { next = tick; return 1; };
+  globalThis.cancelAnimationFrame = () => { next = null; };
+  t.after(() => { delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame; });
+  const view = watchOpening({on: (name, fn) => listeners.set(name, fn), off: name => listeners.delete(name)}, events);
+  listeners.get('sorted')();
+  listeners.get('stable')(true);
+  const ready = view.presented();
+  next();
+  listeners.get('stable')(false);
+  next();
+  next();
+  assert.ok(next);
+  listeners.get('stable')(true);
+  next();
+  assert.ok(next);
+  next();
+  assert.equal(next, null);
+  await ready;
+  listeners.get('stable')(false);
+  await view.presented(5);
+  assert.equal(next, null);
+  view.dispose();
+  assert.equal(listeners.size, 0);
+});

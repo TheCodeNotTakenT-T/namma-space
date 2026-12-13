@@ -105,6 +105,18 @@ def add_camera_map(dataset, site, work):
     return views
 
 
+def add_opening(site, work):
+    """Attach the selected view only to this job's portable site."""
+    from namma.workspace import write_json
+
+    manifest = site / "scene" / "scene.json"
+    data = json.loads(manifest.read_text())
+    data["initialView"] = json.loads((work / "opening.json").read_text())
+    data["opening"] = {"file": "opening.jpg"}
+    shutil.copyfile(work / "opening.jpg", manifest.parent / "opening.jpg")
+    write_json(manifest, data)
+
+
 def run(ws, cfg):
     ensure_viewer(ws)
     if not (VIEWER / "dist" / "aholo" / "index.html").exists():
@@ -155,6 +167,8 @@ def run(ws, cfg):
     ws.status(message="Writing the website")
     _run(ws, "node", VIEWER / "scripts" / "package-aholo-scene.mjs", "--scene", scene, "--library", work / "scene-library",
          "--output", site, "--output-root", ws.root, *(["--setup", work / "walking-setup.json"] if walking else ["--inspection"]))
+    if walking and walking.get("opening"):
+        add_opening(site, work)
     ar_views = 0
     if walking:
         ws.status(message="Preparing visual landmarks for camera directions")

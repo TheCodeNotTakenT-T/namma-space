@@ -71,6 +71,7 @@ export function validateViewerManifest(m) {
     if (vector(v.up, 3) && Math.abs(Math.hypot(...v.up) - 1) < 1e-3) clean.initialView.up = v.up;
   }
   if (m.walkingSetup) clean.walkingSetup = validateWalk(m.walkingSetup, {splatHash: m.splat.sha256, collisionHash: m.collision.sha256});
+  if (m.opening?.file === 'opening.jpg' && clean.walkingSetup) clean.opening = {file:'opening.jpg'};
   if (m.arMap?.file === 'ar.json' && sha(m.arMap.sha256)) clean.arMap = {file:'ar.json',sha256:m.arMap.sha256};
   // Places and zones (venue.json, next to the manifest). Its contents are validated when it is loaded.
   if (m.venue !== undefined) {

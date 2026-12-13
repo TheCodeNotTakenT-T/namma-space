@@ -71,11 +71,24 @@ def select(model, setup, poses):
                        before=stats[0], after=stats[best]), draw
 
 
+def write_preview(work, pose, pixels):
+    """The first frame and the camera used to draw it. No source photographs."""
+    view = camera(pose, 1280, 720)
+    metadata = dict(position=pose["position"], up=pose["up"], rotation=view.c2w[:3, :3].tolist(),
+                    height=view.height, fy=float(view.K[1, 1]))
+    bgr = (pixels[:, :, :3].clip(0, 1) * 255).round().astype(np.uint8)[:, :, ::-1]
+    if not cv2.imwrite(str(work / "opening.jpg"), bgr, [cv2.IMWRITE_JPEG_QUALITY, 90]):
+        raise OSError("Could not write entry image")
+    write_json(work / "opening.json", metadata)
+
+
 def run(model_path, setup_path, candidates):
     model = torch.load(model_path, map_location="cpu", weights_only=True)
     poses = json.loads(Path(candidates).read_text())
     setup = json.loads(Path(setup_path).read_text())
-    updated, summary, _ = select(model, setup, poses)
+    updated, summary, draw = select(model, setup, poses)
+    pose = poses[summary["selected"]]
+    write_preview(Path(setup_path).parent, pose, draw(pose, 1280, 720)[0])
     if summary["selected"]:
         write_json(setup_path, updated)
     return summary

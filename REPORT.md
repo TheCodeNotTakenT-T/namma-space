@@ -30,6 +30,20 @@ I replayed the three published SPZ files with gsplat. The comparison pictures ar
 
 All three passed the original website packager and walking setup validator. Check a freshly built site on a phone. A narrow portrait frame can crop differently. Undo by reverting the opening commit and rebuilding site.
 
+## Full-size check for Claude
+
+Use this checkout of `codex/realism` in a prepared molab GPU environment. Supply the team's full **classroom** capture as a local file. Run from the repo root. The runner needs its normal Pages credential supplied privately as the environment variable `CLOUDFLARE_API_TOKEN`. No login files, repository sync or Drive operations are part of this script.
+
+```bash
+.venv/bin/python scripts/realism_run.py /path/to/classroom.mp4 --publish-new
+```
+
+Budget 3–5 hours on the 96 GB machine for this one-room trial. This is an estimate from the brief's 90-minute build time and three training passes sharing one solve. Initial environment installation would add around 20–40 minutes. Outputs are under a fresh `output/realism-*` folder. The script compares two full training runs with real depth enabled, saves `pictures/` and both sets of per-frame scores, and records the decision in `result.json`. The last pass restores normal path coverage for the site. No public benchmark footage should ever be used with the publish flag.
+
+The new training choice loses unless the distant group gains at least 0.30 dB and 0.003 SSIM, more than half its views gain PSNR, and the share of low-opacity pixels grows by at most 0.5 percentage points. Ordinary views may lose at most 0.10 dB and 0.002 SSIM. A failed threshold uses the control for the site. Even if it passes, reject the change if it smears the blackboard or furniture in the comparison pictures.
+
+This creates a fresh static preview with packaged places and no live editing. The script does not have an update path. It requests a random new project, checks its identity and empty deployment history, and stops on conflicts or uncertain responses. Omit `--publish-new` to stay local. I tested the conflict handling with a fake service. I did not run molab or deploy. Undo by removing the runner commit. The earlier entrance and pin changes work independently.
+
 ## Testing the surface
 
 I used the published Room dataset and the project's 30 s classroom sample. The test removes the outer eighth along the longest camera axis, including revisits. It takes every eighth remaining view as an ordinary holdout. The cameras and sparse geometry use the common solve. I require two training observations per seed and recompute colours from training pixels only. The solve itself used all frames. There are no depth priors on this laptop.

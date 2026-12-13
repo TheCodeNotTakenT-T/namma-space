@@ -496,17 +496,17 @@ def near_cameras(means, cams, radius):
 
 
 class Trainer:
-    def __init__(self, ws, cfg, device="cuda"):
+    def __init__(self, ws, cfg, device="cuda", *, dataset=None, partitions=None):
         """Loads the data and prepares training the whole space for train.steps."""
         self.ws, self.cfg, self.tc, self.device = ws, cfg, cfg.train, device
         sparse = ws.dataset / "sparse"
         fingerprint = "".join(sha256_file(p) for p in sorted(sparse.glob("*.bin")))
         self.base_settings = cfg.stage_hash("frames", "sfm", "priors", "train") + ":" + fingerprint[:32]
-        self.frames, xyz, rgb = load_dataset(ws)
+        self.frames, xyz, rgb = load_dataset(ws) if dataset is None else dataset
         if len(xyz) < 100:
             raise RuntimeError(f"Only {len(xyz)} sparse points to initialise from")
         self.center, self.norm = normalise(self.frames, xyz) if self.tc.normalize_world else (torch.zeros(3), 1.0)
-        self.all_train_ids, self.all_test_ids = split(self.frames, self.tc.test_every)
+        self.all_train_ids, self.all_test_ids = split(self.frames, self.tc.test_every) if partitions is None else partitions
         self.scale = scene_scale(self.frames)
         self.has_priors = any(f.has_depth for f in self.frames)
         self.metric = self.has_priors and bool((ws.receipt("priors") or {}).get("metrics", {}).get("metric_scale"))

@@ -3,7 +3,6 @@ import argparse
 import json
 import time
 from pathlib import Path
-from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -81,6 +80,15 @@ def evaluate(trainer, out, near, far, dist):
     return rows
 
 
+def trial(ws, cfg):
+    frames = t.load_dataset(ws)[0]
+    train, near, far, distance = groups(frames)
+    xyz, rgb = training_points(ws, frames, train)
+    print('starting', len(xyz), 'from', len(train), 'views', cfg.train.value("init_scale"), flush=True)
+    tr = t.Trainer(ws, cfg, dataset=(frames, xyz, rgb), partitions=(train, near + far))
+    return tr, near, far, distance / tr.norm
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('dataset', type=Path)
@@ -98,13 +106,7 @@ def main():
     cfg = Config.from_dict({'train': dict(args.settings, steps=args.steps, steps_per_frame=0)})
     ws = Workspace(out)
     ws.dataset = args.dataset.resolve()
-    frames, _, _ = t.load_dataset(ws)
-    train, near, far, distance = groups(frames)
-    xyz, rgb = training_points(ws, frames, train)
-    print('starting', len(xyz), 'from', len(train), 'views', cfg.train.value("init_scale"), flush=True)
-    with patch.object(t, 'load_dataset', return_value=(frames, xyz, rgb)), \
-            patch.object(t, 'split', return_value=(train, near + far)):
-        tr = t.Trainer(ws, cfg)
+    tr, near, far, distance = trial(ws, cfg)
     print('world scale', tr.norm, 'lr scale', tr.lr_scale, flush=True)
     start = time.perf_counter()
     for step in range(args.steps):
@@ -114,8 +116,8 @@ def main():
     tr._pool.shutdown()
     seconds = time.perf_counter() - start
     tr.export_final()
-    rows = evaluate(tr, out, near, far, distance / tr.norm)
-    write_json(out / "scores.json", dict(steps=args.steps, settings=args.settings, seed=args.seed, train=train,
+    rows = evaluate(tr, out, near, far, distance)
+    write_json(out / "scores.json", dict(steps=args.steps, settings=args.settings, seed=args.seed, train=tr.train_ids,
                                        seconds=seconds, splats=tr.exported_gaussians, rows=rows))
 
 

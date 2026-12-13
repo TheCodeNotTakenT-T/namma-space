@@ -1,3 +1,13 @@
+# Field tests on codex/field-test
+
+Started from `codex/realism` at `90e5cd3`. The first new build confirmed the smoother entrance. Repeated mistakes survived the sighting count. I will keep the existing capture route as the default and test a sideways view in the time already reserved for the close pass. AR stays unchanged.
+
+## How I will check the labels
+
+Use the previous rooms and public Room for development. Reserve the public Kitchen and Bonsai scenes for evaluation after freezing the decision. Judge each original automatic pin from source crops without seeing the new decision. Count correct objects retained, mistaken names and duplicate objects separately. A smaller total by itself earns no credit. Keep the test pictures local.
+
+---
+
 # Realism study on codex/realism
 
 Starting at `astra` (`f64723a`). The earlier report follows below. AR is untouched.

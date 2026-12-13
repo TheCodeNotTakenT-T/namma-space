@@ -343,13 +343,18 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     /** Stop pressed: if the loop is still open, offer to walk back to the start first. */
     fun requestStop() {
         if (!_state.value.recording) return
-        if (monitor.loopClosed || _state.value.returning || loopRef == null) stopNow()
+        if (monitor.loopClosed || _state.value.returning || _state.value.ghost == null) stopNow()
         else _state.update { it.copy(askReturn = true) }
     }
 
     fun guideBack() {
         monitor.returning = true
         _state.update { it.copy(askReturn = false, returning = true) }
+    }
+
+    fun hideStart() {
+        monitor.hideStart()
+        _state.update { it.copy(returning = false, live = monitor.live) }
     }
 
     fun keepFilming() = _state.update { it.copy(askReturn = false) }
@@ -492,15 +497,17 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     private fun loopWork(m: FrameMetrics, t: Double) {
         val ref = loopRef
         if (ref == null) {
-            if (t > 1.0 && m.corners >= Rules.LOW_DETAIL) {
+            // Anchor the guide to the opening, never a newly textured wall halfway through the walk.
+            if (t <= 0.0 || t > 2.0) return
+            if (m.corners >= Rules.LOW_DETAIL) {
                 val d = Brief.describe(m.small, m.smallWidth, m.smallHeight, m.keypoints)
-                if (d.count >= 30) {
-                    loopRef = d
-                    val ghost = ghostOf(m)
-                    _state.update { it.copy(ghost = ghost) }
-                }
+                if (d.count >= 30) loopRef = d
             }
-        } else if (!monitor.loopClosed && t > 8 && t - lastLoopCheck >= 0.5) {
+            if (loopRef != null || _state.value.ghost == null) {
+                val ghost = ghostOf(m)
+                _state.update { it.copy(ghost = ghost) }
+            }
+        } else if (t > 8 && t - lastLoopCheck >= 0.5) {
             lastLoopCheck = t
             monitor.loopEvidence(Brief.match(ref, Brief.describe(m.small, m.smallWidth, m.smallHeight, m.keypoints)), t)
         }

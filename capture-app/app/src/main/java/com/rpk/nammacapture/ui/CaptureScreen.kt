@@ -125,8 +125,9 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
         val frame = Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
         CameraPreview(frame, onAvailable = vm::attachPreview, onDestroyed = vm::detachPreview)
         val ghost = state.ghost
-        if (state.returning && ghost != null) {
-            Image(ghost, "Starting view", frame.alpha(0.38f).rotate((state.camera?.orientationHint ?: 0).toFloat()),
+        if (state.recording && (state.returning || live.showStart) && ghost != null) {
+            val angle = state.camera?.takeIf { it.analysisStream }?.orientationHint ?: 0
+            Image(ghost, "Starting view", frame.alpha(if (state.returning) 0.38f else 0.26f).rotate(angle.toFloat()),
                 contentScale = ContentScale.FillBounds)
         }
 
@@ -234,7 +235,9 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
             when {
                 state.recording -> {
                     Pill { RecTimer(clock(live.elapsedSec)) }
-                    if (!compact) state.lock?.let { lock ->
+                    if ((state.returning || live.showStart) && state.ghost != null) Pill(onClick = vm::hideStart) {
+                        Text("Hide start", color = Palette.Accent, fontSize = 14.sp)
+                    } else if (!compact) state.lock?.let { lock ->
                         Pill { LockSummary(lock.controls, lock.controls.firstOrNull { it.key == "AE" }?.value.orEmpty()) }
                     }
                     Spacer(Modifier.weight(1f))

@@ -113,6 +113,9 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     private var jumpShowUntil = -1.0
     private var leftStart = false
     private var loopHits = 0
+    private var nearHits = 0
+    private var lastStartMatch = -100.0
+    private var startHidden = false
     @Volatile var loopClosed = false
         private set
     private var loopClosedAt = Double.NaN
@@ -179,6 +182,9 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         jumpShowUntil = -1.0
         leftStart = false
         loopHits = 0
+        nearHits = 0
+        lastStartMatch = -100.0
+        startHidden = false
         loopClosed = false
         loopClosedAt = Double.NaN
         loopStrength = 0f
@@ -405,6 +411,10 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         if (!recording) return
         loopStrength = (matches.toFloat() / R.LOOP_MATCHES).coerceIn(0f, 1f)
         if (t > 8 && matches < R.LOOP_AWAY_MATCHES) leftStart = true
+        if (leftStart && t > 30 && matches >= R.LOOP_NEAR_MATCHES) {
+            nearHits = if (t - lastStartMatch <= 1.5) nearHits + 1 else 1
+            lastStartMatch = t
+        } else nearHits = 0
         if (leftStart && t > 30 && matches >= R.LOOP_MATCHES) {
             loopHits++
             if (loopHits >= 2 && !loopClosed) {
@@ -412,6 +422,19 @@ class QualityMonitor(private val hasBarometer: Boolean) {
                 loopClosedAt = t
             }
         } else loopHits = 0
+    }
+
+    @Synchronized
+    fun hideStart() {
+        returning = false
+        startHidden = true
+        live = live.copy(showStart = false)
+    }
+
+    private fun nearStart(t: Double): Boolean {
+        val visual = nearHits >= 2 && t - lastStartMatch in 0.0..1.5
+        val pathReturn = backAtStart && t - backAtStartAt in 0.0..5.0
+        return visual || pathReturn
     }
 
     @Synchronized
@@ -499,6 +522,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             turnTarget = turnTarget.toFloat(), turnFast = turnFast.toFloat(),
             heightM = mo.heightM, path = path.toFloatArray(), backAtStart = backAtStart,
             loopClosed = loopClosed, loopStrength = loopStrength,
+            showStart = !startHidden && !completeAt.isNaN() && nearStart(t) && recovery.target == null && alarm == null,
             passProgress = if (!returning && t - completeAt in 0.0..R.CLOSE_PASS_S)
                 ((t - completeAt) / R.CLOSE_PASS_S).toFloat() else null,
             doorwayHold = door?.let { (it.held / R.DOORWAY_HOLD_S).toFloat().coerceIn(0f, 1f) },
@@ -544,8 +568,11 @@ class QualityMonitor(private val hasBarometer: Boolean) {
                 else Coach(CoachLevel.GOOD, WalkGuide.SEEN, "Show the same detail from the other side.")
             return Coach(CoachLevel.INFO, CLOSE_PASS, WalkGuide.PASS)
         }
-        if (!completeAt.isNaN()) return if (loopClosed) Coach(CoachLevel.GOOD, "Room covered", "You can stop now")
-            else Coach(CoachLevel.GOOD, WalkGuide.BACK, "Face the way you started, then stop.")
+        if (!completeAt.isNaN()) return when {
+            loopClosed && nearStart(t) -> Coach(CoachLevel.GOOD, "Room covered", "You can stop now")
+            !startHidden && nearStart(t) -> Coach(CoachLevel.INFO, WalkGuide.BACK, "Line up with the faint starting view")
+            else -> Coach(CoachLevel.GOOD, WalkGuide.BACK, "Face the way you started, then stop.")
+        }
         // The main pass is level: pointing down early on fills only the floor ring and "directions left" never moves
         // (R04 spent its first 4 minutes 30-40° down).
         if (eye < R.EYE_SECTORS_NEEDED && lowPitchRun > R.LOW_PITCH_NUDGE_S)

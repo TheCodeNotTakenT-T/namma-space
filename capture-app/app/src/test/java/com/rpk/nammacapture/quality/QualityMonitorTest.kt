@@ -349,6 +349,52 @@ class QualityMonitorTest {
     }
 
     @Test
+    fun startOverlayRequiresCoverageAndFreshProximityAndCanBeHidden() {
+        val q = monitor()
+        var t = q.run(0.0, 32.0, m = { motion(turn = 4f) })
+        q.loopEvidence(0, 10.0)
+        q.loopEvidence(28, t - .5)
+        q.loopEvidence(28, t)
+        t = q.run(t, .2)
+        assertTrue(q.live.loopClosed)
+        assertFalse("coverage missing", q.live.showStart)
+        for (pitch in listOf(0f, -30f, 30f)) for (k in 0 until 12)
+            t = q.run(t, 0.8, m = { MotionSnapshot(yawDeg = k * 30f + 15f, turnDegS = 5f, pitchDeg = pitch,
+                orientationKnown = true, gyroKnown = true) })
+        assertFalse("old closure is not proximity", q.live.showStart)
+        q.loopEvidence(20, t)
+        t = q.run(t, .5)
+        assertFalse("single match", q.live.showStart)
+        q.loopEvidence(20, t)
+        t = q.run(t, .5)
+        assertTrue("no steps or pressure required", q.live.showStart)
+        assertTrue("leave time for the pass", q.live.passProgress != null)
+        t = q.run(t, 2.0)
+        assertFalse("stale match", q.live.showStart)
+        q.loopEvidence(21, t - .5)
+        q.loopEvidence(24, t)
+        t = q.run(t, .2)
+        assertTrue(q.live.showStart)
+        q.hideStart()
+        q.loopEvidence(26, t)
+        q.run(t, .5)
+        assertFalse(q.live.showStart)
+        assertFalse(q.returning)
+    }
+
+    @Test fun pathCanOfferStartGuideWithoutDeclaringAVisualMatch() {
+        val q = monitor()
+        var t = 0.0
+        for (pitch in listOf(0f, -30f, 30f)) for (k in 0 until 12)
+            t = q.run(t, 1.0, m = { MotionSnapshot(yawDeg = k * 30f + 15f, turnDegS = 5f, pitchDeg = pitch,
+                orientationKnown = true, gyroKnown = true, pathX = 4f, steps = 7) })
+        assertFalse(q.live.showStart)
+        q.run(t, 1.0, m = { MotionSnapshot(pathX = 1f, steps = 12) })
+        assertTrue(q.live.showStart)
+        assertFalse(q.live.loopClosed)
+    }
+
+    @Test
     fun aSilentStepChipDoesNotNag() {
         val q = monitor()
         val spin = { MotionSnapshot(turnDegS = 8f, orientationKnown = true, gyroKnown = true, hwStepsAvailable = true, hwSteps = 0) }

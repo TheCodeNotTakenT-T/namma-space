@@ -316,6 +316,8 @@ object Rules {
     // ---------------------------------------------------------------- loop closure and doorways
     /** BRIEF matches with the starting view that mean "back at the start" (twice in a row). */
     const val LOOP_MATCHES = 25
+    /** Two recent partial matches can show the guide. The stronger closure threshold stays separate. */
+    const val LOOP_NEAR_MATCHES = 18
     /** Fewer than this after the first seconds: the walk has left the start. */
     const val LOOP_AWAY_MATCHES = 10
     const val DOORWAY_HOLD_S = 2.5

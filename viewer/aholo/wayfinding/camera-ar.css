@@ -15,8 +15,11 @@
 .cam-results button:hover { background: var(--ink-raised); }
 .cam-results p { margin: 12px; }
 .cam-sign { background: var(--signal); color: var(--signal-ink); margin-top: 6px; }
+.cam-door { display: flex; align-items: center; gap: 8px; background: var(--ink); padding: 8px 12px; margin-top: 6px; border-radius: 8px; }
+.cam-door span { flex: 1; overflow-wrap: anywhere; }
+.cam-door button { background: var(--signal); color: var(--signal-ink); }
 .cam-sign div, .cam footer div { flex: 1; min-width: 0; }
-.cam-sign strong { font: 700 23px/1.08 var(--font-sign); }
+.cam-sign strong { overflow-wrap: anywhere; font: 700 23px/1.08 var(--font-sign); }
 .cam-sign div span { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cam-sign button { color: var(--paper); }
 .cam footer { bottom: max(env(safe-area-inset-bottom), 12px); padding: 12px 14px; background: rgba(15,17,20,.92); }
@@ -28,7 +31,7 @@
 .cam-xr-actions button:first-child { background: var(--signal); color: var(--signal-ink); }
 .wf-ar[data-mode="xr"] .cam header { top: calc(env(safe-area-inset-top, 0px) + 12px); }
 .wf-ar[data-mode="xr"] .cam footer { pointer-events: none; }
-.cam-search:focus-within + .cam-xr-actions { display: none; }
+.cam.changing-room .cam-xr-actions, .cam-search:focus-within + .cam-xr-actions { display: none; }
 .cam button:disabled { opacity: .56; cursor: default; }
 .cam button.cam-tag, .cam-tag-form button:first-of-type { background: var(--signal); color: var(--signal-ink); }
 .cam button.cam-target { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; background: transparent; cursor: crosshair; }

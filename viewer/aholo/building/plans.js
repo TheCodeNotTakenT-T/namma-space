@@ -43,7 +43,7 @@ export async function loadPlans(source, ids, onRoom) {
         const response = await source.savePlan?.(id, plan);
         if (response && !response.ok) console.warn(`The plan of ${title} could not be saved: ${await response.text()}`);
       }
-      onRoom(id, { title, plan, venue });
+      onRoom(id, { title, plan, venue, hasAR: Boolean(manifest.arMap) });
     } catch (error) { onRoom(id, { title, problem: error.message }); }
   }));
 }

@@ -72,7 +72,10 @@ export function createBuildingWalk({ app, container, source, building, start, wa
     const titleOf = id => measured.get(id)?.title ?? id;
     const doorName = end => measured.get(end.room)?.venue?.pois.find(poi => poi.id === end.door)?.name ?? end.door;
     wayfinding.setBuilding(floor && { ...floor, links: building, titleOf, doorName, current, venueOf: id => measured.get(id)?.venue, exits: doors,
-      through: door => { if (!crossing) cross(door); }, problems: [
+      through: door => { if (!crossing) cross(door); },
+      hasAR: id => measured.get(id)?.hasAR,
+      crossInAR: door => !crossing && cross(door),
+      problems: [
       ...problemsOf(floor.group, titleOf, end => `${titleOf(end.room)} · ${doorName(end)}`),
       ...[...measured.values()].filter(room => room.problem).map(room => `${room.title} is not on the map: ${room.problem}`)] });
   }
@@ -125,10 +128,12 @@ export function createBuildingWalk({ app, container, source, building, start, wa
       showMap();
       announce(room.scene.title);
       wayfinding.continueTrip();
+      return true;
     } catch (error) {
       latch = createLatch(from);
       wayfinding.stopGuiding();                                              // or it would try the same door again
       toast(`This door does not open: ${error.message}`, 'error');
+      return false;
     } finally {
       clearTimeout(waiting);
       wait.classList.remove('on'); fade.classList.remove('on');

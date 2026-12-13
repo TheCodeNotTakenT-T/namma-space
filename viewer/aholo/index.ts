@@ -737,8 +737,11 @@ async function showRoom(room: any, doorway: any, leaving: any) {
     fileNameEl.textContent = room.fileName; infoSize.textContent = room.fileSize;
     await wayfinding.setScene(room.scene, room.venue);
     viewer.getScene().notifySceneChange(); needsRender = true;
-    await sorted;
-    for (let i = 0; i < 2; i++) { needsRender = true; await new Promise(resolve => requestAnimationFrame(resolve)); }
+    // Immersive sessions can suspend window frames. AR has its own render loop.
+    if (!document.documentElement.classList.contains('ar-active')) {
+        await sorted;
+        for (let i = 0; i < 2; i++) { needsRender = true; await new Promise(resolve => requestAnimationFrame(resolve)); }
+    }
     return left;
 }
 

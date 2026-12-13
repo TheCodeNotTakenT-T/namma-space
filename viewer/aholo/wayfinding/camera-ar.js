@@ -3,6 +3,7 @@ import {cameraFloor,createTracker} from '../../src/ar-track.js';
 import {approach,canStandBeside,floorMarkers} from '../../src/approach.js';
 import {createStepCounter} from '../../src/ar-guide.js';
 import {liveDirection,routeDistance} from '../../src/ar-live.js';
+import {doorTracker,nextGoal} from '../../src/ar-door.js';
 import {h, icon} from './dom.js';
 import './camera-ar.css';
 import {startXR} from './xr.js';
@@ -13,10 +14,10 @@ const label = (element, text) => { if (element.textContent !== text) element.tex
 
 export function cameraAR(root, route, close, fallback=null) {
   const xr=Boolean(fallback);
-  const {walk,map}=route;
-  let {entries,search}=route;
-  const navigation=walk.navigation(), eyeHeight=walk.eyeHeight();
-  const tracker=createTracker({...route,eyeHeight,navigation});
+  const {walk}=route;
+  let {entries,search,map}=route;
+  let navigation=walk.navigation(), eyeHeight=walk.eyeHeight();
+  let tracker=createTracker({...route,eyeHeight,navigation});
   const layer=h('section',{class:'cam', 'aria-label':'Camera directions'});
   const video=h('video',{class:'wf-ar-video',playsinline:true,autoplay:true,muted:true});
   video.muted=true;
@@ -33,6 +34,10 @@ export function cameraAR(root, route, close, fallback=null) {
   const leave=h('button',{type:'button',onclick:close},'Exit AR');
   const pins=h('div',{class:'cam-pins'});
   const header=h('header',{},h('div',{class:'cam-search'},h('span',{html:icon('search',18)}),input,leave),results,sign);
+  const doorText=h('span');
+  const enter=h('button',{type:'button',hidden:true,onclick:()=>changeRoom(nearDoor)},'Enter');
+  const doorway=h('div',{class:'cam-door',hidden:true},doorText,enter);
+  header.append(doorway);
   const footer=h('footer',{},h('div',{},status,note),align);
   if(!xr) layer.append(video,canvas);
   layer.append(pins,header,footer);
@@ -42,6 +47,7 @@ export function cameraAR(root, route, close, fallback=null) {
   let lastSample=-Infinity, lastDraw=-Infinity, lastRoute=-Infinity, lastVideo=-1;
   let goal=route.goal, path=null, height=0, width=0, visual=Boolean(map), started=0, manual=false;
   let destination=null, onFloor=false, markers=[];
+  let detectDoor=doorTracker(), nearDoor=null, crossing=false, until=0, exit=null, waiting=false, failedDoor=null;
   const counter=createStepCounter();
   const sampling=document.createElement('canvas');
   const pixels=sampling.getContext('2d',{willReadFrequently:true});
@@ -54,7 +60,7 @@ export function cameraAR(root, route, close, fallback=null) {
   });
   const currentSensor=()=>performance.now()-latestSensor<1500 ? sensor : null;
   function choose(next) {
-    goal=next;
+    goal=route.goal=next; exit=null;
     input.value='';
     input.blur();
     results.hidden=true;
@@ -66,9 +72,11 @@ export function cameraAR(root, route, close, fallback=null) {
     choose({id:entry.place.id,name:entry.place.name,point:entry.target?.point});
   }
   function find() {
-    const matches=search.search(input.value,{limit:30}).filter(({entry})=>entries.has(entry.id));
-    results.replaceChildren(...matches.map(({entry})=>h('button',{type:'button',onclick:()=>select(entries.get(entry.id))},
-      h('span',{html:icon(entry.category,18)}),entry.name)));
+    const matches=(route.searchNow?.()??search).search(input.value,{limit:30});
+    results.replaceChildren(...matches.map(({entry})=>h('button',{type:'button',onclick:()=>{
+      if(entries.has(entry.id)) select(entries.get(entry.id));
+      else choose({id:entry.id,name:entry.name});
+    }},h('span',{html:icon(entry.category,18)}),entry.roomTitle?entry.name+' · '+entry.roomTitle:entry.name)));
     if(!matches.length) results.append(h('p',{},input.value?'No matching places':'No places tagged yet'));
     results.hidden=false;
     sign.hidden=true;
@@ -80,12 +88,12 @@ export function cameraAR(root, route, close, fallback=null) {
     if(event.key==='Enter') results.querySelector('button')?.click();
     if(event.key==='Escape') input.blur();
   };
-  input.onblur=()=>setTimeout(()=>{if(!done && !results.contains(document.activeElement)) {
+  input.onblur=()=>setTimeout(()=>{if(!done && !crossing && !results.contains(document.activeElement)) {
     results.hidden=true; sign.hidden=!goal;
   }},180);
   layer.addEventListener('keydown',event=>{event.stopPropagation(); if(event.key==='Escape') close();});
   layer.addEventListener('pointerdown',event=>{
-    if(!header.contains(event.target)) { input.blur(); results.hidden=true; sign.hidden=!goal; }
+    if(!crossing && !header.contains(event.target)) { input.blur(); results.hidden=true; sign.hidden=!goal; }
   });
 
   if(xr) {
@@ -127,8 +135,10 @@ export function cameraAR(root, route, close, fallback=null) {
   function loadMap() {
     try {
       worker=new Worker(new URL('./ar-worker.js',import.meta.url),{type:'module'});
-      worker.onerror=unavailable;
+      const owner=worker;
+      worker.onerror=()=>{if(worker===owner) unavailable();};
       worker.onmessage=({data})=>{
+        if(worker!==owner || crossing) return;
         if(done || data.failed) { unavailable(); return; }
         if(data.ready) {ready=true; return;}
         const at=sample;
@@ -145,7 +155,7 @@ export function cameraAR(root, route, close, fallback=null) {
   }
 
   function capture(now) {
-    if(!ready || sample || now-lastSample<240 || video.readyState<2 || video.currentTime===lastVideo) return;
+    if(crossing || !ready || sample || now-lastSample<240 || video.readyState<2 || video.currentTime===lastVideo) return;
     const scale=448/Math.max(video.videoWidth,video.videoHeight);
     const w=Math.round(video.videoWidth*scale), h=Math.round(video.videoHeight*scale);
     if(!w || !h) return;
@@ -219,7 +229,12 @@ export function cameraAR(root, route, close, fallback=null) {
         const plan=approach(navigation,foot.point,entry.nav,{allowBeside:true,canSee:walk.canSee});
         if(plan) destination=plan.target.point;
       }
-      const endPoint=destination ?? goal.point;
+      const remote=!entry && goal.id?.includes('/');
+      if(remote) {
+        exit=foot && route.exitFor?.(foot.point,goal.id);
+        destination=exit?.doorway.spot;
+      }
+      const endPoint=remote?destination:destination??goal.point;
       path=foot && endPoint && navigation.route(foot.point,endPoint);
       markers=path ? floorMarkers(navigation,path) : [];
       if(!path) destination=null;
@@ -232,8 +247,8 @@ export function cameraAR(root, route, close, fallback=null) {
     const {angle,cue,remaining,near,arrived}=liveDirection(path,eye,{x,z},entry?.nav,blocked);
     turn.style.transform=`rotate(${angle}rad)`;
     turn.hidden=arrived && cue==='Near destination' || near && blocked;
-    label(instruction,cue);
-    label(distance,goal.name+' · '+routeDistance(remaining));
+    label(instruction,exit && near?'Go through '+exit.name:cue);
+    label(distance,(exit?exit.name:goal.name)+' · '+routeDistance(remaining));
     const beacon=!blocked && (!pose.estimated || pose.manual)
       ? {x:entry?.nav.x??target.x,y:target.y,z:entry?.nav.z??target.z} : null;
     const visible=near?[]:markers.filter(m=>!walk.occluded(walk.toRaw(m.point),.18,origin));
@@ -251,6 +266,71 @@ export function cameraAR(root, route, close, fallback=null) {
       context.fillStyle='#ffd400'; context.fill(); drawn++;
     }
     if(!drawn && Math.abs(angle)<=.55) label(instruction,'Tilt down to see the path');
+  }
+
+  // A room change invalidates every pose, pending image and local place id.
+  // Keep the session running, but require new evidence before showing anything.
+  async function changeRoom(door) {
+    if(!door?.mapped || crossing || editor?.active || done) return;
+    crossing=true;
+    layer.classList.add('changing-room');
+    input.disabled=align.disabled=true;
+    input.blur();
+    results.hidden=pins.hidden=sign.hidden=enter.hidden=true;
+    editor?.update(null,performance.now());
+    label(doorText,'Opening '+door.title+'…');
+    try {
+      const updated=await route.cross(door);
+      if(done) return;
+      const next=nextGoal(goal,door.to.room,updated.entries);
+      Object.assign(route,updated);
+      ({entries,search,map}=updated);
+      navigation=walk.navigation();
+      eyeHeight=walk.eyeHeight();
+      tracker=createTracker({...route,eyeHeight,navigation});
+      detectDoor=doorTracker();
+      pins.replaceChildren();buttons.clear();
+      choose(next);
+      sign.hidden=true;
+      route.epoch=(route.epoch??0)+1;
+      manual=false;
+      if(!xr) {
+        worker?.terminate(); worker=null;
+        sample=null; ready=false; visual=!!map; started=performance.now();
+        if(map) loadMap();
+      }
+      waiting=true;
+      label(doorText,'In '+door.title+' · face details to match');
+    } catch {
+      failedDoor=door.door;
+      label(doorText,'AR stops here. Could not open '+door.title+'.');
+    } finally {
+      nearDoor=null;
+      until=performance.now()+4500;
+      crossing=false;input.disabled=align.disabled=false;
+      layer.classList.remove('changing-room');
+    }
+  }
+
+  function atDoor(pose,now) {
+    if(!route.exits) return;
+    const seen=pose && (!pose.estimated || pose.manual);
+    if(waiting && seen) {waiting=false;doorway.hidden=true;}
+    const [x,y,z]=seen?pose.position:[];
+    const near=detectDoor(route.exits(),seen?{x,y,z}:null,now,xr && !pose?.manual);
+    if(!near) {
+      if(seen) failedDoor=null;
+      if(now>until || (seen && nearDoor)) {doorway.hidden=true;nearDoor=null;}
+      return;
+    }
+    if(failedDoor===near.door.door) return;
+    nearDoor=near.door;
+    until=now+3500;
+    doorway.hidden=false;
+    enter.hidden=!nearDoor.mapped || !!pose.manual;
+    label(doorText,!nearDoor.mapped?'AR ends here. No camera map for '+nearDoor.title+'.':
+      pose.manual?'Match the room before crossing into '+nearDoor.title+'.':nearDoor.title+' · '+nearDoor.name);
+    if(near.crossed && !enter.hidden) changeRoom(nearDoor);
   }
 
   function clearPosition() {
@@ -278,8 +358,12 @@ export function cameraAR(root, route, close, fallback=null) {
   function draw(now,pose=tracker.current(currentSensor(),now)) {
     if(xr) {width=layer.clientWidth;height=layer.clientHeight;}
     else context.clearRect(0,0,width,height);
+    if(crossing) return;
     editor?.update(pose,now);
-    if(editor?.active) {pins.hidden=sign.hidden=true;return;}
+    if(editor?.active) {pins.hidden=sign.hidden=doorway.hidden=true;return;}
+    if(results.hidden) atDoor(pose,now);
+    else doorway.hidden=true;
+    if(crossing) return;
     if(!pose) {
       pins.hidden=true;
       if(xr) {sign.hidden=true;lastRoute=-Infinity;destination=null;return;}
@@ -299,11 +383,11 @@ export function cameraAR(root, route, close, fallback=null) {
     }
     pins.hidden=!!(pose.estimated || pose.manual);
     if(!xr) {
-    align.hidden=!manual;
-    label(align,'Reset');
-    label(status,pose.manual?'Manual estimate':pose.estimated?'Position estimated':'Visual match');
-    label(note,pose.manual?'Based on your last 3D view. Reset if labels drift.':pose.estimated?'Hold still to check your position.':
-      goal?'':!entries.size?'No places tagged yet.':'Tap a label or search for directions.');
+      align.hidden=!manual;
+      label(align,'Reset');
+      label(status,pose.manual?'Manual estimate':pose.estimated?'Position estimated':'Visual match');
+      label(note,pose.manual?'Based on your last 3D view. Reset if arrows drift.':pose.estimated?'Hold still to check your position.':
+        goal?'':!entries.size?'No places tagged yet.':'Tap a label or search for directions.');
     }
     const [x,y,z]=pose.position, eye={x,y,z};
     const project=cameraProjector(pose,width,height), origin=walk.toRaw(eye);

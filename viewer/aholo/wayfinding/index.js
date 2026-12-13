@@ -147,20 +147,33 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
   const ar = createAR({ app, toast: message => toast(message, 'error') });
   let arMode = null;
   ar.mode.then(mode => { arMode = mode; if (mode && active?.live) panel.showDirections(active.place, active.description); });
-  /** Follow the active route in AR, starting from where the walker stands and the way it faces. */
+  /** The virtual walker supplies a starting pose only for manual alignment. */
   function startAR() {
-    const player = walk.player();
-    if (!player || !runtime) return;
+    if (!walk.player() || !runtime) return;
     setGuiding(false);
-    const points = active ? walk.navigation().route(player.point, active.target) ?? active.points : [];
-    // In another room: AR leads to the door, which is as far as this room's model goes.
-    const destination = active?.exit ? `${active.exit.name}, the way to ${active.place.name}` : active?.place.name;
-    const heading = walk.heading();
-    const opened=scene;
-    ar.open({
-      points, steps: describeRoute(points, { destination }).steps, destination,
-      goal: active && { id: active.place.id, name: destination, point: active.target },
-      walk, entries: runtime.entries, search: runtime.search, map: scene?.arMap,
+    ar.open({...arRoom(),goal: active && {id:active.place.id,name:active.place.name,point:active.target}});
+  }
+
+  function arRoom() {
+    const player=walk.player(), heading=walk.heading(), opened=scene;
+    return {
+      walk, entries:runtime.entries, search:runtime.search, map:scene?.arMap,
+      // Plans can arrive after AR opens. Resolve searches and doors against
+      // the currently active room without ever projecting its neighbours' tags.
+      searchNow:()=>runtime?.search,
+      exits:()=>building?.exits().map(exit=>({...exit,centre:runtime.entries.get(exit.door)?.nav,
+        title:building.titleOf(exit.to.room),mapped:building.hasAR(exit.to.room)}))??[],
+      exitFor:(point,id)=>{
+        const goal=remote.get(id);
+        if(!goal || !building) return null;
+        const way=tripTo(exploreFrom(point),building.plans,{room:goal.room,place:goal.id});
+        return way && building.exits().find(exit=>exit.door===way.doors[0]?.door);
+      },
+      cross:async exit=>{
+        if(!building || scene!==opened || !await building.crossInAR(exit) || building?.current!==exit.to.room)
+          throw Error('Could not open the next room.');
+        return arRoom();
+      },
       saveTag: canTag(opened,location.origin) ? async (name,raw)=>{
         if(opened!==scene) throw Error('This room has changed. Reopen AR.');
         const next=await saveARTag(opened,venue,name,raw,location.origin);
@@ -169,7 +182,7 @@ export function createWayfinding({ app, container, viewer, camera, control, walk
         return runtime;
       } : null,
       startNav: { x: player.point.x, y: player.point.y, z: player.point.z }, startYaw: Math.atan2(heading.x, heading.z),
-    });
+    };
   }
 
   // ---- AR, always on show (user, 10 Dec: "give an ar button so that people at least know the existence of AR") --

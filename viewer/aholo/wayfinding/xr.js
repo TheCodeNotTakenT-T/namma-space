@@ -19,8 +19,8 @@ function world(scene) {
     const mesh = new THREE.Mesh(chevronGeometry, chevronMaterial); mesh.visible = false; scene.add(mesh); return mesh;
   });
   const beacon = new THREE.Group();
-    beacon.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 16).translate(0, 1.1, 0), new THREE.MeshBasicMaterial({ color: signal, transparent: true, opacity: 0.75 })));
-    beacon.add(new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: signal, side: THREE.DoubleSide })));
+  beacon.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 16).translate(0, 1.1, 0), new THREE.MeshBasicMaterial({ color: signal, transparent: true, opacity: 0.75 })));
+  beacon.add(new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: signal, side: THREE.DoubleSide })));
   beacon.visible=false; scene.add(beacon);
   return {reticle,paint(frames,route) {
     beacon.visible=!!route?.beacon;
@@ -43,7 +43,7 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
   const camera=new THREE.PerspectiveCamera(70,1,.02,100);
   const finder=floorFinder(), sources=[];
   let session,renderer,updates,reference,ended=false,manual=false;
-  let started, latest=null, floor=null;
+  let epoch=route.epoch, started, latest=null, floor=null;
   function reset() {
     finder.reset();anchor.reset();updates?.invalidate();manual=false;floor=latest=null;
     layer.reticle.visible=false;
@@ -74,6 +74,13 @@ export function startXR({root,route,draw,report,align,close,fallback}) {
 
   function tick(_,frame) {
     if(ended || !frame) return;
+    if(epoch!==route.epoch) {
+      epoch=route.epoch;
+      updates.dispose();
+      reset();
+      updates=visualUpdates(renderer,route.walk,route.map,anchor);
+      started=performance.now();
+    }
     const now=performance.now(),elapsed=now-started;
     const tracked=frame.getViewerPose(reference);
     const view=tracked?.views[0];

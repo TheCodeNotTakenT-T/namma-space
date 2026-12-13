@@ -1,5 +1,9 @@
 # AR on codex/ar-anchor
 
+**Keeping maps in a building.** The local room server and the building exporter previously dropped the AR map. The two-room export test first failed with a missing map. Both rooms now retain their exact checked bytes. Changing the checksum, mesh or scan independently kept the map out. The existing classroom (427,293 bytes) and public Room (2,766,175 bytes) landmark files passed validation. No additional metadata or source images travel with the map.
+
+Geometry-only imports lack the solved images. For each such room, put `scene.json` and `ar.json` from the **same build’s** `site.zip/scene/` together under `data/scene-library/<id>/camera-map/` before exporting the building. Leave the room’s main manifest in place. A missing or mismatched pair still permits 3D walking. Test on the phone with two real linked rooms to confirm the doorway and relock. Revert the map packaging commit to undo.
+
 **Camera fallback.** I made the simulated XR session take 250 ms to release the rear camera. Switching straight to Camera AR failed with “Camera unavailable”. Waiting for release fixed that same test. Two other simulated phones, one refusing immersive mode and one with no WebXR, opened the ordinary camera and matched the classroom. Search showed Door 1 at 2.6 m and Exit stopped the stream. The production desktop viewer opened the local classroom, found a door and showed the usual phone prompt with zero camera requests. Hardware permissions and switching latency still need a phone. Revert the camera release commit to undo.
 
 For the optional Chrome replay, run `python viewer/scripts/ar-browser.py` at repository root with Python Playwright, Chrome and the local classroom replay in `output/ar-walk`. The test drives the actual UI and worker with a simulated XR session and ordinary video stream. The fixture supplies the navigation bridge and fake save. The separate venue test uses the real handler in memory. No service is contacted.

@@ -132,7 +132,13 @@ it and on to the place; **Walk me there** goes through the doors by itself.
 
 - `src/building-route.js` finds the doors to take. Only the room you are in is loaded, so the paths in the others come from
   their saved plans: from every door to every other place. The way is found again in each room, so a wrong turn only costs
-  the detour. In AR, directions lead as far as the door.
+  the detour.
+
+**AR across doors.** For a geometry-only import, copy just `scene/scene.json` and `scene/ar.json` from that
+room’s original `site.zip` to `data/scene-library/<id>/camera-map/`. Keep the library’s own `scene.json`.
+The local preview and building package check the splat, collision and camera map hashes. A mismatch leaves
+the room without visual positioning. True AR can follow a confirmed crossing. Camera AR offers **Enter** at
+the door. Both hide the previous labels until the next room matches. A missing map ends AR guidance there.
 
 **One website.** `npm run build`, then
 

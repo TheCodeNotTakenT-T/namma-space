@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {roomMap} from './room-map.mjs';
 import {validateVenue} from '../src/venue.js';
 
 const MAX_VENUE_BYTES = 2 * 1024 ** 2;
@@ -40,7 +41,7 @@ export function sceneLibrary(root) {
     const pathname=new URL(req.url,'http://localhost').pathname;
     if(!pathname.startsWith('/__scenes'))return next();
     res.setHeader('Cache-Control','no-store');
-    const match=pathname.match(/^\/__scenes\/([a-zA-Z0-9-]{1,100})\/(scene\.json|preview\.spz|collision\.glb|venue\.json)$/);
+    const match=pathname.match(/^\/__scenes\/([a-zA-Z0-9-]{1,100})\/(scene\.json|preview\.spz|collision\.glb|venue\.json|ar\.json)$/);
     if(req.method==='PUT'&&match?.[2]==='venue.json'){
       // Same-origin pages only: a stray website must not be able to write into the scene library.
       const origin=req.headers.origin;
@@ -58,7 +59,12 @@ export function sceneLibrary(root) {
       }
       if(!match){res.statusCode=404;return res.end('Unknown scene asset');}
       const [,id,name]=match;const m=read(id);
-      if(name==='scene.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(m));}
+      if(name==='scene.json'||name==='ar.json'){
+        const camera=roomMap(path.join(base,id),m);
+        if(name==='ar.json'&&!camera){res.statusCode=404;return res.end('No matching camera map');}
+        res.setHeader('Content-Type','application/json');
+        return res.end(name==='ar.json'?camera.bytes:JSON.stringify({...m,arMap:camera?.manifest}));
+      }
       const target=path.join(base,id,name);
       if(name==='venue.json'&&!fs.existsSync(target)){res.statusCode=404;return res.end('No places tagged yet');}
       if(!inside(target))throw Error('Asset path escaped library');

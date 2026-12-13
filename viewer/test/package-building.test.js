@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { packageBuilding } from '../scripts/package-building.mjs';
+import { sceneLibrary } from '../server/scene-library.mjs';
 import { WALK_PROFILE } from '../aholo/saved-walk.js';
 import { tripTo, explore } from '../src/building-route.js';
 import { emptyVenue, upsertPoi } from '../src/venue.js';
@@ -57,6 +58,35 @@ test('a building is packaged as one site: its linked rooms, links and plan, and 
   await assert.rejects(fs.access(output), { code: 'ENOENT' });
 
   await write('data/building.json', { version: 1, type: 'namma-building', links });
+  // A library import carries no camera poses. A companion from the
+  // completed site is safe only for the very same splat and collision.
+  const bytes = JSON.stringify({version:1, pairs:Array(192).fill([1,2,3,4]), views:[{
+    rotation:[[1,0,0],[0,1,0],[0,0,1]], position:[0,0,0], points:Array(48).fill(1), codes:Array(96).fill(2),
+  }]});
+  const arMap = {file:'ar.json',sha256:hash(bytes)};
+  const local = sceneLibrary(root);
+  const get = (id,file) => {
+    let answer;
+    local({method:'GET',url:'/__scenes/'+id+'/'+file}, {setHeader(){},end(text){answer=text;}});
+    return file==='ar.json' ? String(answer) : JSON.parse(answer);
+  };
+  for (const id of ['hall','lab']) {
+    const base = 'data/scene-library/'+id+'/camera-map/';
+    const original = await fs.readFile(path.join(root,'data/scene-library',id,'scene.json'),'utf8');
+    const source = {...JSON.parse(original),arMap};
+    await write(base+'scene.json',source);
+    await write(base+'ar.json',bytes+' ');
+    assert.equal(get(id,'scene.json').arMap,undefined,'wrong checksum');
+    await write(base+'ar.json',bytes);
+    await write(base+'scene.json',{...source,collision:{...source.collision,sha256:hash('other mesh')}});
+    assert.equal(get(id,'scene.json').arMap,undefined,'wrong collision');
+    await write(base+'scene.json',{...source,splat:{...source.splat,sha256:hash('other scan')}});
+    assert.equal(get(id,'scene.json').arMap,undefined,'wrong scan');
+    await write(base+'scene.json',source);
+    assert.deepEqual(get(id,'scene.json').arMap,arMap);
+    assert.equal(get(id,'ar.json'),bytes);
+    assert.equal(await fs.readFile(path.join(root,'data/scene-library',id,'scene.json'),'utf8'),original);
+  }
   const result = await packageBuilding({ root, output, title: 'Block <A>', start: 'lab' });
   assert.deepEqual(result.rooms, { lab: 'LAB', hall: 'HALL' });
   assert.equal(result.published, false);
@@ -65,6 +95,9 @@ test('a building is packaged as one site: its linked rooms, links and plan, and 
   assert.deepEqual((await fs.readdir(path.join(output, 'rooms'))).sort(), ['hall', 'lab'], 'the room without a link stays out');
   for (const id of ['hall', 'lab']) {
     const manifest = await read(`rooms/${id}/scene.json`);
+    assert.deepEqual(manifest.arMap,arMap);
+    assert.equal(hash(await fs.readFile(path.join(output, 'rooms', id, 'ar.json'))), arMap.sha256);
+    await assert.rejects(fs.access(path.join(output,'rooms',id,'camera-map')));
     assert.ok(manifest.walkingSetup); assert.equal(manifest.provenance, undefined);
     assert.equal(hash(await fs.readFile(path.join(output, `rooms/${id}/preview.spz`))), manifest.splat.sha256);
   }

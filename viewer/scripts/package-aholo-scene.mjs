@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {roomMap} from '../server/room-map.mjs';
 import {validateViewerManifest, validateWalk} from '../aholo/saved-walk.js';
 import {emptyVenue, validateVenue} from '../src/venue.js';
 import {existingInside, newOutputInside, inventoryFiles, collectLicences} from './package-scene.mjs';
@@ -45,6 +46,7 @@ export async function roomFiles(input, m, setup) {
     venue = emptyVenue(m.title);
   }
   // Deliberate whitelist: no source images, local paths, source reports or raw master PLY.
+  const camera = roomMap(path.dirname(input), m);
   const parts = [];
   for (let at = 0; assets.splat.length > PART_BYTES && at < assets.splat.length; at += PART_BYTES)
     parts.push(['preview.spz.' + String(parts.length).padStart(3,'0'), assets.splat.subarray(at, at + PART_BYTES)]);
@@ -52,9 +54,11 @@ export async function roomFiles(input, m, setup) {
     splat:{file:'preview.spz',sha256:m.splat.sha256,bytes:assets.splat.length,...(parts.length ? {parts:parts.length} : {})},
     collision:{file:'collision.glb',sha256:m.collision.sha256,triangles:m.collision.triangles},
     ...(m.initialView ? {initialView:m.initialView} : {}), ...(setup ? {walkingSetup:setup} : {}),
+    ...(camera ? {arMap:camera.manifest} : {}),
     venue:{file:'venue.json'},
     metricVerified:false, warning:'Experimental reconstruction. Walking uses the supplied measurement and reviewed surfaces; physical accuracy is not certified.'};
   return {manifest, venue, splatBytes: assets.splat.length, collision: assets.collision, files: [['scene.json',JSON.stringify(manifest,null,2)],
+    ...(camera ? [['ar.json',camera.bytes]] : []),
     ...(parts.length ? parts : [['preview.spz',assets.splat]]), ['collision.glb',assets.collision], ['venue.json',JSON.stringify(venue,null,2) + '\n']]};
 }
 

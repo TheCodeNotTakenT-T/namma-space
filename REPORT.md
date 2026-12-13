@@ -63,10 +63,13 @@ Each command below is local. For the entire series, revert from the top of this 
 
 ## Studio
 
+* Previously, an older site, a site with automatic positioning and a site with manual alignment could all show the same walking information. Now the result tells you which one you have, immediately below the download. In four test jobs the new line distinguished a 90-view map, manual mode, a missing map record and a free-flight build. Only the first said “AR map included”. The download still comes first. Check that the number under the button matches the original build's reference-view count. This checks the saved build record, not a live phone.
 * Studio sample, 1280 × 720. Download moved from y = 2,352 to 305. On a clean start Connect moved from 545 to 244 and Find videos from 861 to 487. I selected two local dummy files in walk order. Build appeared only after selection. I did not start an install or connect cloud services. Check the first screen on the next ordinary session. Undo with `git revert 442357b`.
 * The same sample's old training record read 6,418 splats, 13.5 dB and 0.952 SSIM. Before, Studio showed 0.00 M, 0.0 dB and 0.000. Now the expanded panel shows the recorded metrics and stayed open across refresh. Check a finished job after reopening. Undo with `git revert d846267`.
 
 ## Capture
+
+Undo the default retake and interrupted-file verdict with `git revert 78d4ab2`.
 
 When the view loses trackable detail for 1.5 seconds, the left rail shows the last clear view. Move back until the phone sees the same detail twice. The prompt clears after a match, Skip or 15 seconds. The image stays in memory. I hid the rolling score while the missing overlap still needs attention.
 

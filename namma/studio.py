@@ -537,15 +537,24 @@ def result(view, site_bytes, actions=""):
              (f"{r['sfm']['registered']:,}" if r["sfm"].get("registered") is not None else "—",
               "camera views" + (f" from {len(r['frames']['videos'])} video(s)" if r["frames"].get("videos") else ""))]
     tiles = "".join(f"<div><b>{esc(value)}</b><span>{esc(label)}</span></div>" for value, label in stats)
+    camera_note = ""
     if walking:
         entrance = (f'Walk in from the start of the first video. Scale is estimated from {esc(walking["scaleSource"])}.')
+        # A walking entrance alone says nothing about automatic camera alignment.
+        views = r["site"].get("ar_views")
+        if views:
+            camera_note = notice(f'<b>AR map included</b> · {int(views):,} reference views. Check a tag in the room before sharing.')
+        elif views == 0:
+            camera_note = notice('<b>Manual AR only.</b> This build could not create a camera map.')
+        else:
+            camera_note = notice('<b>No AR map recorded.</b> Rebuild the website from the original job for automatic positioning.')
     elif "walking" in r["site"]:
         entrance = "Free flight only. The build found no walking entrance."
     else:
         entrance = "No walking information was saved. Check the entrance before sharing."
     warnings = view.get("warnings", [])
     details = f' · {len(warnings)} build notes' if warnings else ""
-    return (f'<p class="ns-lede"><b>{size(site_bytes)} website</b> · {entrance}</p>{actions}'
+    return (f'<p class="ns-lede"><b>{size(site_bytes)} website</b> · {entrance}</p>{actions}{camera_note}'
             f'<details class="ns-advanced"><summary>Build details{details}</summary>'
             f'<div class="ns-stats">{tiles}</div>{route(view)}</details>')
 

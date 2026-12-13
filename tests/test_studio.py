@@ -13,6 +13,31 @@ from namma.workspace import write_json
 
 
 class StudioTest(unittest.TestCase):
+    @patch("namma.studio.session.running", return_value=False)
+    def test_result_distinguishes_camera_maps_from_walkable_floors(self, _running):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            job = root / "demo"
+            write_json(root / "driver_status.json", {"state": "finished", "job": str(job)})
+            floor = {"walkableSquareMetres": 42, "scaleSource": "camera height"}
+            cases = [
+                ({"walking": floor, "ar_views": 90}, "90 reference views"),
+                ({"walking": floor, "ar_views": 0}, "Manual AR only"),
+                ({"walking": floor}, "No AR map recorded"),
+                ({"walking": None, "ar_views": 0}, "Free flight only"),
+            ]
+            for metrics, expected in cases:
+                with self.subTest(expected=expected):
+                    write_json(job / "stages" / "site.json", {"metrics": metrics})
+                    result = studio.result(studio.build_view(root), 1_000_000, "<button>Download</button>")
+                    summary, _ = result.split("<details", 1)
+                    self.assertIn(expected, summary)
+                    if metrics["walking"]:
+                        self.assertLess(summary.index("Download"), summary.index(expected))
+                    self.assertEqual("AR map included" in summary, metrics.get("ar_views") == 90)
+                    if not metrics["walking"]:
+                        self.assertNotIn("AR", summary)
+
     @patch("namma.studio.session.running", return_value=True)
     def test_completed_metrics_survive_default_changes_but_are_hidden_during_rebuild(self, _running):
         with tempfile.TemporaryDirectory() as folder:

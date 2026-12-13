@@ -10,6 +10,16 @@ The old viewer could expose the unready model between downloads. It also explici
 
 I repackaged the three published models locally and checked all three in the browser. The church kept its altar on initial entry and reload. The Common Room kept the rear wall and the table label. I stepped right in Classroom. The production viewer built and 92 tests passed. Local replays used `tests/opening_replay.py` and `tests/replay_site.py`. A fresh phone visit still needs checking. Revert the handoff commit to remove the preview, leaving the selected walking entrance in place.
 
+## Looking for the haze in the finished models
+
+I tried removing faint splats, nearby splats and broad splats, then shrinking or dimming the thickest ones. I used the actual published SPZ files, decoded once. They do not include the training history. The first column in each sheet is the unaltered model. Rows show the old entrance, a quarter turn left and a further two model units forward. The last view tests the renderer and may leave the walkable floor.
+
+- [Classroom](output/realism/school/prune.png) loses the clock and mottles the windows when I drop everything under 45% opacity (third column). The board stays smeared.
+- Cutting the middle axis off at 0.10 model units (second column) leaves 74% of the turned [Classroom](output/realism/school/large.png) view, 47% of [Common Room](output/realism/common/large.png) and 99% of [Church](output/realism/church/large.png) below half opacity, from about zero. Large splats carry much of the room itself.
+- [Shrinking or dimming](output/realism/church/soft.png) trades coverage for contrast. [Near-camera filtering](output/realism/school/fog.png) also fails to restore the board.
+
+I kept none of these filters. Replay with `tests/haze_replay.py` on the same directories as `tests/opening_replay.py`.
+
 ## Short-run evidence only
 
 With the same 101,808 points, same 238 training views and a second seed at 3,000 steps, the larger starting radius improved 39 of 39 distant views. It reduced holes more reliably than it recovered fine detail. The effect shrank with training time. This is **not** a recommendation for 30,000 steps with depth.
@@ -20,6 +30,8 @@ With the same 101,808 points, same 238 training views and a second seed at 3,000
 | [Outside training region](output/realism/long/outside-median.png) | 25.91 → 27.31 | .8633 → .8698 | 9.20% → 1.90% | 39/39 |
 
 These are test photographs from Mip-NeRF 360 Room, kept locally. Left to right are control, candidate and untouched reference, then native centre crops. Sample selection uses distance to training, never the score. The mean nearest-camera distance was 0.050 in the skipped set and 0.117 outside, in units of median camera radius. The [farthest outside camera](output/realism/long/outside-farthest.png) was 0.198 away. I still see brown haze crossing the TV. Training took 333 versus 399 seconds on the RTX 3050. Gaussian count before export was identical at 283,617.
+
+At 3,000 steps the perceptual difference was much smaller. LPIPS fell from .2454 to .2418 outside and .2778 to .2776 on skipped frames. In the [two sideways steps](output/realism/long/outside-sideways.png) from the median outside view, coverage increased from 91.6% to 100% and 94.2% to 99.1%. Left is the control. There is no photograph at either offset. Encoding and decoding the candidate through SPZ cost 0.09 dB outside and 0.11 dB on skipped frames. That check isolates the file format, excluding any browser differences.
 
 ## First walk, before inspecting the pipeline
 
@@ -67,7 +79,7 @@ This creates a fresh static preview with packaged places and no live editing. Th
 
 ## Testing the surface
 
-I used the published Room dataset and the project's 30 s classroom sample. The test removes the outer eighth along the longest camera axis, including revisits. It takes every eighth remaining view as an ordinary holdout. The cameras and sparse geometry use the common solve. I require two training observations per seed and recompute colours from training pixels only. The solve itself used all frames. There are no depth priors on this laptop.
+I used the published Room dataset and the project's 30 s classroom sample. The test removes the outer eighth along the longest camera axis, including revisits. It takes every eighth remaining view as an ordinary holdout. The cameras and sparse geometry use the common solve. I require two training observations per seed and recompute colours from training pixels only. The solve itself used all frames. These short runs used no depth priors.
 
 Changing only the initial Gaussian radius from 0.10 to 0.65 times local spacing on Room at 1,200 steps raised 34 interleaved views from 21.51 to 25.51 dB and 39 outside views from 21.35 to 24.82. All 73 improved. The [farthest view](output/realism/room/outside-farthest.png) recovers the pictures behind the television. Classroom improved from 20.08 to 21.92 and 12.71 to 13.34. The [middle outside view](output/realism/class/outside-median.png) is still a washout. These quick runs do not establish a full-training gain. The comparisons are local test evidence only. No public test images go into a demo or commit.
 

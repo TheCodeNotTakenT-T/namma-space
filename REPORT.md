@@ -1,5 +1,38 @@
 # AR on codex/ar-anchor
 
+**Ready for a phone test.** Local branch from `merged` at `8567822`. No upload or live change. Use this viewer on a separate HTTPS test copy with the original room’s `scene.json`, corresponding `ar.json`, collision, splats and places. The existing link still runs its old viewer. No retraining is needed if those files belong to one solve. Saving requires the published room’s editor service. An ordinary static copy is read-only.
+
+### One 90-second phone walk
+
+1. Open the test room’s editor link on the ARCore phone. Leave the 3D view somewhere else. Stand about 2–3 m from a tagged door, at least one step sideways from that virtual view. Tap AR, allow the camera and face detailed furniture. Look for **True AR · Visual match** without tapping Place. If it offers Camera AR, note the status and try that. Record this separately as a fallback.
+2. Tap the door label. Check the pillar against the real threshold, turn a quarter turn and face back. Walk one measured metre towards the door. The sign should turn with you and the distance should drop by roughly a metre. The pillar should stay at the door. Walk sideways, then back. Labels should stay on their objects or disappear when tracking becomes uncertain.
+3. With a visual match, tap **Tag**, tap a solid, distinctive object and check the preview dot and distance. Save a useful name. After up to a minute open the visitor link in a fresh tab. Find the name in 3D and AR. The visitor should have no Tag button.
+
+**Fail the automatic test** if the phone needs Place, a pin names the wrong object, the pillar is more than about 30 cm off the door, or the one-metre walk changes a straight clear route by less than 0.7 m or more than 1.3 m. Note time to first match, the exact status if it stalls and whether the system notice covers any button. These are proposed phone acceptance limits. The phone has not been tested here.
+
+### Where the markers landed
+
+Median miss in centimetres, before → after. “Tracked” counts frames where the corresponding mode would allow a position. The remaining frames are omitted from error calculations. Test targets are fixed in each sequence. Visibility, crowding and wall rejection can further reduce what is drawn.
+
+| Known poses | Mode | Tracked | Floor beacon or endpoint | Object pins |
+|---|---|---:|---:|---:|
+| Moving classroom, 36 | True AR | 36 → 24 | 122.55 → 0.71 | absent → 0.71 |
+| Moving classroom, 36 | Camera AR | 21 → 21 | 0.34 → 0.34 | 0.43 → 0.43 |
+| Upright classroom simulation, 36 | True AR | 36 → 21 | 122.55 → 1.30 | absent → 1.31 |
+| Upright classroom simulation, 36 | Camera AR | 11 → 15 | 0.93 → 0.93 | 0.79 → 0.79 |
+| Public Room, 39 stationary pairs | True AR | 39 → 37 | 122.55 → 0.67 | absent → 0.68 |
+| Public Room, 39 stationary pairs | Camera AR | 37 → 37 | 0.68 → 0.68 | 0.98 → 0.98 |
+
+**These are replay values, not measured phone accuracy.** The old manual alignment assumed a deliberately wrong 3D starting view, one metre forward and 20° off. Ideal starting alignment would have zero error in this simulation. The new XR test uses ideal relative tracking and solved camera optics. Ground truth is the held-out reconstruction pose with one unit treated as one metre. XR measures 3D displacement. Camera AR measures lateral projection error at the real target depth. Its old arrows had no beacon, so the old endpoint is a proxy. Public Room repeats each held-out image twice to test a still phone. Pin locations are test targets, unrelated to detector naming quality.
+
+On public Room the new XR beacon and pin worst misses were 2.35 and 2.51 cm. Both Camera AR versions reached 3.29 and 7.03 cm respectively. On the classroom landscape replay the worst misses were 2.31 and 2.39 cm for XR, 3.98 and 2.89 cm for Camera AR. The accuracy of the original tags, the building’s scale and any error in the physical floor are additional sources of real-world error.
+
+**Checks.** All 131 viewer tests passed serially, including both localhost building tests. The production build passed with a bundle size warning. In headless Chrome, the built classroom also returned to 3D after both sensor camera and XR access were refused. The external font stylesheet was blocked in that offline test. Local replay inputs and screenshots stay in ignored `output/`. See below for commands, limitations and individual checks.
+
+**Undo.** The original merge and all earlier branches are intact. For the whole change use the original merge. To undo individual changes use `git revert` with these commits, newest first when removing dependencies. Map packaging `ff624fd`, camera release `b4e75bc`, upright matching `8e5894c`, doors `ff92f54`, tagging `3db611c`, floor `f02962f`, directions `4fb9a42`, overlay `a29809f`, registration `2c94b45`, baseline replay `caf8adb`.
+
+### Implementation evidence
+
 **Keeping maps in a building.** The local room server and the building exporter previously dropped the AR map. The two-room export test first failed with a missing map. Both rooms now retain their exact checked bytes. Changing the checksum, mesh or scan independently kept the map out. The existing classroom (427,293 bytes) and public Room (2,766,175 bytes) landmark files passed validation. No additional metadata or source images travel with the map.
 
 Geometry-only imports lack the solved images. For each such room, put `scene.json` and `ar.json` from the **same build’s** `site.zip/scene/` together under `data/scene-library/<id>/camera-map/` before exporting the building. Leave the room’s main manifest in place. A missing or mismatched pair still permits 3D walking. Test on the phone with two real linked rooms to confirm the doorway and relock. Revert the map packaging commit to undo.
@@ -344,3 +377,9 @@ Better point depths, uniform splat filters and multi-camera filtering all failed
 The current [two-take test](docs/FIELD_TEST.md) supersedes the earlier proposal above. Save separate reference photos and use the whole pass for building. The camera check can recognise relative image motion but cannot identify the intended detail or measure the route in metres.
 
 The frozen verifier was too selective in the wider test and the duplicate check missed a chair split between its seat and legs. A good next experiment would give a builder the three highlighted source photos for each withheld name and let them restore a correct one in a single tap. Measure recovered correct labels and review time on fresh scenes. Preserve these two scenes as test evidence, without tuning on them.
+
+## AR follow-up on codex/ar-anchor
+
+The first attempt at combining reference views on every weak image increased the worst landscape pin error on the classroom from 2.39 to 4.87 cm in XR and from 2.89 to 6.41 cm in Camera AR. I kept it only for the separate portrait crop with a stronger check. A floor ring alone still cannot tell which wall the phone faces. A fallback estimate deliberately withholds object pins. This laptop cannot establish Android camera texture access or orientation, real floor discovery time, heat, keyboard behaviour in an immersive session, or field accuracy. The brief rules out deploying here, so the live service and crossing between two real rooms remain untested.
+
+The strongest next experiment is to compare the scale of the reconstruction with a measured two-metre phone walk using several confirmed visual poses. The moving replay spans only 0.39–0.69 simulated metres per sequence. That is too short to separate a scale error from tracking noise. I left the room scale unchanged. If a longer measured walk shows a repeatable scale mismatch, test a temporary scale correction on a separate return walk and reject it if the beacon drifts further.

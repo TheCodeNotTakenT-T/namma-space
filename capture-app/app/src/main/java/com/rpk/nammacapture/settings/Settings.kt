@@ -28,10 +28,10 @@ enum class Resolution(val label: String, val width: Int, val height: Int, val bi
  * frames pulse and band under room lights. The setting is fixed once recording starts.
  */
 enum class LightMode(val label: String, val blurb: String, val maxPeriods: Int, val maxIso: Int) {
-    NORMAL("Normal", "Recommended. Sharpest frames: 1/100 s, ISO up to 3200.", 1, 3200),
+    NORMAL("Normal", "Checks all 12 directions. ISO up to 3200.", 1, 3200),
     DIM("Dim room", "Up to 1/50 s when needed: about 40% brighter. Turn twice as slowly.", 2, 3200),
     VERY_DIM("Very dim", "Up to 1/50 s and ISO 6400: brightest, but grainy. Turn twice as slowly.", 2, 6400),
-    MANUAL("Manual", "Choose the shutter and ISO yourself.", 0, 0),
+    MANUAL("Manual", "One take only. Fixed shutter and ISO skip the light check.", 0, 0),
 }
 
 /** Manual shutter choices: flicker periods (1 = 1/100 s at 50 Hz), or 0 for 1/250 s in steady daylight. */
@@ -49,7 +49,8 @@ data class ExposurePlan(
     val shutter: ManualShutter = ManualShutter.ONE,
     val iso: Int = 1600,
 ) {
-    val label: String get() = if (mode == LightMode.MANUAL) "${shutter.label} · ISO $iso" else mode.label
+    val label: String get() = if (mode == LightMode.MANUAL) "Manual · ${shutter.label} · ISO $iso" else mode.label
+    fun nextTake() = if (mode == LightMode.MANUAL) copy(mode = LightMode.NORMAL) else this
     /** A darker take is the walker's informed choice in these modes: dimness is then not a reason to re-film. */
     val dimChosen: Boolean get() = mode != LightMode.NORMAL
 }
@@ -202,12 +203,8 @@ object Rules {
     const val SECTORS = 12
     /** Check every heading, even when the preview looks wide enough to overlap. */
     const val LIGHT_CHECK_DIRECTIONS = SECTORS
-    /** Turning faster than this, auto exposure lags too far behind what the frame shows (degrees per second). */
-    const val LIGHT_CHECK_MAX_TURN = 60.0
+    /** Ignore fast turns while the camera's exposure is catching up. */
     const val LIGHT_CHECK_FAST_TURN = 40.0
-    /** After the turn, metering waits until the phone is held on the starting view this long (s), but not longer than: */
-    const val LIGHT_CHECK_STEADY_S = 0.8
-    const val LIGHT_CHECK_AIM_MAX_S = 8.0
     /** Mean brightness (0-255) the room is exposed for when nothing in it clips ... */
     const val ROOM_LUMA = 90.0
     /** ... how far that may drop to keep windows and lamps from clipping (about one stop) ... */

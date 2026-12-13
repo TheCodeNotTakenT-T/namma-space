@@ -21,7 +21,9 @@ import com.rpk.nammacapture.analysis.LumaFrame
 import com.rpk.nammacapture.camera.CameraController
 import com.rpk.nammacapture.camera.CameraInfo
 import com.rpk.nammacapture.camera.ExposureMath
-import com.rpk.nammacapture.camera.RoomLight
+import com.rpk.nammacapture.camera.LightSurvey
+import com.rpk.nammacapture.camera.SurveyState
+import com.rpk.nammacapture.camera.Phase
 import com.rpk.nammacapture.settings.CaptureSpec
 import com.rpk.nammacapture.settings.ExposurePlan
 import com.rpk.nammacapture.settings.LightMode
@@ -67,7 +69,6 @@ data class CaptureOutcome(
 )
 
 /** Before a take: turn once around so one exposure suits the whole room, then face the starting view. */
-enum class LightCheck { NONE, TURN, AIM }
 
 data class UiState(
     val camera: CameraInfo? = null,
@@ -75,9 +76,7 @@ data class UiState(
     val starting: Boolean = false,
     /** Metering a representative view before the locks: the time it started (elapsedRealtime), or 0. */
     val meteringSince: Long = 0L,
-    val lightCheck: LightCheck = LightCheck.NONE,
-    /** Directions seen so far in the light check. */
-    val lightDirections: Int = 0,
+    val survey: SurveyState = SurveyState(),
     val recording: Boolean = false,
     val saving: Boolean = false,
     val lock: LockInfo? = null,
@@ -112,7 +111,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     private val prefs = app.getSharedPreferences("namma_capture", Context.MODE_PRIVATE)
     private val savedResolution = enumOr(prefs.getString("resolution", null), Resolution.FHD)
     private val savedPlan = ExposurePlan(
-        mode = enumOr(prefs.getString("light_mode", null), LightMode.NORMAL),
+        mode = LightMode.NORMAL, // never restore a fixed exposure silently
         shutter = enumOr(prefs.getString("manual_shutter", null), ManualShutter.ONE),
         iso = prefs.getInt("manual_iso", 1600).takeIf { it in MANUAL_ISOS } ?: 1600,
     )
@@ -121,10 +120,10 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     private val motion = MotionTracker(app)
     private val monitor = QualityMonitor(motion.hasBarometer)
     private val analyzer = FrameAnalyzer()
-    private val roomLight = RoomLight()
+    private val survey = LightSurvey()
     private val controller = CameraController(app, baseSpec(app).with(savedResolution), this).also {
         it.plan = savedPlan
-        it.roomExposure = roomLight::choose
+        it.roomExposure = survey::exposure
     }
 
     private val _state = MutableStateFlow(
@@ -134,9 +133,6 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    /** When the light check moved on to facing the starting view, and since when the phone has been held steady there. */
-    private var aimSinceNs = 0L
-    private var steadySinceNs = 0L
 
     private var texture: SurfaceTexture? = null
     private var previewView: WeakReference<TextureView>? = null
@@ -161,6 +157,10 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         }
         viewModelScope.launch {
             while (isActive) {
+                if (_state.value.survey.checking) {
+                    survey.tick(SystemClock.elapsedRealtime())
+                    syncSurvey()
+                }
                 val live = monitor.live
                 val (bytes, part) = if (controller.recording) controller.progress() else 0L to 1
                 monitor.setFileBytes(bytes)
@@ -241,7 +241,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         controller.plan = plan
         monitor.dimChosen = plan.dimChosen
         refreshLightCeiling()
-        prefs.edit().putString("light_mode", plan.mode.name).putString("manual_shutter", plan.shutter.name)
+        prefs.edit().remove("light_mode").putString("manual_shutter", plan.shutter.name)
             .putInt("manual_iso", plan.iso).apply()
         _state.update { it.copy(plan = plan) }
     }
@@ -260,7 +260,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
 
     /** A take is under way, or the camera is (re)opening: settings wait. */
     private fun busy() = _state.value.let {
-        it.recording || it.starting || it.saving || it.meteringSince > 0L || it.lightCheck != LightCheck.NONE || (it.camera == null && it.error == null)
+        it.recording || it.starting || it.saving || it.meteringSince > 0L || it.survey.checking || (it.camera == null && it.error == null)
     }
 
     private fun refreshLightCeiling() {
@@ -285,8 +285,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
 
     fun startRecording() {
         val s = _state.value
-        if (s.recording || s.starting || s.camera == null) return
-        if (s.lightCheck != LightCheck.NONE) return beginMetering()     // pressed again: skip the rest of the check
+        if (busy() || s.camera == null || s.error != null || s.outcome != null) return
         val free = freeBytes()
         if (free < spec.minFreeBytes) {
             _state.update {
@@ -295,48 +294,39 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
             }
             return
         }
-        if (!s.calibrated) {
+        if (!s.calibrated && s.hasBarometer) {
             _state.update { it.copy(askCalibrate = true) }
             return
         }
-        roomLight.clear()
-        val mo = motion.snapshot
-        // Nothing to check when the shutter and ISO are set by hand, or the phone does not let apps set them.
-        if (s.plan.mode != LightMode.MANUAL && controller.lightCeiling().first > 0 && mo.orientationKnown && mo.gyroKnown)
-            _state.update { it.copy(lightCheck = LightCheck.TURN, lightDirections = 0, error = null, lock = null) }
-        else beginMetering()
+        survey.start(s.plan.mode, controller.lightCeiling().first > 0, SystemClock.elapsedRealtime())
+        _state.update { it.copy(survey = survey.state, error = null, lock = null, settingsNote = null) }
     }
 
-    fun cancelLightCheck() = _state.update { it.copy(lightCheck = LightCheck.NONE, lightDirections = 0) }
+    private fun syncSurvey() = _state.update { it.copy(survey = survey.state) }
 
-    /** On the analysis thread, for every preview frame of the light check and of the metering that follows it. */
-    private fun lightWork(m: FrameMetrics, nowNs: Long) {
-        val s = _state.value
-        if (s.lightCheck == LightCheck.NONE && s.meteringSince == 0L) return
-        val mo = motion.snapshot
-        if (mo.turnDegS < Rules.LIGHT_CHECK_MAX_TURN)
-            roomLight.add(mo.yawRaw, m.luma, m.highlight, controller.liveExposureNs, controller.liveIso, m.windowHighlight)
-        val seen = roomLight.directions
-        when (s.lightCheck) {
-            LightCheck.TURN -> if (seen >= Rules.LIGHT_CHECK_DIRECTIONS) {
-                aimSinceNs = nowNs
-                steadySinceNs = nowNs
-                _state.update { if (it.lightCheck == LightCheck.TURN) it.copy(lightCheck = LightCheck.AIM, lightDirections = seen) else it }
-            } else if (seen != s.lightDirections) _state.update { it.copy(lightDirections = seen) }
-            LightCheck.AIM -> {
-                if (mo.turnDegS > Rules.STEADY_TURN) steadySinceNs = nowNs
-                val waited = (nowNs - aimSinceNs) / 1e9
-                val steady = (nowNs - steadySinceNs) / 1e9
-                if (waited > Rules.LIGHT_CHECK_AIM_MAX_S || (waited > 2 * Rules.LIGHT_CHECK_STEADY_S && steady > Rules.LIGHT_CHECK_STEADY_S))
-                    viewModelScope.launch { if (_state.value.lightCheck == LightCheck.AIM) beginMetering() }
-            }
-            LightCheck.NONE -> Unit
-        }
+    fun skipCheck() {
+        survey.skip()
+        syncSurvey()
     }
 
-    private fun beginMetering() {
+    fun cancelLightCheck() {
+        if (!_state.value.survey.checking) return
+        survey.cancel()
+        syncSurvey()
+    }
+
+    fun useNormal() {
+        val rerun = _state.value.survey.checking
+        cancelLightCheck()
+        setPlan(_state.value.plan.copy(mode = LightMode.NORMAL))
+        if (rerun) startRecording()
+    }
+
+    /** Only the explicit button on the ready screen calls this. */
+    fun confirmStart() {
         val s = _state.value
-        if (s.recording || s.starting || s.camera == null) return
+        if (!foreground || s.recording || s.starting || s.camera == null || s.error != null ||
+            s.survey.phase != Phase.READY || !survey.confirm()) return
         clip = WalkGuide.clipName(sanitize(s.clipName), s.sideViews)
         analyzer.reset()
         loopRef = null
@@ -344,7 +334,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         dropped = 0
         motion.startTake()
         _state.update {
-            it.copy(lightCheck = LightCheck.NONE, starting = true, meteringSince = SystemClock.elapsedRealtime(), clipName = clip, ghost = null,
+            it.copy(survey = survey.state, starting = true, meteringSince = SystemClock.elapsedRealtime(), clipName = clip, ghost = null,
                 returning = false, askReturn = false, error = null, lock = null)
         }
         controller.meterThenRecord(clip)
@@ -401,7 +391,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
     }
 
     override fun onMeteringCancelled() = _state.update {
-        it.copy(starting = false, meteringSince = 0L, lock = null, ghost = null)
+        it.copy(starting = false, survey = SurveyState(), meteringSince = 0L, lock = null, ghost = null)
     }
 
     override fun onCameraError(message: String) {
@@ -413,13 +403,13 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         if (s.resolution == Resolution.UHD && refused4k && !s.recording) {
             prefs.edit().putString("resolution", Resolution.FHD.name).apply()
             _state.update {
-                it.copy(resolution = Resolution.FHD, starting = false, lightCheck = LightCheck.NONE, meteringSince = 0L, camera = null, lock = null,
+                it.copy(resolution = Resolution.FHD, starting = false, survey = SurveyState(), meteringSince = 0L, camera = null, lock = null,
                     supports4k = false, settingsNote = "4K did not work on this phone: back to 1080p.")
             }
             controller.reconfigure(baseSpec(getApplication()).with(Resolution.FHD))
             return
         }
-        _state.update { it.copy(error = message, starting = false, lightCheck = LightCheck.NONE, saving = false, meteringSince = 0L) }
+        _state.update { it.copy(error = message, starting = false, survey = SurveyState(), saving = false, meteringSince = 0L) }
     }
 
     override fun onLocked(lock: LockInfo) = _state.update { it.copy(lock = lock, meteringSince = 0L) }
@@ -468,9 +458,14 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
             }
             if (files.isNotEmpty()) bumpClipIndex(clip)
             motion.clearCalibration()
+            val nextPlan = s.plan.nextTake()
+            controller.plan = nextPlan
+            monitor.dimChosen = nextPlan.dimChosen
+            refreshLightCeiling()
+            survey.cancel()
             _state.update {
                 it.copy(
-                    recording = false, saving = false, starting = false, askReturn = false, returning = false, calibrated = false,
+                    plan = nextPlan, survey = SurveyState(), recording = false, saving = false, starting = false, askReturn = false, returning = false, calibrated = false,
                     outcome = CaptureOutcome(clip, assessment, files, SharedFiles.folder(clip), timelineName,
                         tl?.uri?.takeIf { timelineName != null }, rows, reportName),
                 )
@@ -487,7 +482,10 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         val row = monitor.addFrame(metrics, motion.snapshot, now, controller.liveExposureNs, controller.liveIso,
             controller.liveFocusDiopters)
         if (row != null) timeline?.let { tl -> runCatching { tl.write(row.copy(droppedFrames = dropped), controller.progress().second) } }
-        if (monitor.recording) loopWork(metrics, monitor.elapsed(now)) else lightWork(metrics, now)
+        if (monitor.recording) loopWork(metrics, monitor.elapsed(now)) else if (_state.value.survey.checking) {
+            survey.sample(SystemClock.elapsedRealtime(), motion.snapshot, metrics, controller.liveExposureNs, controller.liveIso)
+            syncSurvey()
+        }
     }
 
     /** Remembers the starting view, then keeps checking whether the walk has come back to it. */

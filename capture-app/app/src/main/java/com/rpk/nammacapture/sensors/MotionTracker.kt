@@ -107,6 +107,8 @@ class MotionTracker(context: Context) : SensorEventListener {
 
     fun start() {
         if (thread != null) return
+        orientationKnown = false
+        snapshot = MotionSnapshot()
         val t = HandlerThread("namma-sensors").apply { start() }
         thread = t
         val handler = Handler(t.looper).also { this.handler = it }

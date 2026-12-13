@@ -2,6 +2,10 @@ package com.rpk.nammacapture.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,16 +67,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.style.TextOverflow
 import com.rpk.nammacapture.CaptureViewModel
-import com.rpk.nammacapture.LightCheck
+import com.rpk.nammacapture.camera.Phase
 import com.rpk.nammacapture.UiState
-import com.rpk.nammacapture.camera.Control
-import com.rpk.nammacapture.camera.LockState
 import com.rpk.nammacapture.quality.Coach
 import com.rpk.nammacapture.quality.CoachLevel
 import com.rpk.nammacapture.quality.Issue
 import com.rpk.nammacapture.quality.QualityMonitor
 import com.rpk.nammacapture.quality.WalkGuide
-import com.rpk.nammacapture.settings.Rules
 import com.rpk.nammacapture.settings.LightMode
 import com.rpk.nammacapture.quality.clock
 import com.rpk.nammacapture.ui.theme.Palette
@@ -110,7 +111,7 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
-    val lightDone = state.lightCheck == LightCheck.AIM
+    val lightDone = state.survey.phase == Phase.READY
     LaunchedEffect(lightDone) { if (lightDone) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     LaunchedEffect(live.alarm) {
         if (live.alarm != null) repeat(3) {
@@ -178,23 +179,12 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
         if (state.askCalibrate) Dialog {
             Text("Set eye level first", color = Palette.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Text(
-                "Hold the phone at eye level, sideways and level, the way you will film the main pass. The app then " +
-                    "warns when the phone drifts up and down, and the virtual visitor walks at this height.",
-                color = Palette.Muted, fontSize = 14.sp,
-            )
-            if (!state.hasBarometer) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "This phone has no barometer: height is estimated from the accelerometer, so the app catches the phone " +
-                        "bobbing up and down while you walk, but not slow drops to a low height.",
-                    color = Palette.Warn, fontSize = 13.sp,
-                )
-            }
+            Text("Hold the phone sideways at eye level. You'll tap Record separately when you're ready.",
+                color = Palette.Muted, fontSize = 14.sp)
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = vm::calibrateAndStart, colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent)) {
-                    Text("Calibrate and record")
+                    Text("Set eye level")
                 }
                 TextButton(onClick = vm::dismissCalibrate) { Text("Cancel", color = Palette.Muted) }
             }
@@ -233,68 +223,71 @@ fun CaptureScreen(state: UiState, vm: CaptureViewModel) {
 private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterProgress: Float, onRename: () -> Unit) {
     val live = state.live
     val dim = Color.White.copy(alpha = 0.6f)
-    val checking = state.lightCheck != LightCheck.NONE
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        // ------------------------------------------------------------ top bar: one row, nothing stacked under it
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                when {
-                    state.recording -> Pill { RecTimer(clock(live.elapsedSec)) }
-                    metering -> Pill { Text("Metering…", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                    checking -> Pill(onClick = vm::cancelLightCheck) {
-                        Text("Cancel", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val survey = state.survey
+    val checking = survey.checking
+    val manual = state.plan.mode == LightMode.MANUAL
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+    val compact = maxWidth < 600.dp || maxHeight < 330.dp
+    Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 8.dp else 16.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            when {
+                state.recording -> {
+                    Pill { RecTimer(clock(live.elapsedSec)) }
+                    if (!compact) state.lock?.let { lock ->
+                        Pill { LockSummary(lock.controls, lock.controls.firstOrNull { it.key == "AE" }?.value.orEmpty()) }
                     }
-                    else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.weight(1f))
+                }
+                state.starting -> Spacer(Modifier.weight(1f))
+                checking -> {
+                    Pill(onClick = vm::cancelLightCheck) { Text("Cancel", color = Color.White, fontSize = 14.sp) }
+                    Spacer(Modifier.weight(1f))
+                }
+                else -> {
+                    Box(Modifier.weight(1f)) {
                         Pill(onClick = onRename) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(state.clipName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                                Spacer(Modifier.width(6.dp))
                                 Icon(Icons.Rounded.Edit, "Rename", tint = dim, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(state.clipName, color = Color.White, fontSize = 13.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Pill(onClick = vm::calibrate) {
-                            Text(
-                                if (state.calibrated) "Eye level ✓" else "Set eye level",
-                                color = if (state.calibrated) Palette.Good else Palette.Warn, fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium, maxLines = 1,
-                            )
-                        }
+                    }
+                    if (!compact && state.hasBarometer) Pill(onClick = vm::calibrate) {
+                        Text(if (state.calibrated) "Eye level set" else "Set eye level",
+                            color = if (state.calibrated) Palette.Good else Color.White, fontSize = 13.sp)
                     }
                 }
             }
-            val controls = state.lock?.controls ?: state.camera?.controls
-            val lock = state.lock
-            if (state.recording && lock != null) Pill {
-                LockSummary(lock.controls, lock.controls.firstOrNull { it.key == "AE" }?.value.orEmpty())
-            } else if (controls != null) Pill {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    controls.forEach { LockChip(it, metering) }
+            if (state.sideViews && !compact) Badge(WalkGuide.SIDE, Palette.Accent)
+            if (state.recording || state.starting || checking) {
+                Badge(state.plan.mode.label, if (manual) Palette.Warn else Palette.Accent)
+            } else {
+                Pill(onClick = vm::openSettings) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Tune, "Settings", tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (compact) state.plan.mode.label else "${state.resolution.label} · ${state.plan.label}",
+                            color = if (manual) Palette.Warn else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.recording && Issue.DARK in live.issues) Badge("Low light", Palette.Warn)
-                    if (state.sideViews) Badge(WalkGuide.SIDE, Palette.Accent)
-                    if (state.recording && state.plan.mode != LightMode.NORMAL) Badge(state.plan.label, Palette.Accent)
-                    if (!state.recording && !metering && !checking) Pill(onClick = vm::openSettings) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Tune, "Settings", tint = Color.White, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("${state.resolution.label} · ${state.plan.label}", color = Color.White, fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium, maxLines = 1)
-                        }
-                    }
+            if (!state.recording && !state.starting && state.plan.mode != LightMode.NORMAL) {
+                Pill(onClick = vm::useNormal) {
+                    Text("Use Normal", color = Palette.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         // ------------------------------------------------------------ three columns: left rail | centre | right rail
         Row(Modifier.fillMaxWidth().weight(1f)) {
             // left rail: doorway, then coverage at the bottom
-            Column(Modifier.fillMaxHeight().width(120.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                if (state.recording) {
+            if (state.recording) Column(Modifier.fillMaxHeight().width(if (compact) 92.dp else 120.dp),
+                verticalArrangement = Arrangement.SpaceBetween) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                         val row = live.debug
                         if (state.debug && row != null) DebugOverlay(row) else DoorwayButton(live.doorwayHold, vm::markDoorway)
@@ -314,51 +307,29 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                                 modifier = Modifier.padding(vertical = 5.dp))
                         }
                     } else Column {
-                        CoverageDial(live.coverage, live.headingSector, live.band, size = 84.dp)
+                        CoverageDial(live.coverage, live.headingSector, live.band, size = if (compact) 60.dp else 84.dp)
                         Spacer(Modifier.height(6.dp))
                         Text(coverageLabel(live.coverage), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
                             fontWeight = FontWeight.Medium, lineHeight = 15.sp, maxLines = 3)
                     }
-                }
             }
 
-            // centre: warnings at the top, the one coaching line at the bottom
+            // Reserve the centre for exactly one instruction. Before recording it also gets the left rail.
             Column(
-                Modifier.weight(1f).fillMaxHeight().padding(horizontal = 12.dp),
+                Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.Bottom,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    live.alarm?.let { alarm ->
-                        Column(
-                            Modifier.clip(RoundedCornerShape(16.dp)).background(Palette.Bad).padding(horizontal = 20.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text("⚠  $alarm", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                            Text("Stop and film this part again", color = Color.White, fontSize = 13.sp)
-                        }
-                    }
-                    // Exposure values and camera refusals only before the take: the verdict screen lists them all.
-                    if (live.alarm == null && !state.recording) {
-                        val values = state.lock?.controls?.mapNotNull { c -> c.value.takeIf { it.isNotEmpty() } }.orEmpty()
-                        if (values.isNotEmpty() && metering) Text(values.joinToString("  ·  "), color = dim, fontSize = 11.sp)
-                        (state.settingsNote ?: notice(state))?.let {
-                            Text(it, color = Palette.Warn, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 12.dp, vertical = 6.dp))
-                        }
-                    }
-                }
                 val coach = when {
-                    metering -> Coach(CoachLevel.INFO, "Metering", "Point across the room and hold steady")
-                    state.lightCheck == LightCheck.AIM -> Coach(CoachLevel.GOOD, "Light checked", "Face where you want to start and hold steady")
-                    checking && live.turnDegS > Rules.LIGHT_CHECK_FAST_TURN -> Coach(CoachLevel.WARN, "A little slower", "The camera needs a moment to read each side")
-                    checking -> Coach(CoachLevel.INFO, "Turn once around the room", "Reading the light on every side. Tap record to skip")
+                    state.starting -> Coach(CoachLevel.INFO, "Hold still at your start", "Setting exposure and focus")
+                    checking -> survey.coach()
+                    !state.recording && manual -> Coach(CoachLevel.WARN, "Manual skips the light check",
+                        "${state.plan.shutter.label} s · ISO ${state.plan.iso} · Use Normal for a room check.")
+                    !state.recording && state.settingsNote != null -> Coach(CoachLevel.WARN, state.settingsNote)
                     else -> live.coach
                 }
                 val progress = when {
                     metering -> meterProgress
-                    checking -> (state.lightDirections.toFloat() / Rules.LIGHT_CHECK_DIRECTIONS).coerceIn(0f, 1f)
                     state.returning -> if (live.loopClosed) 1f else live.loopStrength
                     state.recording -> live.passProgress
                     else -> null
@@ -366,39 +337,44 @@ private fun Hud(state: UiState, vm: CaptureViewModel, metering: Boolean, meterPr
                 CoachPill(coach, Modifier.widthIn(max = 560.dp), progress)
             }
 
-            // right rail: quality, record, turning speed, file size
             Column(
-                Modifier.fillMaxHeight().width(96.dp),
+                Modifier.fillMaxHeight().width(if (compact) 88.dp else 102.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                QualityRing(live.liveScore, visible = state.recording && live.recoveryView == null)
-                RecordButton(
-                    recording = state.recording, busy = state.starting || state.saving,
-                    enabled = state.camera != null && state.error == null,
-                    onClick = { if (state.recording) vm.requestStop() else vm.startRecording() },
-                )
+                if (state.recording) QualityRing(live.liveScore, visible = live.recoveryView == null,
+                    size = if (compact) 48.dp else 66.dp) else Spacer(Modifier.height(0.dp))
+                when {
+                    state.recording || state.starting -> RecordButton(
+                        recording = state.recording, busy = state.starting || state.saving,
+                        enabled = state.error == null, onClick = vm::requestStop)
+                    survey.phase == Phase.READY -> Button(
+                        onClick = vm::confirmStart, colors = ButtonDefaults.buttonColors(containerColor = Palette.Record),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 15.dp)
+                    ) { Text("Record", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                    survey.phase == Phase.TURN -> Pill(onClick = vm::skipCheck) {
+                        Text("Skip", fontSize = 14.sp, color = Color.White)
+                    }
+                    survey.phase == Phase.WAIT -> CircularProgressIndicator(Modifier.size(26.dp), color = Palette.Accent)
+                    else -> Button(onClick = vm::startRecording, enabled = state.camera != null && state.error == null,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent)) {
+                        Text(if (manual) "Set start" else "Check light", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (state.recording) {
                         TurnMeter(live.turnDegS, live.turnTarget, live.turnFast)
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(4.dp))
                     }
-                    Text(
-                        if (state.recording) sizeLabel(state.bytes, state.part) else "${state.freeMinutes} min free",
+                    Text(if (state.recording) sizeLabel(state.bytes, state.part) else "${state.freeMinutes} min free",
                         color = if (!state.recording && state.freeBytes < vm.spec.minFreeBytes) Palette.Bad else dim,
-                        fontSize = 11.sp, maxLines = 1,
-                    )
+                        fontSize = 11.sp)
                 }
             }
         }
     }
-}
-
-/** The first thing the phone refused, shown under the chips before recording (all of them are on the verdict screen). */
-private fun notice(state: UiState): String? {
-    val notes = state.lock?.notes ?: state.camera?.controls?.filter { it.state != LockState.READY }?.mapNotNull(Control::note).orEmpty()
-    if (notes.isEmpty()) return null
-    return notes.first()
+    }
 }
 
 private fun sizeLabel(bytes: Long, part: Int) =
@@ -411,7 +387,7 @@ private fun Dialog(content: @Composable () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(22.dp)).background(Palette.PanelSolid).padding(22.dp),
+            Modifier.windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 460.dp).verticalScroll(rememberScrollState()).clip(RoundedCornerShape(22.dp)).background(Palette.PanelSolid).padding(22.dp),
         ) { content() }
     }
 }

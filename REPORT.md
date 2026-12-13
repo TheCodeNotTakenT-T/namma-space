@@ -1,5 +1,11 @@
 # Camera start on codex/camera-start
 
+**1, 2, 4 and the start screen · A deliberate start.** Previously a saved fixed exposure looked like bare shutter numbers. Normal now opens every session. Manual is marked in the preview and lasts one take. Use Normal is one tap, including while waiting at the start. Without a barometer the pressure calibration dialog is gone. The camera details, including uncalibrated focus, stay in the report instead of an always-on warning.
+
+All modes now require a distinct Record tap after framing the start. The former pause and 8-second automatic start have been removed. Skip only ends the check. A 2.5-second grace period covers slow sensors. With orientation but no gyro, changes in heading measure turn speed. The check requires a 100 ms dwell below or at 40°/s in each direction and points left or right towards gaps. Missing heading, no exposure readings, no preview data, auto-only control, Manual and a deliberate skip each have an explanation. Partial readings can still protect highlights. With no readings the fallback meters the chosen start. If sensor exposure data is unavailable the phone can lock its own auto exposure where supported.
+
+Seven JVM survey tests cover every mode, both manual-control capabilities, a late sensor, a gyroless sweep, three timeouts, partial skip, cancel, turn speed and missing directions. A 10-second pause at 9/12 stayed in the sweep. All ready paths waited through 60 seconds and ignored a duplicate confirmation. A disconnected camera still needs a retry. Phone tests must confirm the turn cues follow the physical rotation and Record starts at the intended view. Revert the start commit after the logging and return changes to restore the previous workflow.
+
 From `codex/field-test` at `6d37627`. Camera app only. No phone recordings were needed or opened.
 
 **3 · Exposure and coverage.** The old sweep stopped at 9/12 headings and the old exposure could only go down from the middle view. All 12 are now required for a full result. Keep the existing highlight protection, then use spare ISO to lift the darkest direction towards 60/255 only when the brightness below the top 2.5% leaves headroom. The limit is taken across the sweep. A small lamp can occupy 2% without holding the whole room down.

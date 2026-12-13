@@ -670,9 +670,12 @@ class CameraController(
 
     private fun lockTargets(r: TotalCaptureResult, c: CameraChoice): LockTargets {
         val ch = c.characteristics
-        val meteredExp = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: spec.defaultPeriodNs
-        val meteredIso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100
-        val manual = manualSensor(c)
+        val measuredNs = r.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.takeIf { it > 0 }
+        val measuredIso = r.get(CaptureResult.SENSOR_SENSITIVITY)?.takeIf { it > 0 }
+        val meteredExp = measuredNs ?: spec.defaultPeriodNs
+        val meteredIso = measuredIso ?: 100
+        // Never set ISO 100 just because a device withheld AE metadata.
+        val manual = manualSensor(c) && (plan.mode == LightMode.MANUAL || (measuredNs != null && measuredIso != null))
         var exposure = meteredExp
         var iso = meteredIso
         var underexposed = false
@@ -757,7 +760,7 @@ class CameraController(
                     state != null && state != CameraMetadata.CONTROL_AE_STATE_LOCKED ->
                         Control("AE", LockState.REFUSED, "", "This phone did not hold the exposure lock")
                     else -> Control("AE", LockState.LIMITED, shutter(resExp, resIso),
-                        "This phone has no manual shutter: exposure is locked at its own values" +
+                        "The camera locked its own exposure" +
                             if (slow) " (${shutterText(resExp)}, slower than 1/100 s: turns will smear)" else "")
                 }
             }
@@ -807,7 +810,9 @@ class CameraController(
         val daylightManual = t.plan.mode == LightMode.MANUAL && t.plan.shutter.periods == 0
         if (t.flickerHz > 0 && t.manualExposure && !daylightManual && !ExposureMath.flickerSafe(t.exposureNs, t.flickerHz))
             notes += "The lights flicker at $flicker and the scene is too bright for ${shutterText((1e9 / (2.0 * t.flickerHz)).toLong())}: frames may pulse in brightness"
-        return LockInfo(controls, notes, resExp ?: t.exposureNs, resIso ?: t.iso, t.manualExposure, t.underexposed, t.focusDiopters, flicker, t.flickerDetected, t.plan, t.room)
+        val actualNs = resExp ?: if (t.manualExposure) t.exposureNs else metered.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+        val actualIso = resIso ?: if (t.manualExposure) t.iso else metered.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+        return LockInfo(controls, notes, actualNs, actualIso, t.manualExposure, t.underexposed, t.focusDiopters, flicker, t.flickerDetected, t.plan, t.room)
     }
 
     private fun shutterText(ns: Long?) = if (ns == null || ns <= 0) "?" else "1/${(1e9 / ns).roundToInt()} s"
@@ -961,6 +966,8 @@ class CameraController(
         reader = null
         opening = false
         lastResult = null
+        liveExposureNs = 0L
+        liveIso = 0
         recorderSurface?.release()       // its buffer size is fixed by the recorder it was primed with
         recorderSurface = null
         spec = newSpec
@@ -981,6 +988,8 @@ class CameraController(
         reader = null
         opening = false
         lastResult = null
+        liveExposureNs = 0L
+        liveIso = 0
     }
 
     fun release() {

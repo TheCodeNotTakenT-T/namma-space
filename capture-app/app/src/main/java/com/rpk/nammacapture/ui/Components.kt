@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.rpk.nammacapture.quality.WalkGuide
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -215,6 +217,7 @@ fun CoachPill(coach: Coach, modifier: Modifier = Modifier, progress: Float? = nu
         modifier
             .clip(RoundedCornerShape(22.dp))
             .background(Glass)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -223,10 +226,10 @@ fun CoachPill(coach: Coach, modifier: Modifier = Modifier, progress: Float? = nu
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(color))
                     Spacer(Modifier.width(10.dp))
-                    Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 18.sp)
                 }
                 if (c.fix.isNotEmpty()) Text(c.fix, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
-                    lineHeight = 17.sp, textAlign = TextAlign.Center, maxLines = 3)
+                    lineHeight = 17.sp, textAlign = TextAlign.Center)
             }
         }
         if (progress != null) {

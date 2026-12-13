@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -69,27 +70,23 @@ fun SettingsSheet(
                 .clickable(enabled = false) {}.padding(horizontal = 22.dp, vertical = 18.dp),
         ) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Section("Last 40 seconds before returning")
-                Option(WalkGuide.CLOSE, WalkGuide.PASS, !sideViews, "Default") { onSideViews(false) }
-                Option(WalkGuide.SIDE, WalkGuide.ACROSS, sideViews, "Trial") { onSideViews(true) }
-                Text(WalkGuide.SETUP, color = Palette.Muted, fontSize = 12.sp)
                 Section("Light")
-                Text("Fixed for the whole take. Every option is safe under room lights.", color = Palette.Muted, fontSize = 12.sp)
+                Text("Normal checks the room before locking the exposure.", color = Palette.Muted, fontSize = 12.sp)
                 LightMode.entries.forEach { mode ->
                     Option(
                         title = mode.label, detail = mode.blurb, selected = plan.mode == mode,
-                        tag = if (mode == LightMode.NORMAL) "Recommended" else null,
+                        tag = if (mode == LightMode.NORMAL) "Default" else null,
                     ) { onPlan(plan.copy(mode = mode)) }
                 }
                 if (plan.mode == LightMode.MANUAL) {
                     Text("Shutter", color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ManualShutter.entries.forEach { s ->
                             Chip("${s.label} s", s.note, plan.shutter == s, warn = s.periods == 0) { onPlan(plan.copy(shutter = s)) }
                         }
                     }
                     Text("ISO", color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MANUAL_ISOS.forEach { iso ->
                             Chip("$iso", if (iso > 3200) "noisy" else if (iso == 1600) "balanced" else null, plan.iso == iso, warn = iso > 3200) {
                                 onPlan(plan.copy(iso = iso))
@@ -101,6 +98,10 @@ fun SettingsSheet(
                 }
 
                 Spacer(Modifier.height(4.dp))
+                Section("Last 40 seconds before returning")
+                Option(WalkGuide.CLOSE, WalkGuide.PASS, !sideViews, "Default") { onSideViews(false) }
+                Option(WalkGuide.SIDE, WalkGuide.ACROSS, sideViews, "Trial") { onSideViews(true) }
+                Text(WalkGuide.SETUP, color = Palette.Muted, fontSize = 12.sp)
                 Section("Video")
                 Resolution.entries.forEach { r ->
                     val enabled = r == Resolution.FHD || supports4k

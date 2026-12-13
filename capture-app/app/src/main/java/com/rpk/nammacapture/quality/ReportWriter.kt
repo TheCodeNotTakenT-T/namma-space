@@ -2,6 +2,7 @@ package com.rpk.nammacapture.quality
 
 import android.content.Context
 import android.os.Build
+import android.util.AtomicFile
 import com.rpk.nammacapture.camera.CameraInfo
 import com.rpk.nammacapture.settings.CaptureSpec
 import com.rpk.nammacapture.camera.LockInfo
@@ -23,7 +24,7 @@ object ReportWriter {
 
     fun write(
         context: Context, clip: String, startedAtMs: Long, files: List<VideoFileSink.SavedFile>, assessment: Assessment,
-        spec: CaptureSpec, camera: CameraInfo?, lock: LockInfo?, timelineName: String?, timelineRows: Int,
+        spec: CaptureSpec, camera: CameraInfo?, lock: LockInfo?, light: LightRecord, timelineName: String?, timelineRows: Int,
     ): String {
         val folder = SharedFiles.folder(clip)
         val json = JSONObject().apply {
@@ -40,6 +41,9 @@ object ReportWriter {
             put("folder", folder)
             put("timeline", timelineName ?: JSONObject.NULL)
             put("timeline_rows", timelineRows)
+            put("light_check", JSONObject().apply {
+                light.fields.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
+            })
             put("files", JSONArray().apply {
                 files.forEach { put(JSONObject().put("name", it.name).put("bytes", it.bytes).put("folder", it.folder)) }
             })
@@ -96,19 +100,28 @@ object ReportWriter {
             put("numbers", JSONObject(assessment.numbers))
         }
         SharedFiles.writeText(context, folder, reportName(clip), "application/json", json.toString(1))
-        appendLog(context, clip, startedAtMs, files, assessment)
+        appendLog(context, clip, startedAtMs, files, assessment, light)
         return folder
     }
 
-    private fun appendLog(context: Context, clip: String, startedAtMs: Long, files: List<VideoFileSink.SavedFile>, a: Assessment) {
-        val local = File(context.filesDir, "capture_log.csv")
-        if (!local.exists()) local.writeText("clip,files,recorded_at,duration_s,verdict,score,device,notes\n")
-        val notes = a.findings.joinToString("; ") { it.title }.replace("\"", "'")
-        local.appendText(listOf(
+    private fun appendLog(context: Context, clip: String, startedAtMs: Long, files: List<VideoFileSink.SavedFile>,
+                          a: Assessment, light: LightRecord) {
+        val local = AtomicFile(File(context.filesDir, "capture_log.csv"))
+        val previous = if (local.baseFile.exists()) local.openRead().bufferedReader().use { it.readText() } else ""
+        val csv = light.appendToLog(previous, listOf(
             clip, files.joinToString(" ") { it.name }, iso(startedAtMs), "%.1f".format(Locale.US, a.durationSec),
-            a.verdict.name.lowercase(), a.score.toString(), "${Build.MANUFACTURER} ${Build.MODEL}", "\"$notes\"",
-        ).joinToString(",") + "\n")
-        SharedFiles.writeText(context, SharedFiles.folder(), "capture_log.csv", "text/csv", local.readText())
+            a.verdict.name.lowercase(), a.score.toString(), "${Build.MANUFACTURER} ${Build.MODEL}",
+            a.findings.joinToString("; ") { it.title },
+        ))
+        val out = local.startWrite()
+        try {
+            out.write(csv.toByteArray())
+            local.finishWrite(out)
+        } catch (e: Exception) {
+            local.failWrite(out)
+            throw e
+        }
+        SharedFiles.writeText(context, SharedFiles.folder(), "capture_log.csv", "text/csv", csv)
     }
 
     private fun r2(x: Double) = Math.round(x * 100) / 100.0

@@ -58,7 +58,8 @@ object SharedFiles {
             arrayOf("$folder/", name), null,
         )?.use { c -> if (c.moveToFirst()) uri = Uri.withAppendedPath(collection(), c.getLong(0).toString()) }
         val target = uri ?: create(context, folder, name, mime)
-        resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray()) }
+        val stream = resolver.openOutputStream(target, "wt") ?: throw IOException("Could not write $folder/$name")
+        stream.use { it.write(text.toByteArray()) }
         if (uri == null) publish(context, target)
     }
 }

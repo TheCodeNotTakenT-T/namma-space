@@ -37,6 +37,7 @@ import com.rpk.nammacapture.camera.VideoFileSink
 import com.rpk.nammacapture.quality.Assessment
 import com.rpk.nammacapture.quality.retakeName
 import com.rpk.nammacapture.quality.LiveState
+import com.rpk.nammacapture.quality.LightRecord
 import com.rpk.nammacapture.quality.QualityMonitor
 import com.rpk.nammacapture.quality.ReportWriter
 import com.rpk.nammacapture.settings.Rules
@@ -445,6 +446,7 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
         val assessment = monitor.finish(SystemClock.elapsedRealtimeNanos(), dropped, extraCameraNotes())
             .withRecordingResult(saved = files.isNotEmpty(), interruption = problem)
         val s = _state.value
+        val light = LightRecord(s.plan.mode, survey.state, s.lock?.exposureNs, s.lock?.iso, s.lock?.manualExposure)
         val tl = timeline
         timeline = null
         viewModelScope.launch {
@@ -457,7 +459,8 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app), CameraControll
             }
             val reportName = withContext(Dispatchers.IO) {
                 runCatching {
-                    ReportWriter.write(getApplication(), clip, startedAtMs, files, assessment, spec, s.camera, s.lock, timelineName, rows)
+                    ReportWriter.write(getApplication(), clip, startedAtMs, files, assessment, spec, s.camera, s.lock,
+                        light, timelineName, rows)
                     ReportWriter.reportName(clip)
                 }.getOrNull()
             }

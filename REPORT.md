@@ -1,3 +1,13 @@
+# AR on codex/ar-anchor
+
+From the read-only local fetch of merged at `8567822`. The tested build and phone recording are not in this checkout. No visitor data, keys, deployments or private footage were used. The starting evidence is the reported phone walk and the local classroom replay.
+
+**Before.** The floor ring provided a height but never located the phone in the room. The sign called the last leg “Arrive” before arrival. The camera mode had a visual map, while True AR only drew the chosen destination. The baseline replay (`node viewer/scripts/ar-placement.mjs output/ar-walk --before`) modelled a 3D start one metre ahead, turned 20°. The beacon missed by 122.55 cm on every frame. No True AR object pins existed. Camera AR showed 21/36 frames. Its projected endpoint missed by 0.34 / 2.23 / 3.98 cm and pins by 0.43 / 1.28 / 2.89 cm (median / 90th / worst).
+
+These are tests of registration against held-out camera poses. Each of nine four-frame sequences has one fixed 2.6 m floor target and three object targets. One reconstruction unit is treated as one metre for the experiment. XR errors are 3D distances in a simulated metric tracking frame. Camera errors are lateral misses on the plane at the true target depth, including the route endpoint as a beacon proxy. The camera used to draw arrows only. The tests exclude the survey error of the reconstruction, real phone tracking, tag accuracy and unshown frames. No synthetic scene is shipped.
+
+---
+
 # Field tests on codex/field-test
 
 13 December 2026 · Based on `codex/realism` at `90e5cd3`. Local only. AR, training settings and room joining are unchanged.

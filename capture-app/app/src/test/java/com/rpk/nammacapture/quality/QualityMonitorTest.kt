@@ -207,16 +207,32 @@ class QualityMonitorTest {
     }
 
     @Test
-    fun darknessIsSaidAtTheStartThenBecomesABadge() {
+    fun darknessStaysActionableAfterTheInitialWarning() {
         val q = monitor()
         var t = q.run(0.0, 4.0, f = { frame(luma = 20.0) }, m = { motion(turn = 5f) })
         assertEquals(Issue.DARK.title, q.live.coach.title)
         t = q.run(t, 10.0, f = { frame(luma = 20.0) }, m = { motion(turn = 5f) })
         assertTrue(Issue.DARK in q.live.issues)
         assertFalse(q.live.coach.title == Issue.DARK.title)
+        assertEquals("Low light", q.live.coach.title)
+        assertEquals(CoachLevel.WARN, q.live.coach.level)
+        q.run(t, 1.0, f = { frame(luma = 20.0) }, m = { motion(turn = 45f) })
+        assertEquals(Issue.FAST_TURN.title, q.live.coach.title)
         val a = q.finish(start + (t * 1e9).toLong())
         assertEquals(Verdict.REFILM, a.verdict)
         assertTrue(a.findings.any { it.refilm && it.title == "Too dark to build well" })
+    }
+
+    @Test fun recentPoorQualityCannotGetPraiseDuringRecovery() {
+        val q = monitor()
+        var t = q.run(0.0, 9.0, m = { motion(turn = 4f) })
+        t = q.run(t, 2.4, m = { motion(turn = 55f) })
+        t = q.run(t, 1.0, m = { motion(turn = 4f) })
+        assertTrue(q.live.liveScore.toString(), q.live.liveScore in 50..55)
+        assertTrue(q.live.issues.isEmpty())
+        assertEquals("Steady the phone", q.live.coach.title)
+        q.run(t, 6.0, m = { motion(turn = 4f) })
+        assertEquals("Looking good", q.live.coach.title)
     }
 
     // ------------------------------------------------------------ the Light setting

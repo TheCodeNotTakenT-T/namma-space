@@ -27,7 +27,7 @@ object Palette {
     }
 
     fun score(score: Int) = when {
-        score >= 80 -> Good
+        score >= com.rpk.nammacapture.settings.Rules.QUALITY_GOOD -> Good
         score >= 60 -> Warn
         else -> Bad
     }

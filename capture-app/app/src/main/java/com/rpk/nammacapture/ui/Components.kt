@@ -5,7 +5,6 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,9 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -221,17 +217,13 @@ fun CoachPill(coach: Coach, modifier: Modifier = Modifier, progress: Float? = nu
             .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AnimatedContent(coach, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "coachText") { c ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-                    Spacer(Modifier.width(10.dp))
-                    Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 18.sp)
-                }
-                if (c.fix.isNotEmpty()) Text(c.fix, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
-                    lineHeight = 17.sp, textAlign = TextAlign.Center)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+            Spacer(Modifier.width(10.dp))
+            Text(coach.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 18.sp)
         }
+        if (coach.fix.isNotEmpty()) Text(coach.fix, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
+            lineHeight = 17.sp, textAlign = TextAlign.Center)
         if (progress != null) {
             Spacer(Modifier.height(7.dp))
             LinearProgressIndicator(

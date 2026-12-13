@@ -11,12 +11,12 @@ import kotlin.math.abs
 enum class Phase { IDLE, WAIT, TURN, READY, METERING }
 
 enum class SkipReason(val cue: String) {
-    MANUAL("Manual skips the check. Aim, then record."),
-    CAMERA_AUTO("Auto only. Aim across the room."),
-    NO_HEADING("No heading. Aim across the room."),
-    NO_METER("No light readings. Aim across the room."),
-    NO_PREVIEW("No preview data. Aim across the room."),
-    USER("Check skipped. Aim, then record."),
+    MANUAL("Manual skips check. Aim first."),
+    CAMERA_AUTO("Auto only. Aim into the room."),
+    NO_HEADING("No heading. Aim into the room."),
+    NO_METER("No meter. Aim into the room."),
+    NO_PREVIEW("No frames. Cancel and retry."),
+    USER("Check skipped. Aim first."),
 }
 
 data class SurveyState(

@@ -185,7 +185,8 @@ object Rules {
     const val DARK_LUMA = 55.0
     /** ... and below which it is too dark to build well: a re-film with the lights on (R04: 23). */
     const val VERY_DARK_LUMA = 30.0
-    /** "Too dark" takes the coaching line only this long into a take; after that it is a small badge. */
+    const val QUALITY_GOOD = 80
+    /** After the initial lighting warning, offer advice for moving through the dim area. */
     const val DARK_COACH_S = 8.0
     /** Share of pure-white pixels above which a window or sunlight is blowing out the frame. */
     const val CLIPPED = 0.05

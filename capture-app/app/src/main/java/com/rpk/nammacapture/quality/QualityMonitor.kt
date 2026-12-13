@@ -480,9 +480,18 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         val overall = if (totalTime > 0) 100 * clearTime / totalTime else 100.0
         val door = doorways.lastOrNull()?.takeIf { !it.done && !it.expired }
         val alarm = if (Issue.LOCK_LOST in active) lockEvents.lastOrNull()?.second else null
+        val instruction = coach(active, t, door, sector, mo)
+        val message = when {
+            instruction.level != CoachLevel.GOOD -> instruction
+            history.last().flags.has(Issue.DARK) -> lowLight()
+            liveScore.roundToInt() < R.QUALITY_GOOD && instruction.title == "Looking good" ->
+                Coach(CoachLevel.WARN, "Steady the phone", "Move slowly with edges in view.")
+            liveScore.roundToInt() < R.QUALITY_GOOD -> instruction.copy(level = CoachLevel.INFO)
+            else -> instruction
+        }
         live = LiveState(
             recording = true, elapsedSec = t, liveScore = liveScore.roundToInt(), overallScore = overall.roundToInt(),
-            coach = coach(active, t, door, sector, mo), alarm = alarm, issues = active,
+            coach = message, alarm = alarm, issues = active,
             recoveryView = recovery.target,
             coverage = FloatArray(coverage.size) { (coverage[it] / R.CELL_SECONDS).coerceIn(0.0, 1.0).toFloat() },
             headingSector = sector, band = band.coerceAtLeast(0), directionsLeft = (R.EYE_SECTORS_NEEDED - bandCounts().first).coerceAtLeast(0),
@@ -497,21 +506,28 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         )
     }
 
+    private fun lowLight() = Coach(CoachLevel.WARN, "Low light", "Move slowly. Keep a lit edge in view.")
+
     private fun coach(active: Set<Issue>, t: Double, door: Doorway?, sector: Int, mo: MotionSnapshot): Coach {
         if (recovery.target != null && Issue.LOCK_LOST !in active && Issue.SIDEWAYS !in active && Issue.FAST_TURN !in active)
             return Coach(CoachLevel.BAD, "Lost overlap", "Match the view on the left")
-        if (recovery.matched(t) && Issue.LOCK_LOST !in active && Issue.SIDEWAYS !in active && Issue.FAST_TURN !in active)
-            return Coach(CoachLevel.GOOD, "View matched", "Film that stretch again slowly")
-        // Lighting cannot be fixed mid-walk: it is said at the start, then stays as a small badge so the coaching line
-        // is free for what the walker can change.
-        val worst = active.filter { it != Issue.DARK || t < R.DARK_COACH_S }.maxByOrNull { it.priority }
+        val worst = active.maxByOrNull { it.priority }
+        // Confirm recovery once. Retain the most important correction in the same cue.
+        if (recovery.matched(t) && worst !in listOf(Issue.LOCK_LOST, Issue.SIDEWAYS, Issue.FAST_TURN)) {
+            val fix = when (worst) {
+                null -> "Film that stretch again slowly."
+                Issue.DARK -> lowLight().fix
+                else -> fixOf(worst)
+            }
+            return Coach(if (worst == null) CoachLevel.INFO else CoachLevel.WARN, "View matched", fix)
+        }
         if (worst != null) {
+            if (worst == Issue.DARK && t >= R.DARK_COACH_S) return lowLight()
             val level = when {
                 worst.priority >= 75 -> CoachLevel.BAD
                 else -> CoachLevel.WARN
             }
-            val title = if (worst == Issue.LOCK_LOST) lockEvents.lastOrNull()?.second ?: worst.title else worst.title
-            return Coach(level, title, fixOf(worst))
+            return Coach(level, worst.title, fixOf(worst))
         }
         if (door != null) return Coach(CoachLevel.INFO, "Doorway: hold here", "Look slowly into the next room")
         if (loopClosed && returning) return Coach(CoachLevel.GOOD, "Loop closed", "You can stop now")

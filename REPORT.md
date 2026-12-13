@@ -1,5 +1,7 @@
 # Field tests on codex/field-test
 
+The new field build has its own Android ID `com.rpk.nammacapture.field`, launcher name **Namma Field** and folder `Download/NammaField`. This keeps both the regular app and the previous preview separate. The APK and sensor-free walk checks are being tested. Reverting the field package commit returns the debug build to the old preview ID and folder.
+
 Started from `codex/realism` at `90e5cd3`. The first new build confirmed the smoother entrance. Repeated mistakes survived the sighting count. I will keep the existing capture route as the default and test a sideways view in the time already reserved for the close pass. AR stays unchanged.
 
 ## How I will check the labels

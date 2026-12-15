@@ -1,4 +1,4 @@
-"""Local, fixed-pose reconstruction experiment. Run with PYTHONPATH=. See REPORT.md."""
+"""Local, fixed-pose reconstruction experiment. Run from the repo root with PYTHONPATH=."""
 import argparse
 import json
 import time

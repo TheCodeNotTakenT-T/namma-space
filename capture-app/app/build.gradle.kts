@@ -14,8 +14,8 @@ android {
         applicationId = "com.rpk.nammacapture"
         minSdk = 29          // Android 10: scoped storage, MediaRecorder file rollover, physical-camera streams
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.8.0"
+        versionCode = 9
+        versionName = "0.9.0"
     }
 
     // One fixed key for every test build, so a new APK installs over the old one as an update. It is the key that

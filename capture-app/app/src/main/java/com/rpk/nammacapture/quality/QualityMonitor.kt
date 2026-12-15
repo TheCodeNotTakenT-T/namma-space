@@ -113,6 +113,9 @@ class QualityMonitor(private val hasBarometer: Boolean) {
     private var jumpShowUntil = -1.0
     private var leftStart = false
     private var loopHits = 0
+    private var nearHits = 0
+    private var lastStartMatch = -100.0
+    private var startHidden = false
     @Volatile var loopClosed = false
         private set
     private var loopClosedAt = Double.NaN
@@ -179,6 +182,9 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         jumpShowUntil = -1.0
         leftStart = false
         loopHits = 0
+        nearHits = 0
+        lastStartMatch = -100.0
+        startHidden = false
         loopClosed = false
         loopClosedAt = Double.NaN
         loopStrength = 0f
@@ -405,6 +411,10 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         if (!recording) return
         loopStrength = (matches.toFloat() / R.LOOP_MATCHES).coerceIn(0f, 1f)
         if (t > 8 && matches < R.LOOP_AWAY_MATCHES) leftStart = true
+        if (leftStart && t > 30 && matches >= R.LOOP_NEAR_MATCHES) {
+            nearHits = if (t - lastStartMatch <= 1.5) nearHits + 1 else 1
+            lastStartMatch = t
+        } else nearHits = 0
         if (leftStart && t > 30 && matches >= R.LOOP_MATCHES) {
             loopHits++
             if (loopHits >= 2 && !loopClosed) {
@@ -412,6 +422,19 @@ class QualityMonitor(private val hasBarometer: Boolean) {
                 loopClosedAt = t
             }
         } else loopHits = 0
+    }
+
+    @Synchronized
+    fun hideStart() {
+        returning = false
+        startHidden = true
+        live = live.copy(showStart = false)
+    }
+
+    private fun nearStart(t: Double): Boolean {
+        val visual = nearHits >= 2 && t - lastStartMatch in 0.0..1.5
+        val pathReturn = backAtStart && t - backAtStartAt in 0.0..5.0
+        return visual || pathReturn
     }
 
     @Synchronized
@@ -480,9 +503,22 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         val overall = if (totalTime > 0) 100 * clearTime / totalTime else 100.0
         val door = doorways.lastOrNull()?.takeIf { !it.done && !it.expired }
         val alarm = if (Issue.LOCK_LOST in active) lockEvents.lastOrNull()?.second else null
+        val instruction = coach(active, t, door, sector, mo)
+        // A first poorly lit frame can arrive before the sustained warning or score reacts.
+        val latest = history.last().flags
+        val message = when {
+            instruction.level != CoachLevel.GOOD -> instruction
+            latest.has(Issue.BACKLIT) -> Coach(CoachLevel.WARN, WalkGuide.LIGHT, WalkGuide.EDGE)
+            latest.has(Issue.DARK) -> lowLight()
+            latest.has(Issue.BRIGHT) -> Coach(CoachLevel.WARN, WalkGuide.GLARE, WalkGuide.EDGE)
+            liveScore.roundToInt() < R.QUALITY_GOOD && instruction.title == "Looking good" ->
+                Coach(CoachLevel.WARN, "Steady the phone", "Move slowly with edges in view.")
+            liveScore.roundToInt() < R.QUALITY_GOOD -> instruction.copy(level = CoachLevel.INFO)
+            else -> instruction
+        }
         live = LiveState(
             recording = true, elapsedSec = t, liveScore = liveScore.roundToInt(), overallScore = overall.roundToInt(),
-            coach = coach(active, t, door, sector, mo), alarm = alarm, issues = active,
+            coach = message, alarm = alarm, issues = active,
             recoveryView = recovery.target,
             coverage = FloatArray(coverage.size) { (coverage[it] / R.CELL_SECONDS).coerceIn(0.0, 1.0).toFloat() },
             headingSector = sector, band = band.coerceAtLeast(0), directionsLeft = (R.EYE_SECTORS_NEEDED - bandCounts().first).coerceAtLeast(0),
@@ -490,6 +526,7 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             turnTarget = turnTarget.toFloat(), turnFast = turnFast.toFloat(),
             heightM = mo.heightM, path = path.toFloatArray(), backAtStart = backAtStart,
             loopClosed = loopClosed, loopStrength = loopStrength,
+            showStart = !startHidden && !completeAt.isNaN() && nearStart(t) && recovery.target == null && alarm == null,
             passProgress = if (!returning && t - completeAt in 0.0..R.CLOSE_PASS_S)
                 ((t - completeAt) / R.CLOSE_PASS_S).toFloat() else null,
             doorwayHold = door?.let { (it.held / R.DOORWAY_HOLD_S).toFloat().coerceIn(0f, 1f) },
@@ -497,21 +534,28 @@ class QualityMonitor(private val hasBarometer: Boolean) {
         )
     }
 
+    private fun lowLight() = Coach(CoachLevel.WARN, "Low light", "Move slowly. Keep a lit edge in view.")
+
     private fun coach(active: Set<Issue>, t: Double, door: Doorway?, sector: Int, mo: MotionSnapshot): Coach {
         if (recovery.target != null && Issue.LOCK_LOST !in active && Issue.SIDEWAYS !in active && Issue.FAST_TURN !in active)
             return Coach(CoachLevel.BAD, "Lost overlap", "Match the view on the left")
-        if (recovery.matched(t) && Issue.LOCK_LOST !in active && Issue.SIDEWAYS !in active && Issue.FAST_TURN !in active)
-            return Coach(CoachLevel.GOOD, "View matched", "Film that stretch again slowly")
-        // Lighting cannot be fixed mid-walk: it is said at the start, then stays as a small badge so the coaching line
-        // is free for what the walker can change.
-        val worst = active.filter { it != Issue.DARK || t < R.DARK_COACH_S }.maxByOrNull { it.priority }
+        val worst = active.maxByOrNull { it.priority }
+        // Confirm recovery once. Retain the most important correction in the same cue.
+        if (recovery.matched(t) && worst !in listOf(Issue.LOCK_LOST, Issue.SIDEWAYS, Issue.FAST_TURN)) {
+            val fix = when (worst) {
+                null -> "Film that stretch again slowly."
+                Issue.DARK -> lowLight().fix
+                else -> fixOf(worst)
+            }
+            return Coach(if (worst == null) CoachLevel.INFO else CoachLevel.WARN, "View matched", fix)
+        }
         if (worst != null) {
+            if (worst == Issue.DARK && t >= R.DARK_COACH_S) return lowLight()
             val level = when {
                 worst.priority >= 75 -> CoachLevel.BAD
                 else -> CoachLevel.WARN
             }
-            val title = if (worst == Issue.LOCK_LOST) lockEvents.lastOrNull()?.second ?: worst.title else worst.title
-            return Coach(level, title, fixOf(worst))
+            return Coach(level, worst.title, fixOf(worst))
         }
         if (door != null) return Coach(CoachLevel.INFO, "Doorway: hold here", "Look slowly into the next room")
         if (loopClosed && returning) return Coach(CoachLevel.GOOD, "Loop closed", "You can stop now")
@@ -528,8 +572,11 @@ class QualityMonitor(private val hasBarometer: Boolean) {
                 else Coach(CoachLevel.GOOD, WalkGuide.SEEN, "Show the same detail from the other side.")
             return Coach(CoachLevel.INFO, CLOSE_PASS, WalkGuide.PASS)
         }
-        if (!completeAt.isNaN()) return if (loopClosed) Coach(CoachLevel.GOOD, "Room covered", "You can stop now")
-            else Coach(CoachLevel.GOOD, WalkGuide.BACK, "Face the way you started, then stop.")
+        if (!completeAt.isNaN()) return when {
+            loopClosed && nearStart(t) -> Coach(CoachLevel.GOOD, "Room covered", "You can stop now")
+            !startHidden && nearStart(t) -> Coach(CoachLevel.INFO, WalkGuide.BACK, "Line up with the faint starting view")
+            else -> Coach(CoachLevel.GOOD, WalkGuide.BACK, "Face the way you started, then stop.")
+        }
         // The main pass is level: pointing down early on fills only the floor ring and "directions left" never moves
         // (R04 spent its first 4 minutes 30-40° down).
         if (eye < R.EYE_SECTORS_NEEDED && lowPitchRun > R.LOW_PITCH_NUDGE_S)
@@ -733,6 +780,11 @@ class QualityMonitor(private val hasBarometer: Boolean) {
             "height_source" to (if (hasBarometer) "barometer" else "estimated from accelerometer (bobbing only)"),
             "dropped_frames" to dropped, "max_thermal_status" to maxThermal, "lock_events" to lockEvents.size,
         )
+        // Separate the worst single frame from the duration of a problem. Neither is a preview prediction.
+        if (clips.isNotEmpty()) {
+            numbers["peak_white_pct"] = r3(100.0 * clips.max())
+            numbers["dim_frames_pct"] = r1(100.0 * lumas.count { it < R.DARK_LUMA } / lumas.size)
+        }
         val clear = if (totalTime > 0) clearTime / totalTime else 0.0
         return Assessment(verdict, (100 * clear).roundToInt(), duration, findings.sortedByDescending { it.refilm }, checklist(), numbers)
     }

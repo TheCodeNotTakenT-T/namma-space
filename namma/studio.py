@@ -450,6 +450,33 @@ def _receipts(job, finished=False):
     return receipts
 
 
+def _smoke_failure(driver, sample):
+    """Only the current driver's failure counts. Old smoke jobs survive later full builds."""
+    if driver.get("state") != "failed" or driver.get("stopped_by_user"):
+        return None
+    error = driver.get("error") or ""
+    if not (error.startswith(("RuntimeError: Smoke test failed,", "Smoke test failed,"))
+            or ((driver.get("step") or "").startswith("smoke test:") and sample.get("state") == "failed")):
+        return None
+    cause = (error + " " + (sample.get("error") or "")).lower()
+    if "empty mesh" in cause:
+        return "The check couldn’t find any 3D surfaces. A dark opening or a plain wall can cause this."
+    if "out of memory" in cause:
+        return "The check ran out of memory. The full build may need even more."
+    if "no space left" in cause:
+        return "The check ran out of storage. Free some space before trying again."
+    return {
+        "frames": "The check couldn’t extract enough pictures from the video.",
+        "sfm": "The check couldn’t work out how the camera moved.",
+        "priors": "The check couldn’t estimate how far away the surfaces were.",
+        "train": "The check couldn’t finish building a small 3D model.",
+        "mesh": "The check couldn’t build the surfaces needed to walk through the space.",
+        "places": "The check stopped while finding places to label.",
+        "export": "The check couldn’t save the sample model.",
+        "site": "The check couldn’t finish making the sample website.",
+    }.get(sample.get("stage"), "The short test build stopped before it could finish.")
+
+
 def build_view(jobs_root):
     """Everything the Build and Result sections show, read from the jobs folder (cheap: a few small files)."""
     root = Path(jobs_root)
@@ -460,7 +487,9 @@ def build_view(jobs_root):
     smoke = Path(driver["smoke_job"]) if driver.get("smoke_job") else None
     status = read_json(job / "status.json", {}) if job else {}
     receipts = _receipts(job, finished=driver.get("state") == "finished") if job else {}
-    smoke_state = read_json(smoke / "status.json", {}).get("state") if smoke else None
+    sample = read_json(smoke / "status.json", {}) if smoke else {}
+    smoke_failure = _smoke_failure(driver, sample)
+    skipped = sample.get("state") == "failed" and driver.get("step") == "building the space"
     alive = session.running("namma.driver")
     state = driver.get("state")
     if state == "running" and not alive:
@@ -472,9 +501,9 @@ def build_view(jobs_root):
             note = f"{len(driver.get('videos', []))} video{'s' if len(driver.get('videos', [])) != 1 else ''}"
             now = not done
         elif key == "check":
-            done = smoke_state == "finished" or bool(receipts.get("frames"))
-            note = "passed" if done else ""
-            now = bool(job) and not done
+            done = not smoke_failure and (skipped or sample.get("state") == "finished" or bool(receipts.get("frames")))
+            note = "skipped" if skipped else "passed" if done else ""
+            now = bool(job or smoke_failure) and not done
         else:
             done = all(receipts.get(s) for s in stages)
             metrics = (receipts.get(stages[-1]) or {}).get("metrics", {}) if done else {}
@@ -485,7 +514,7 @@ def build_view(jobs_root):
             active = key
         stations.append({"key": key, "label": label, "done": done, "note": note,
                          "time": duration(seconds) if done and seconds else ""})
-    finished = bool(receipts.get("site"))
+    finished = bool(receipts.get("site")) and not smoke_failure
     warnings = [w for r in receipts.values() if r for w in r.get("metrics", {}).get("warnings", [])]
     if state == "running" and active in ("footage", "check"):
         message, progress = driver.get("step", ""), None
@@ -493,10 +522,11 @@ def build_view(jobs_root):
         message, progress = status.get("message", ""), status.get("progress")
     previews = sorted((job / "train" / "previews").glob("*.jpg")) if job else []
     # The score check stopped the build (namma.trainer): a person may keep the result.
-    low_score = (read_json(job / "train" / "low-score.json") if job and state == "failed" and status.get("stage") == "train"
+    low_score = (read_json(job / "train" / "low-score.json")
+                 if not smoke_failure and job and state == "failed" and status.get("stage") == "train"
                  and not (job / "train" / "keep-low-score").exists() else None)
     return {"state": "finished" if finished else state, "title": driver.get("title"), "job": str(job) if job else None,
-            "low_score": low_score, "stopped_by_user": bool(driver.get("stopped_by_user")),
+            "low_score": low_score, "smoke_failure": smoke_failure, "stopped_by_user": bool(driver.get("stopped_by_user")),
             "job_id": driver.get("job_id"), "stations": stations, "active": active, "message": message, "progress": progress,
             "elapsed": time.time() - driver.get("started", time.time()), "error": driver.get("error") or status.get("error"),
             "warnings": warnings, "joins": ((receipts.get("sfm") or {}).get("metrics") or {}).get("videos", []),
@@ -504,9 +534,8 @@ def build_view(jobs_root):
             "online": publish.status(job) if job else {}}
 
 
-def route(view, stop="", carry_on="", keep=""):
-    """The build drawn as a route: a station per stage, the active one ringing. Below it the one button that applies
-    (marimo controls as HTML): stop while it runs, keep after the score check stopped it, carry on after it stopped."""
+def route(view, stop="", carry_on="", keep="", build_anyway=""):
+    """Draw the build stages and the available marimo controls."""
     items = []
     for s in view["stations"]:
         cls = ""
@@ -522,6 +551,8 @@ def route(view, stop="", carry_on="", keep=""):
                "The build process is gone (molab restarted?). <b>Carry on</b> continues from what was saved.")
     now = {"running": esc(view["message"] or "starting"), "finished": "Build complete.",
            "failed": "Stopped by an error (see below).", "stopped": stopped}.get(view["state"], "")
+    if view.get("smoke_failure"):
+        now = "Only the first 20 seconds of the first video were checked. The full build hasn’t started."
     clock = f"running {duration(view['elapsed'])}" if view["state"] == "running" else ""
     body = (f'<div class="ns-plate"><ol class="ns-route">{"".join(items)}</ol>'
             f'<div class="ns-now"><p>{now}</p><span class="ns-clock">{clock}</span>{bar}</div>')
@@ -535,7 +566,15 @@ def route(view, stop="", carry_on="", keep=""):
         body += notice(esc(warning))
     actions = '<div class="ns-row" style="margin-top:14px">{}</div>'
     low = view["low_score"]
-    if low:
+    if view.get("smoke_failure"):
+        body += notice(f'<b>{esc(view["smoke_failure"])}</b><br>'
+                       '<b>Carry on</b> retries the check. <b>Build anyway</b> skips it and uses all the footage. '
+                       'The full build can still fail.', bad=True)
+        body += actions.format(carry_on + build_anyway)
+        if view["error"]:
+            body += ('<details class="ns-advanced"><summary>Technical details</summary>'
+                     f'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{esc(view["error"])}</pre></details>')
+    elif low:
         body += notice(f"Training scored <b>{low['psnr']:.1f} dB</b> on frames it did not learn from, under the "
                        f"build's {low['min_psnr']:g} dB check, so it stopped before the collision surface. Look at the "
                        "latest training check below. If the space is usable, keep it: the training is reused and only "

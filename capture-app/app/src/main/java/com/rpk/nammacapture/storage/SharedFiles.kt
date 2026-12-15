@@ -15,7 +15,7 @@ import java.io.IOException
  */
 object SharedFiles {
     // A preview starts numbering at R01 too. Keep its recordings and reports out of the original app's folder.
-    private val root = if (BuildConfig.DEBUG) "NammaField" else "NammaCapture"
+    private val root = if (BuildConfig.DEBUG) "NammaLight" else "NammaCapture"
 
     fun folder(clip: String? = null): String = "${Environment.DIRECTORY_DOWNLOADS}/$root" + (clip?.let { "/$it" } ?: "")
 
@@ -58,7 +58,8 @@ object SharedFiles {
             arrayOf("$folder/", name), null,
         )?.use { c -> if (c.moveToFirst()) uri = Uri.withAppendedPath(collection(), c.getLong(0).toString()) }
         val target = uri ?: create(context, folder, name, mime)
-        resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray()) }
+        val stream = resolver.openOutputStream(target, "wt") ?: throw IOException("Could not write $folder/$name")
+        stream.use { it.write(text.toByteArray()) }
         if (uri == null) publish(context, target)
     }
 }

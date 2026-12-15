@@ -125,6 +125,11 @@ fun VerdictScreen(outcome: CaptureOutcome, controls: List<Control>, onNewCapture
             item { ChecklistRows(a.checklist) }
             if (controls.isNotEmpty()) {
                 item { Spacer(Modifier.height(6.dp)); Heading("Camera") }
+                if ("peak_white_pct" in a.numbers) item {
+                    Text("Up to ${a.numbers["peak_white_pct"]}% white in one frame\n" +
+                        "${a.numbers["dim_frames_pct"]}% of checked frames were dim",
+                        color = Palette.Text, fontSize = 13.sp)
+                }
                 items(controls) { ControlRow(it) }
             }
             item { Spacer(Modifier.height(6.dp)); Heading("Saved on this phone") }
@@ -220,8 +225,12 @@ private fun SavedFiles(o: CaptureOutcome) {
         Spacer(Modifier.height(2.dp))
         o.files.forEach { FileLine(it.name, "video · %.2f GB".format(it.bytes / 1e9)) }
         o.timelineName?.let { FileLine(it, "timeline · ${o.timelineRows} rows, one per analysed frame") }
-        o.reportName?.let { FileLine(it, "report · verdict, findings, camera locks") }
-        FileLine("../capture_log.csv", "one row per clip")
+        if (o.reportName != null) {
+            FileLine(o.reportName, "report · light check, verdict and camera locks")
+            FileLine("../capture_log.csv", "one row per clip, including the light check")
+        } else {
+            Text("Report or log failed to save. Check free space.", color = Palette.Warn, fontSize = 13.sp)
+        }
         Spacer(Modifier.height(6.dp))
         Text(
             "To copy to a laptop, connect a USB cable, choose \"File transfer\" and open the folder above.",

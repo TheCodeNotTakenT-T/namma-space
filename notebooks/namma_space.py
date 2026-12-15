@@ -150,7 +150,7 @@ def _(BACKUPS, REPO, cf_token, get_web, gpu, mo, publish, refresh, session, set_
 
 
 @app.cell(hide_code=True)
-def _(JOBS, Path, carry_on, get_launch, get_saved, keep, mo, refresh, set_saved, stop, studio):
+def _(JOBS, Path, build_anyway, carry_on, get_launch, get_saved, keep, mo, refresh, set_saved, stop, studio):
     refresh
     view = studio.build_view(JOBS)
     _launch = get_launch()
@@ -162,7 +162,7 @@ def _(JOBS, Path, carry_on, get_launch, get_saved, keep, mo, refresh, set_saved,
     if _launch and _launch.get("elsewhere"):
         _body = studio.continued(studio.notice(studio.esc(_launch["text"])))
     if view and not _finished:
-        _route = studio.route(view, stop.text, carry_on.text, keep.text)
+        _route = studio.route(view, stop.text, carry_on.text, keep.text, build_anyway.text)
         if view["preview"]:
             _route += mo.image(src=Path(view["preview"]).read_bytes(), caption="Latest training check: photo, render, depth",
                                style={"marginTop": "14px", "borderRadius": "6px"}).text
@@ -449,20 +449,27 @@ def _(BACKUPS, JOBS, cf_token, get_launch, machine, publish, resume, set_launch,
 def _(mo):
     stop = mo.ui.run_button(label="Stop the build")
     carry_on = mo.ui.run_button(label="Carry on")
+    build_anyway = mo.ui.run_button(label="Build anyway")
     keep = mo.ui.run_button(label="Keep this result")
-    return carry_on, keep, stop
+    return build_anyway, carry_on, keep, stop
 
 
 @app.cell(hide_code=True)
-def _(BACKUPS, JOBS, Path, carry_on, cf_token, keep, mo, publish, resume, session, set_launch, start_driver, stop,
-      studio):
+def _(BACKUPS, JOBS, Path, build_anyway, carry_on, cf_token, keep, mo, publish, resume, session, set_launch,
+      start_driver, stop, studio):
     # Only these clicks run this cell, not the refresh timer.
-    mo.stop(not (stop.value or carry_on.value or keep.value))
+    mo.stop(not (stop.value or carry_on.value or keep.value or build_anyway.value))
     if stop.value:
         resume.stop(JOBS, BACKUPS, "drive" if session.drive_connected() else f"local:{JOBS / '_backups'}")
         set_launch({"ok": True, "text": "Stopped. Finished stages are kept: Carry on continues from them."})
     elif session.running("namma.driver"):
         set_launch({"ok": False, "text": "The build is already running above."})
+    elif build_anyway.value:
+        if (studio.build_view(JOBS) or {}).get("smoke_failure"):
+            start_driver(["--resume", "--skip-smoke"], publish.usable_token(cf_token.value, BACKUPS))
+            set_launch({"ok": True, "text": "Starting the full build without repeating the short check."})
+        else:
+            set_launch({"ok": False, "text": "This build is no longer waiting on a failed check."})
     else:
         _view = studio.build_view(JOBS)
         if keep.value and _view and _view["low_score"]:

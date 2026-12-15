@@ -207,16 +207,41 @@ class QualityMonitorTest {
     }
 
     @Test
-    fun darknessIsSaidAtTheStartThenBecomesABadge() {
+    fun darknessStaysActionableAfterTheInitialWarning() {
         val q = monitor()
         var t = q.run(0.0, 4.0, f = { frame(luma = 20.0) }, m = { motion(turn = 5f) })
         assertEquals(Issue.DARK.title, q.live.coach.title)
         t = q.run(t, 10.0, f = { frame(luma = 20.0) }, m = { motion(turn = 5f) })
         assertTrue(Issue.DARK in q.live.issues)
         assertFalse(q.live.coach.title == Issue.DARK.title)
+        assertEquals("Low light", q.live.coach.title)
+        assertEquals(CoachLevel.WARN, q.live.coach.level)
+        q.run(t, 1.0, f = { frame(luma = 20.0) }, m = { motion(turn = 45f) })
+        assertEquals(Issue.FAST_TURN.title, q.live.coach.title)
         val a = q.finish(start + (t * 1e9).toLong())
         assertEquals(Verdict.REFILM, a.verdict)
         assertTrue(a.findings.any { it.refilm && it.title == "Too dark to build well" })
+    }
+
+    @Test fun noPraiseWhileEnteringGlareEvenBeforeTheSustainedWarning() {
+        val q = monitor()
+        val t = q.run(0.0, 9.0, m = { motion(turn = 4f) })
+        assertEquals("Looking good", q.live.coach.title)
+        q.run(t, 0.1, f = { frame(clipped = 0.12, shadow = 0.3) }, m = { motion(turn = 4f) })
+        assertEquals(WalkGuide.LIGHT, q.live.coach.title)
+        assertEquals(WalkGuide.EDGE, q.live.coach.fix)
+    }
+
+    @Test fun recentPoorQualityCannotGetPraiseDuringRecovery() {
+        val q = monitor()
+        var t = q.run(0.0, 9.0, m = { motion(turn = 4f) })
+        t = q.run(t, 2.4, m = { motion(turn = 55f) })
+        t = q.run(t, 1.0, m = { motion(turn = 4f) })
+        assertTrue(q.live.liveScore.toString(), q.live.liveScore in 50..55)
+        assertTrue(q.live.issues.isEmpty())
+        assertEquals("Steady the phone", q.live.coach.title)
+        q.run(t, 6.0, m = { motion(turn = 4f) })
+        assertEquals("Looking good", q.live.coach.title)
     }
 
     // ------------------------------------------------------------ the Light setting
@@ -268,9 +293,22 @@ class QualityMonitorTest {
         }
         val clear = take(.025)
         assertEquals(clear.findings.toString(), Verdict.USABLE, clear.verdict)
+        assertEquals(2.5, clear.numbers["peak_white_pct"])
         val clipped = take(.09)
         assertEquals(Verdict.WEAK_SPOTS, clipped.verdict)
+        assertEquals(9.0, clipped.numbers["peak_white_pct"])
         assertTrue(clipped.findings.any { it.title.startsWith("Washed-out highlights") })
+    }
+
+    @Test fun verdictKeepsTheWorstViewAndCountsOnlyRecordedDimFrames() {
+        val q = monitor()
+        var t = q.run(0.0, 1.0, f = { frame(luma = 41.0) })
+        t = q.run(t, 3.0, f = { frame(luma = Rules.DARK_LUMA, clipped = .02222) })
+        t = q.run(t, 1.0, f = { frame(clipped = .0251) })
+        val a = q.finish(start + (t * 1e9).toLong())
+        assertEquals(2.51, a.numbers["peak_white_pct"])
+        assertEquals(20.0, a.numbers["dim_frames_pct"])
+        assertFalse("peak_white_pct" in monitor().finish(start).numbers)
     }
 
     @Test
@@ -330,6 +368,52 @@ class QualityMonitorTest {
         val t = q.run(0.0, 30.0, f = { frame(clipped = .04, shadow = .2) })
         assertEquals(WalkGuide.EDGE, q.live.coach.fix)
         assertTrue(q.finish(start + (t * 1e9).toLong()).findings.any { it.title == WalkGuide.LIGHT })
+    }
+
+    @Test
+    fun startOverlayRequiresCoverageAndFreshProximityAndCanBeHidden() {
+        val q = monitor()
+        var t = q.run(0.0, 32.0, m = { motion(turn = 4f) })
+        q.loopEvidence(0, 10.0)
+        q.loopEvidence(28, t - .5)
+        q.loopEvidence(28, t)
+        t = q.run(t, .2)
+        assertTrue(q.live.loopClosed)
+        assertFalse("coverage missing", q.live.showStart)
+        for (pitch in listOf(0f, -30f, 30f)) for (k in 0 until 12)
+            t = q.run(t, 0.8, m = { MotionSnapshot(yawDeg = k * 30f + 15f, turnDegS = 5f, pitchDeg = pitch,
+                orientationKnown = true, gyroKnown = true) })
+        assertFalse("old closure is not proximity", q.live.showStart)
+        q.loopEvidence(20, t)
+        t = q.run(t, .5)
+        assertFalse("single match", q.live.showStart)
+        q.loopEvidence(20, t)
+        t = q.run(t, .5)
+        assertTrue("no steps or pressure required", q.live.showStart)
+        assertTrue("leave time for the pass", q.live.passProgress != null)
+        t = q.run(t, 2.0)
+        assertFalse("stale match", q.live.showStart)
+        q.loopEvidence(21, t - .5)
+        q.loopEvidence(24, t)
+        t = q.run(t, .2)
+        assertTrue(q.live.showStart)
+        q.hideStart()
+        q.loopEvidence(26, t)
+        q.run(t, .5)
+        assertFalse(q.live.showStart)
+        assertFalse(q.returning)
+    }
+
+    @Test fun pathCanOfferStartGuideWithoutDeclaringAVisualMatch() {
+        val q = monitor()
+        var t = 0.0
+        for (pitch in listOf(0f, -30f, 30f)) for (k in 0 until 12)
+            t = q.run(t, 1.0, m = { MotionSnapshot(yawDeg = k * 30f + 15f, turnDegS = 5f, pitchDeg = pitch,
+                orientationKnown = true, gyroKnown = true, pathX = 4f, steps = 7) })
+        assertFalse(q.live.showStart)
+        q.run(t, 1.0, m = { MotionSnapshot(pathX = 1f, steps = 12) })
+        assertTrue(q.live.showStart)
+        assertFalse(q.live.loopClosed)
     }
 
     @Test

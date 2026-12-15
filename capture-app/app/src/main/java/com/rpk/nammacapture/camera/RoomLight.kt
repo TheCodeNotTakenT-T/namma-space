@@ -31,7 +31,7 @@ data class RoomExposure(
  * Brightness follows light^(1/GAMMA) in the phone's tone curve, as in the preview's brightness prediction.
  */
 class RoomLight {
-    private class View(var aim: Double, var limit: Double)      // log2 of exposure ns x ISO
+    private class View(var aim: Double, var limit: Double, var windowLimit: Double) // log2 of exposure ns x ISO
 
     private val views = arrayOfNulls<View>(Rules.SECTORS)
 
@@ -46,27 +46,32 @@ class RoomLight {
      * at, and the exposure it was taken with.
      */
     @Synchronized
-    fun add(yawDeg: Float, luma: Double, highlight: Int, exposureNs: Long, iso: Int) {
-        if (exposureNs <= 0 || iso <= 0 || luma < 2) return
+    fun add(yawDeg: Float, luma: Double, highlight: Int, exposureNs: Long, iso: Int,
+            windowHighlight: Int = highlight) {
+        if (exposureNs <= 0 || iso <= 0 || !yawDeg.isFinite() || !luma.isFinite() || luma < 2) return
         val light = log2(exposureNs.toDouble() * iso)
         // The light at which this view would average ROOM_LUMA.
         val aim = light + GAMMA * log2(Rules.ROOM_LUMA / luma)
         // The light at which its highlights start to clip. Already clipping: how far over is unknown, so assume some.
         val limit = if (highlight >= CLIP) light - Rules.CLIPPED_STOPS else light + GAMMA * log2(CLIP / max(highlight, 1).toDouble())
+        // Bound any additional lift by the most restrictive observed view.
+        // Once a window clips its real brightness is unknown. Keep the existing margin.
+        val windowLimit = if (windowHighlight >= CLIP) light - Rules.CLIPPED_STOPS
+            else light + GAMMA * log2((CLIP - 2.0) / max(windowHighlight, 1))
         val a = ((yawDeg % 360f) + 360f) % 360f
         val k = min(Rules.SECTORS - 1, (a / (360f / Rules.SECTORS)).toInt())
         val v = views[k]
-        if (v == null) views[k] = View(aim, limit)
+        if (v == null) views[k] = View(aim, limit, windowLimit)
         else {
             v.aim += SMOOTH * (aim - v.aim)
             v.limit += SMOOTH * (limit - v.limit)
+            v.windowLimit = min(v.windowLimit, windowLimit)
         }
     }
 
     /**
      * The exposure to lock. [metered] is what auto exposure asked for on the starting view: the base until enough of the
-     * room has been seen. From the base it goes down only as far as the bright side needs, and never so far that the room
-     * as a whole, or its darkest direction, gets too dark to build from.
+     * room has been seen. A full sweep can lift a dim direction while leaving room for broad highlights.
      */
     @Synchronized
     fun choose(metered: Double): RoomExposure? {
@@ -80,9 +85,12 @@ class RoomLight {
         val roomFloor = (if (enough) middle else aims.last()) + GAMMA * log2(Rules.ROOM_LUMA_MIN / Rules.ROOM_LUMA)
         val darkestFloor = aims.last() + GAMMA * log2(Rules.DARKEST_LUMA_MIN / Rules.ROOM_LUMA)
         val floor = min(base, max(roomFloor, darkestFloor))
-        val chosen = min(base, limit).coerceAtLeast(floor)
+        val protected = min(base, limit).coerceAtLeast(floor)
+        val darkTarget = aims.last() + GAMMA * log2(Rules.DARK_SIDE_TARGET / Rules.ROOM_LUMA)
+        val safeLift = min(darkTarget, seen.minOf { it.windowLimit })
+        val chosen = if (enough) max(protected, safeLift) else protected
         return RoomExposure(
-            light = 2.0.pow(chosen), baseLight = 2.0.pow(base), directions = seen.size, stopsDown = base - chosen,
+            light = 2.0.pow(chosen), baseLight = 2.0.pow(base), directions = seen.size, stopsDown = max(0.0, base - chosen),
             expectedLuma = min(255.0, Rules.ROOM_LUMA * 2.0.pow((chosen - middle) / GAMMA)), stopsOver = max(0.0, chosen - limit),
         )
     }

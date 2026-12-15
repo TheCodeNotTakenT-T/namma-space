@@ -77,6 +77,78 @@ From the read-only local fetch of merged at `8567822`. The tested build and phon
 
 These are tests of registration against held-out camera poses. Each of nine four-frame sequences has one fixed 2.6 m floor target and three object targets. One reconstruction unit is treated as one metre for the experiment. XR errors are 3D distances in a simulated metric tracking frame. Camera errors are lateral misses on the plane at the true target depth, including the route endpoint as a beacon proxy. The camera used to draw arrows only. The tests exclude the survey error of the reconstruction, real phone tracking, tag accuracy and unshown frames. No synthetic scene is shipped.
 
+# Studio smoke test on codex/studio-smoke-retry
+
+13 December 2026 · Branched from `codex/camera-start` at `818b593`. Studio only. The smoke test, driver, pipeline and default build are unchanged.
+
+**After a failed check** the studio explains what stopped in the first 20 seconds of the first video. For an empty mesh it says the check couldn’t find any 3D surfaces. A dark opening is a possible explanation. The studio cannot infer the lighting from that error alone. The original message is under Technical details.
+
+Previously the only recovery button was **Carry on**. It still retries normally. **Build anyway** now starts the remembered full build with the existing `--resume --skip-smoke` option for this click only. The full build can still fail. A previous failed sample alone cannot add this button to a later full-build error.
+
+**Local proof.** [Before](output/studio-smoke-test/before.png) and [after](output/studio-smoke-test/recovery.png) show the same simulated one-video failure in Chrome at 1100 × 800. Seven studio tests passed and `marimo check notebooks/namma_space.py` passed. I also clicked the actual notebook controls in an isolated local app. The real driver made the stage decisions. Local substitutes supplied the job record and recorded stage calls in place of the GPU and cloud operations.
+
+| Click | Sample runs | Full runs |
+| --- | ---: | ---: |
+| Build the space with a failing sample | 1 | 0 |
+| Carry on after that failure | 1 | 0 |
+| Build anyway after that failure | 0 | 1 |
+
+The new button disappeared after the full run. Tests also blocked a stale click and a second start while a job was running. No footage was opened or published. The reported 35.8 dB result is the field observation that motivated this change. It was not rerun. The remaining live check is to confirm that a real failed sample resumes the intended footage and reaches the full job on molab. Revert this one studio commit to undo.
+
+---
+
+# Camera start on codex/camera-start
+
+13 December 2026 · [Install Namma Light](output/Namma-Light-0.8.0.apk) · Android 10 or newer. The local APK is in ignored output. It installs separately from both Namma Capture and Namma Field. It writes to `Download/NammaLight`. Use the existing app again to switch back. Reverting this packaging commit restores the Field preview ID, label and folder.
+
+**Verified here.** The offline debug build and all 75 camera tests passed with zero skips. Android build tools verified the APK signature, label, package `com.rpk.nammacapture.light`, version `0.8.0-light` and absence of internet permission. SHA-256 `7004B9D7538A11F37A299585FDC958EC93C7E4BF67244AB2C69535CCC610D718`. No emulator or physical phone was available.
+
+## What still needs a real phone
+
+Allow about five minutes on the phone without a barometer. Use an ordinary room with a bright window, overhead light, dark furniture and a distinctive doorway. Keep the lights, start and route the same for any comparison with the previous app.
+
+1. Open in Normal. Pick Manual, tap Set start and wait ten seconds. Check the skip explanation and tap Use Normal. Turn slowly, pause at 9/12 and check that the missing direction is correct. Finish 12/12 and pause again. Only Record should start the take. Check legibility on the narrower screen and confirm there is no persistent focus banner.
+2. Tap Record, immediately switch away during metering, then come back. Retry if prompted. Confirm that the old request never starts a take and the new tap starts exactly one. A true camera disconnect may require a separate device test. Also check the fallback if the device lacks manual exposure control or usable sensor data.
+3. Film from the doorway, include the light and dark sides, cover the rings and return to the opening without tapping Stop. Check that the overlay aligns, Hide start dismisses it and the app never praises a poor frame. Repeat on the second phone with step detection off if possible.
+4. Check Camera on the verdict. More than 2.5% peak white on the same route, or no improvement in the dark side when there is room to raise ISO, counts against this change. Compare the same dark object in both videos and check brightness in the timeline. A simulated win cannot decide the phone result.
+5. Save a short Manual take. Confirm both JSON reports agree with the two CSV rows, including the actual shutter and ISO where available. The Manual row should show zero headings and `manual`. Next clip should return to Normal.
+
+## Camera changes and proof
+
+**Retrying a dropped camera.** A missing session at Record used to leave the start screen waiting. It now says “Camera unavailable. Try again.” A disconnect also cancels the pending start. A new tap owns a new timer and lock callback. Results from a previous session or request cannot supply the next lock reading, and recorder errors are checked against the current recorder.
+
+Two tests simulate the missing session, a successful retry, a double tap and a delayed completion arriving after cancellation. Even with the same clip name and time, the old callback could neither start nor clear the new take. Device callbacks and the actual retry button still need a phone. Revert this retry commit to remove the checks.
+
+**Reading the result on the phone.** The verdict’s Camera section and JSON numbers now show the most white in any analysed frame (`peak_white_pct`) and the percentage of analysed frames below 55/255 (`dim_frames_pct`). Previously the report only summarised how often clipping exceeded 3% and the overall median brightness. The new readings do not change the verdict. A five-second test with one dim second and a 2.51% peak reported 20% and 2.51%. Without frames neither value is shown. The 2.5% and 9% tests still give usable and weak spots respectively. Compare the display against `white_share` and `brightness` in the timeline. Revert the verdict readings commit to remove these two figures.
+
+**Further checks on 3, 5 and 6.** All four synthetic rooms now run through the same 25°/s gyroless sweep and confirmation as the app, with the difficult views last. A fourth window, already clipped across one sixth of the preview, held the simulated result to 2.22% white at ISO 1231. Dark detail was only 41/255 in that case. There is no promise of a simultaneous lift in every room.
+
+A test caught “Looking good” on the first backlit frame, before a sustained warning took effect. The same frame now prompts “Bright window, dark detail” and “Keep the window at the edge.” Each automatic bypass now explicitly says “No check” with the cause and action. All 72 tests passed including the single-line width checks. Revert this follow-up commit to undo the extra coverage and immediate glare cue.
+
+**8 · A record of the light check.** The old CSV had eight general fields. JSON only counted directions when there was a room exposure. Both now use the same eight extra fields, under `light_check` in the report. They include mode, measured and total headings, the measured sector mask, shutter time in nanoseconds, ISO, app or camera control and the reason for skipping. A blank skip reason means a full check. Unknown exposure readings are null in JSON and blank in CSV. The camera readback takes precedence when present. For app control with no readback the chosen settings are recorded. The timeline remains the place to check changes while filming.
+
+Three unit tests cover all six skip reasons, a full 12/12 result, two measured directions, missing metadata, names with commas and quotes, and keeping earlier eight-column rows. The verdict flags a failed report or log save. Check both files in Downloads on the phone after a Normal take and a Manual take. Revert the light logging commit to restore the old format before collecting new clips.
+
+**7 · Automatic start view.** Previously the user had to try to stop, then choose Guide me back. The app now stores an actual opening frame within the first two seconds and keeps checking even after an earlier loop closure. Once the three rings are covered, two recent visual matches (at least 18 each after leaving the view) or a fresh return on a working path estimate show the faint guide. The stronger 25-match closure test remains separate. Hide start dismisses it for the take. It also disappears when the evidence expires. The overlay doesn't consume the final pass or stop the camera.
+
+Two automatic tests cover a return with zero steps, a path-only return without false closure, missing coverage, stale or single matches, continued pass timing and dismissal. On the phone, begin at a distinctive view, leave it, finish the rings, turn towards it and check automatic alignment and dismissal. A blank start can still need Guide me back. Revert this commit for manual-only guidance.
+
+**5 and 6 · One readable action.** The badge used to outlive the light warning and “Looking good” could appear beside a poor score. Darkness now keeps an actionable warning. A stronger fault takes priority and the same lock alarm no longer takes two message areas. Praise requires live quality of at least 80. A synthetic 52% recovery now says “Steady the phone” and returns to normal once quality recovers. A 14-second dark sequence still warns. The classroom replay found all six returns, with zero false matches and no extra recovery prompts in 300 untouched frames.
+
+Before recording, the centre gets back the empty left rail. The old clipped turn instruction is a short direction and a count. The coach wraps without an ellipsis, scrolls on overflow and never crossfades two instructions. A host JDK text measurement at 1.1 text scale tested issue messages, start paths and the two passes. At 480×270 usable dp the largest tested cue took 106 of 198 dp, at 640×320 it took 86 of 248 and at 880×392 it took 67 of 320. Each skip reason fitted on one line. This is a layout estimate. Check actual Android fonts and screen cutouts on the two phones. Revert the coaching commit and the preceding start screen change to undo.
+
+**1, 2, 4 and the start screen · A deliberate start.** Previously a saved fixed exposure looked like bare shutter numbers. Normal now opens every session. Manual is marked in the preview and lasts one take. Use Normal is one tap, including while waiting at the start. Without a barometer the pressure calibration dialog is gone. The camera details, including uncalibrated focus, stay in the report instead of an always-on warning.
+
+All modes now require a distinct Record tap after framing the start. The former pause and 8-second automatic start have been removed. Skip only ends the check. A 2.5-second grace period covers slow sensors. With orientation but no gyro, changes in heading measure turn speed. The check requires a 100 ms dwell below or at 40°/s in each direction and points left or right towards gaps. Missing heading, no exposure readings, no preview data, auto-only control, Manual and a deliberate skip each have an explanation. Partial readings can still protect highlights. With no readings the fallback meters the chosen start. If sensor exposure data is unavailable the phone can lock its own auto exposure where supported.
+
+Seven JVM survey tests cover every mode, both manual-control capabilities, a late sensor, a gyroless sweep, three timeouts, partial skip, cancel, turn speed and missing directions. A 10-second pause at 9/12 stayed in the sweep. All ready paths waited through 60 seconds and ignored a duplicate confirmation. A disconnected camera still needs a retry. Phone tests must confirm the turn cues follow the physical rotation and Record starts at the intended view. Revert the start commit after the logging and return changes to restore the previous workflow.
+
+From `codex/field-test` at `6d37627`. Camera app only. No phone recordings were needed or opened.
+
+**3 · Exposure and coverage.** The old sweep stopped at 9/12 headings and the old exposure could only go down from the middle view. All 12 are now required for a full result. Keep the existing highlight protection, then use spare ISO to lift the darkest direction towards 60/255 only when the brightness below the top 2.5% leaves headroom. The limit is taken across the sweep. A small lamp can occupy 2% without holding the whole room down.
+
+The synthetic 50 Hz test runs actual luma planes through the analyser, room chooser and shutter calculation, then re-exposes them with a 2.2 gamma curve. With a ceiling lamp, dark wardrobe and window the earlier lamp limit implied ISO 1182 and about 41/255 on the dark side. Now ISO 2776 yielded 60/255. A brighter, wider window limited ISO to 1720 and the dark side to 48. A darker room with headroom used all 3200 and reached 53. All used 1/100 s and at most 2.22% white. All original exposure tests passed. This is a model, not a 2.5% guarantee on a real sensor. Already clipped detail, tone mapping and the available ISO limit matter. Recheck a window and dark furniture on the phone. Revert the exposure commit after its dependent start changes to undo.
+
 ---
 
 # Field tests on codex/field-test
@@ -383,3 +455,9 @@ The frozen verifier was too selective in the wider test and the duplicate check 
 The first attempt at combining reference views on every weak image increased the worst landscape pin error on the classroom from 2.39 to 4.87 cm in XR and from 2.89 to 6.41 cm in Camera AR. I kept it only for the separate portrait crop with a stronger check. A floor ring alone still cannot tell which wall the phone faces. A fallback estimate deliberately withholds object pins. This laptop cannot establish Android camera texture access or orientation, real floor discovery time, heat, keyboard behaviour in an immersive session, or field accuracy. The brief rules out deploying here, so the live service and crossing between two real rooms remain untested.
 
 The strongest next experiment is to compare the scale of the reconstruction with a measured two-metre phone walk using several confirmed visual poses. The moving replay spans only 0.39–0.69 simulated metres per sequence. That is too short to separate a scale error from tracking noise. I left the room scale unchanged. If a longer measured walk shows a repeatable scale mismatch, test a temporary scale correction on a separate return walk and reject it if the beacon drifts further.
+
+## Camera follow-up
+
+The first attempt at warning priority hid two of six recovery confirmations in the classroom replay. Putting the correction into the confirmation brought it back to six of six. The initial sustained glare check also left a moment of false praise. The first-frame regression test caught that.
+
+The largest remaining uncertainty is the true brightness of a window that is already white during preview. One experiment for a future phone build would be to take a second, darker meter reading only in clipped directions and measure whether this saves dark detail without increasing peak white or slowing the sweep. No extra exposure is taken by this build.

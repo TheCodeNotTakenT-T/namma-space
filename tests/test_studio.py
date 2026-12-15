@@ -1,9 +1,11 @@
 """Studio checks using local job records only. Run with python tests/test_studio.py."""
+import ast
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -13,6 +15,65 @@ from namma.workspace import write_json
 
 
 class StudioTest(unittest.TestCase):
+    @patch("namma.studio.session.running", return_value=False)
+    def test_smoke_failure_explains_the_sample_and_offers_both_buttons(self, _running):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            job, smoke = root / "room", root / "room-smoke"
+            cause = "RuntimeError: TSDF fusion produced an empty mesh <detail>"
+            write_json(smoke / "status.json", {"state": "failed", "stage": "mesh", "error": cause})
+            driver = {"job": str(job), "smoke_job": str(smoke), "state": "failed",
+                      "error": "RuntimeError: Smoke test failed, full run not started: " + cause}
+            status = root / "driver_status.json"
+            write_json(status, driver)
+            view = studio.build_view(root)
+            html = studio.route(view, "STOP", "RETRY", "KEEP", "BYPASS")
+            self.assertEqual(view["active"], "check")
+            self.assertIn("3D surfaces", html)
+            self.assertIn("first 20 seconds", html)
+            self.assertIn("RETRY", html)
+            self.assertIn("BYPASS", html)
+            self.assertNotIn("STOP", html)
+            self.assertNotIn("KEEP", html)
+            self.assertNotIn("<detail>", html)
+            self.assertIn("&lt;detail&gt;", html)
+            # A failed sample can remain on disk throughout a later full run.
+            for state in ("running", "stopped", "failed", "finished"):
+                write_json(status, {**driver, "state": state, "error": "Reconstruction failed: " + cause,
+                                    "step": "building the space"})
+                view = studio.build_view(root)
+                self.assertNotIn("BYPASS", studio.route(view, "STOP", "RETRY", "KEEP", "BYPASS"))
+                self.assertEqual(view["stations"][1]["note"], "skipped")
+
+    def test_notebook_retries_normally_unless_build_anyway_is_clicked(self):
+        # Execute the real click handler without starting the notebook, a login or a driver.
+        path = Path(__file__).resolve().parents[1] / "notebooks" / "namma_space.py"
+        cell, = [node for node in ast.parse(path.read_text(encoding="utf-8")).body
+                 if isinstance(node, ast.FunctionDef) and "build_anyway" in [a.arg for a in node.args.args]
+                 and "start_driver" in [a.arg for a in node.args.args]]
+        cell.decorator_list = []
+        scope = {}
+        exec(compile(ast.Module([cell], type_ignores=[]), str(path), "exec"), scope)
+        for action, failed, running, expected in [
+            ("carry_on", True, False, ["--resume"]),
+            ("build_anyway", True, False, ["--resume", "--skip-smoke"]),
+            ("build_anyway", False, False, None),
+            ("build_anyway", True, True, None),
+        ]:
+            with self.subTest(action=action, failed=failed, running=running):
+                args = {a.arg: Mock() for a in cell.args.args}
+                for key in ("carry_on", "build_anyway", "stop", "keep"):
+                    args[key] = SimpleNamespace(value=key == action)
+                args["session"].running.return_value = running
+                args["studio"].build_view.return_value = {"smoke_failure": failed}
+                args["publish"].usable_token.return_value = ""
+                scope["_"](**args)
+                args["mo"].stop.assert_called_once_with(False)
+                if expected:
+                    args["start_driver"].assert_called_once_with(expected, "")
+                else:
+                    args["start_driver"].assert_not_called()
+
     def test_split_guidance_follows_the_running_engine(self):
         cfg = Config()
         def text():

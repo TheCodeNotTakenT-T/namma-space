@@ -64,6 +64,8 @@ data class LiveState(
     /** The rough walked path (x0, y0, x1, y1 ...) in metres, start at 0,0. */
     val path: FloatArray = FloatArray(0),
     val backAtStart: Boolean = false,
+    /** Current proximity, independent of the historical loop-closure result. */
+    val showStart: Boolean = false,
     val loopClosed: Boolean = false,
     /** 0..1: how strongly the current view matches the starting view. */
     val loopStrength: Float = 0f,

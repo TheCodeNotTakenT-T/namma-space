@@ -28,10 +28,10 @@ enum class Resolution(val label: String, val width: Int, val height: Int, val bi
  * frames pulse and band under room lights. The setting is fixed once recording starts.
  */
 enum class LightMode(val label: String, val blurb: String, val maxPeriods: Int, val maxIso: Int) {
-    NORMAL("Normal", "Recommended. Sharpest frames: 1/100 s, ISO up to 3200.", 1, 3200),
+    NORMAL("Normal", "Checks all 12 directions. ISO up to 3200.", 1, 3200),
     DIM("Dim room", "Up to 1/50 s when needed: about 40% brighter. Turn twice as slowly.", 2, 3200),
     VERY_DIM("Very dim", "Up to 1/50 s and ISO 6400: brightest, but grainy. Turn twice as slowly.", 2, 6400),
-    MANUAL("Manual", "Choose the shutter and ISO yourself.", 0, 0),
+    MANUAL("Manual", "One take only. Fixed shutter and ISO skip the light check.", 0, 0),
 }
 
 /** Manual shutter choices: flicker periods (1 = 1/100 s at 50 Hz), or 0 for 1/250 s in steady daylight. */
@@ -49,7 +49,8 @@ data class ExposurePlan(
     val shutter: ManualShutter = ManualShutter.ONE,
     val iso: Int = 1600,
 ) {
-    val label: String get() = if (mode == LightMode.MANUAL) "${shutter.label} · ISO $iso" else mode.label
+    val label: String get() = if (mode == LightMode.MANUAL) "Manual · ${shutter.label} · ISO $iso" else mode.label
+    fun nextTake() = if (mode == LightMode.MANUAL) copy(mode = LightMode.NORMAL) else this
     /** A darker take is the walker's informed choice in these modes: dimness is then not a reason to re-film. */
     val dimChosen: Boolean get() = mode != LightMode.NORMAL
 }
@@ -184,7 +185,8 @@ object Rules {
     const val DARK_LUMA = 55.0
     /** ... and below which it is too dark to build well: a re-film with the lights on (R04: 23). */
     const val VERY_DARK_LUMA = 30.0
-    /** "Too dark" takes the coaching line only this long into a take; after that it is a small badge. */
+    const val QUALITY_GOOD = 80
+    /** After the initial lighting warning, offer advice for moving through the dim area. */
     const val DARK_COACH_S = 8.0
     /** Share of pure-white pixels above which a window or sunlight is blowing out the frame. */
     const val CLIPPED = 0.05
@@ -199,14 +201,11 @@ object Rules {
     const val CLIPPED_TAKE_SHARE = 0.10
 
     // ---------------------------------------------------------------- the room light check (before the locks)
-    /** Directions (of SECTORS) to see before the exposure is chosen for the room: with a 70° view, 9 show all of it. */
-    const val LIGHT_CHECK_DIRECTIONS = 9
-    /** Turning faster than this, auto exposure lags too far behind what the frame shows (degrees per second). */
-    const val LIGHT_CHECK_MAX_TURN = 60.0
+    const val SECTORS = 12
+    /** Check every heading, even when the preview looks wide enough to overlap. */
+    const val LIGHT_CHECK_DIRECTIONS = SECTORS
+    /** Ignore fast turns while the camera's exposure is catching up. */
     const val LIGHT_CHECK_FAST_TURN = 40.0
-    /** After the turn, metering waits until the phone is held on the starting view this long (s), but not longer than: */
-    const val LIGHT_CHECK_STEADY_S = 0.8
-    const val LIGHT_CHECK_AIM_MAX_S = 8.0
     /** Mean brightness (0-255) the room is exposed for when nothing in it clips ... */
     const val ROOM_LUMA = 90.0
     /** ... how far that may drop to keep windows and lamps from clipping (about one stop) ... */
@@ -215,6 +214,8 @@ object Rules {
     const val DARKEST_LUMA_MIN = 40.0
     /** The brightest share of a view that may not clip, and how far a view that already clips is assumed to be over. */
     const val HIGHLIGHT_SHARE = 0.015
+    const val WHITE_BUDGET = 0.025
+    const val DARK_SIDE_TARGET = 60.0
     const val CLIPPED_STOPS = 0.7
 
     // ---------------------------------------------------------------- moving things (people, ceiling fans)
@@ -292,7 +293,6 @@ object Rules {
     const val BACK_AT_START_M = 1.5
 
     // ---------------------------------------------------------------- coverage: 12 compass directions x 3 tilt bands
-    const val SECTORS = 12
     const val BAND_FLOOR = 0            // pitch FLOOR_PITCH..EYE_PITCH_LOW: the floor at a slant
     const val BAND_EYE = 1              // pitch EYE_PITCH_LOW..EYE_PITCH_HIGH: the main pass
     const val BAND_CEILING = 2          // pitch EYE_PITCH_HIGH..CEILING_PITCH: the wall-ceiling line
@@ -316,6 +316,8 @@ object Rules {
     // ---------------------------------------------------------------- loop closure and doorways
     /** BRIEF matches with the starting view that mean "back at the start" (twice in a row). */
     const val LOOP_MATCHES = 25
+    /** Two recent partial matches can show the guide. The stronger closure threshold stays separate. */
+    const val LOOP_NEAR_MATCHES = 18
     /** Fewer than this after the first seconds: the walk has left the start. */
     const val LOOP_AWAY_MATCHES = 10
     const val DOORWAY_HOLD_S = 2.5

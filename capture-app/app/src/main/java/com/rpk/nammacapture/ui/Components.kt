@@ -5,7 +5,6 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,9 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +49,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.rpk.nammacapture.quality.WalkGuide
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -167,7 +165,7 @@ fun LockSummary(controls: List<Control>, exposure: String) {
     }
 }
 
-/** A small coloured badge for a lasting condition (low light) that should not take over the coaching line. */
+/** A small badge for the selected light mode or pass. Corrections belong in the coach. */
 @Composable
 fun Badge(text: String, color: Color) {
     Row(
@@ -215,20 +213,17 @@ fun CoachPill(coach: Coach, modifier: Modifier = Modifier, progress: Float? = nu
         modifier
             .clip(RoundedCornerShape(22.dp))
             .background(Glass)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AnimatedContent(coach, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "coachText") { c ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-                    Spacer(Modifier.width(10.dp))
-                    Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-                if (c.fix.isNotEmpty()) Text(c.fix, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
-                    lineHeight = 17.sp, textAlign = TextAlign.Center, maxLines = 3)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+            Spacer(Modifier.width(10.dp))
+            Text(coach.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 18.sp)
         }
+        if (coach.fix.isNotEmpty()) Text(coach.fix, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
+            lineHeight = 17.sp, textAlign = TextAlign.Center)
         if (progress != null) {
             Spacer(Modifier.height(7.dp))
             LinearProgressIndicator(

@@ -139,7 +139,7 @@ class CameraController(
 
     private var previewSurface: Surface? = null
     private var recorderSurface: Surface? = null
-    private var reader: ImageReader? = null
+    @Volatile private var reader: ImageReader? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var choice: CameraChoice? = null
@@ -155,8 +155,8 @@ class CameraController(
     private var generation = 0
     private var lock: LockTargets? = null
     @Volatile private var lastResult: TotalCaptureResult? = null
-    private var metering = false
-    private var meterStart = 0L
+    private val meter = StartMeter()
+    private var requestTag = Any()
     private var recorder: MediaRecorder? = null
     private var sink: VideoFileSink? = null
     private var currentPart: VideoFileSink.Part? = null
@@ -256,16 +256,23 @@ class CameraController(
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    if (gen != generation) return
+                    if (gen != generation || (device != null && device !== camera)) return
                     if (device === camera) device = null
                     opening = false
+                    if (!recording) {
+                        meter.cancel()
+                        lock = null
+                        listener.onCameraError("Camera disconnected. Try again.")
+                    }
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    if (gen != generation) return
+                    if (gen != generation || (device != null && device !== camera)) return
                     if (device === camera) device = null
                     opening = false
+                    meter.cancel()
+                    if (!recording) lock = null
                     listener.onCameraError(
                         if (error == ERROR_CAMERA_IN_USE || error == ERROR_MAX_CAMERAS_IN_USE) "Another app is using the camera."
                         else "The camera stopped (error $error). Try again."
@@ -348,7 +355,9 @@ class CameraController(
     private fun analysisReader(size: Size) =
         ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3).apply {
             setOnImageAvailableListener({ r ->
-                val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (r !== reader) return@setOnImageAvailableListener
+                val image = try { r.acquireLatestImage() } catch (_: IllegalStateException) { null }
+                    ?: return@setOnImageAvailableListener
                 // At most ANALYSIS_MAX_HZ: the rest of the CPU stays with the camera and the encoder.
                 if (image.timestamp - lastAnalysedNs < (1e9 / Rules.ANALYSIS_MAX_HZ).toLong() - 5_000_000L) {
                     image.close()
@@ -371,7 +380,7 @@ class CameraController(
                     } else {
                         for (y in 0 until h) for (x in 0 until w) lumaBuffer[y * w + x] = buf.get(y * row + x * px)
                     }
-                    listener.onAnalysisFrame(LumaFrame(w, h, lumaBuffer, image.timestamp))
+                    if (r === reader) listener.onAnalysisFrame(LumaFrame(w, h, lumaBuffer, image.timestamp))
                 } finally {
                     image.close()
                 }
@@ -541,11 +550,15 @@ class CameraController(
                 b.set(CaptureRequest.LENS_FOCUS_DISTANCE, t.focusDiopters)
             }
         }
+        // Queued preview results can arrive after the lock, even in the very same session.
+        requestTag = Any()
+        b.setTag(requestTag)
         return b.build()
     }
 
     private val resultCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            if (s !== session || request.tag !== requestTag) return
             lastResult = result
             result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { liveExposureNs = it }
             result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { liveIso = it }
@@ -608,24 +621,25 @@ class CameraController(
 
     /** Meter ~2 s on the current view, lock everything, then start recording to [clipName]. */
     fun meterThenRecord(clipName: String) = cameraHandler.post {
-        if (recording || metering || session == null) return@post
-        metering = true
-        meterStart = SystemClock.elapsedRealtime()
+        if (recording) return@post
+        val take = meter.begin(clipName, SystemClock.elapsedRealtime(),
+            session != null && device != null && choice != null, listener::onCameraError) ?: return@post
         lock = null
+        lastResult = null
         try {
             session?.setRepeatingRequest(request(recording = false), resultCallback, cameraHandler)
         } catch (e: Exception) {
-            metering = false
+            meter.cancel()
             listener.onCameraError("Could not start metering: ${e.message}")
             return@post
         }
-        cameraHandler.postDelayed(meterTick(clipName), 100)
+        cameraHandler.postDelayed(meterTick(take), 100)
     }
 
-    private fun meterTick(clipName: String): Runnable = object : Runnable {
+    private fun meterTick(take: StartMeter.Take): Runnable = object : Runnable {
         override fun run() {
-            if (!metering) return
-            val elapsed = SystemClock.elapsedRealtime() - meterStart
+            if (!meter.owns(take)) return
+            val elapsed = SystemClock.elapsedRealtime() - take.startedMs
             val r = lastResult
             val ae = r?.get(CaptureResult.CONTROL_AE_STATE)
             val awb = r?.get(CaptureResult.CONTROL_AWB_STATE)
@@ -633,9 +647,9 @@ class CameraController(
                 (ae == null || ae == CameraMetadata.CONTROL_AE_STATE_CONVERGED || ae == CameraMetadata.CONTROL_AE_STATE_FLASH_REQUIRED) &&
                 (awb == null || awb == CameraMetadata.CONTROL_AWB_STATE_CONVERGED)
             when {
-                elapsed >= spec.meterMs && (settled || elapsed >= spec.meterMaxMs) && r != null -> applyLock(clipName, r)
+                elapsed >= spec.meterMs && (settled || elapsed >= spec.meterMaxMs) && r != null -> applyLock(take, r)
                 elapsed >= spec.meterMaxMs + 2_000 -> {
-                    metering = false
+                    meter.cancel()
                     listener.onCameraError("The camera produced no frames to meter. Try again.")
                 }
                 else -> cameraHandler.postDelayed(this, 100)
@@ -643,7 +657,7 @@ class CameraController(
         }
     }
 
-    private fun applyLock(clipName: String, metered: TotalCaptureResult) {
+    private fun applyLock(take: StartMeter.Take, metered: TotalCaptureResult) {
         val c = choice ?: return
         val targets = lockTargets(metered, c)
         lock = targets
@@ -651,28 +665,31 @@ class CameraController(
         baselineExposure = null
         firstActiveLens = null
         baselineFocal = null
+        lastResult = null
         try {
             session?.setRepeatingRequest(request(recording = false), resultCallback, cameraHandler)
         } catch (e: Exception) {
             lock = null
-            metering = false
+            meter.cancel()
             listener.onCameraError("Could not lock the camera: ${e.message}")
             return
         }
         // Give the locked values half a second to reach the sensor, check them, then record.
         cameraHandler.postDelayed({
-            if (!metering) return@postDelayed
-            metering = false
+            if (!meter.complete(take)) return@postDelayed
             listener.onLocked(verify(c, targets, lastResult, metered))
-            startRecording(clipName)
+            startRecording(take.clip)
         }, 500)
     }
 
     private fun lockTargets(r: TotalCaptureResult, c: CameraChoice): LockTargets {
         val ch = c.characteristics
-        val meteredExp = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: spec.defaultPeriodNs
-        val meteredIso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: 100
-        val manual = manualSensor(c)
+        val measuredNs = r.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.takeIf { it > 0 }
+        val measuredIso = r.get(CaptureResult.SENSOR_SENSITIVITY)?.takeIf { it > 0 }
+        val meteredExp = measuredNs ?: spec.defaultPeriodNs
+        val meteredIso = measuredIso ?: 100
+        // Never set ISO 100 just because a device withheld AE metadata.
+        val manual = manualSensor(c) && (plan.mode == LightMode.MANUAL || (measuredNs != null && measuredIso != null))
         var exposure = meteredExp
         var iso = meteredIso
         var underexposed = false
@@ -757,7 +774,7 @@ class CameraController(
                     state != null && state != CameraMetadata.CONTROL_AE_STATE_LOCKED ->
                         Control("AE", LockState.REFUSED, "", "This phone did not hold the exposure lock")
                     else -> Control("AE", LockState.LIMITED, shutter(resExp, resIso),
-                        "This phone has no manual shutter: exposure is locked at its own values" +
+                        "The camera locked its own exposure" +
                             if (slow) " (${shutterText(resExp)}, slower than 1/100 s: turns will smear)" else "")
                 }
             }
@@ -807,7 +824,9 @@ class CameraController(
         val daylightManual = t.plan.mode == LightMode.MANUAL && t.plan.shutter.periods == 0
         if (t.flickerHz > 0 && t.manualExposure && !daylightManual && !ExposureMath.flickerSafe(t.exposureNs, t.flickerHz))
             notes += "The lights flicker at $flicker and the scene is too bright for ${shutterText((1e9 / (2.0 * t.flickerHz)).toLong())}: frames may pulse in brightness"
-        return LockInfo(controls, notes, resExp ?: t.exposureNs, resIso ?: t.iso, t.manualExposure, t.underexposed, t.focusDiopters, flicker, t.flickerDetected, t.plan, t.room)
+        val actualNs = resExp ?: if (t.manualExposure) t.exposureNs else metered.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+        val actualIso = resIso ?: if (t.manualExposure) t.iso else metered.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+        return LockInfo(controls, notes, actualNs, actualIso, t.manualExposure, t.underexposed, t.focusDiopters, flicker, t.flickerDetected, t.plan, t.room)
     }
 
     private fun shutterText(ns: Long?) = if (ns == null || ns <= 0) "?" else "1/${(1e9 / ns).roundToInt()} s"
@@ -875,7 +894,9 @@ class CameraController(
             r.setMaxFileSize(spec.maxFileBytes)
             r.setInputSurface(surface)
             r.setOnInfoListener { mr, what, _ -> cameraHandler.post { onRecorderInfo(mr, what) } }
-            r.setOnErrorListener { _, what, extra -> cameraHandler.post { finishRecording("The recorder failed ($what/$extra)") } }
+            r.setOnErrorListener { mr, what, extra -> cameraHandler.post {
+                if (mr === recorder) finishRecording("The recorder failed ($what/$extra)")
+            } }
             r.prepare()
             return r
         } catch (e: Exception) {
@@ -909,8 +930,8 @@ class CameraController(
     fun stopRecording() = cameraHandler.post { finishRecording(null) }
 
     private fun finishRecording(problem: String?) {
-        if (metering) {
-            metering = false
+        if (meter.active) {
+            meter.cancel()
             unlock()
         }
         if (!recording) return
@@ -951,7 +972,7 @@ class CameraController(
      * metering or recording (the setting is fixed for a take).
      */
     fun reconfigure(newSpec: CaptureSpec) = cameraHandler.post {
-        if (recording || metering || newSpec == spec) return@post
+        if (recording || meter.active || newSpec == spec) return@post
         generation++
         runCatching { session?.close() }
         session = null
@@ -961,6 +982,8 @@ class CameraController(
         reader = null
         opening = false
         lastResult = null
+        liveExposureNs = 0L
+        liveIso = 0
         recorderSurface?.release()       // its buffer size is fixed by the recorder it was primed with
         recorderSurface = null
         spec = newSpec
@@ -970,7 +993,7 @@ class CameraController(
     fun close() = cameraHandler.post {
         wantOpen = false
         generation++
-        val wasMetering = metering
+        val wasMetering = meter.active
         finishRecording("The app went to the background")
         if (wasMetering) listener.onMeteringCancelled()
         runCatching { session?.close() }
@@ -981,6 +1004,8 @@ class CameraController(
         reader = null
         opening = false
         lastResult = null
+        liveExposureNs = 0L
+        liveIso = 0
     }
 
     fun release() {

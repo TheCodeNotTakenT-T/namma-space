@@ -120,9 +120,6 @@ def main():
         parser.error("Supply a local video file")
     os.chdir(ROOT)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    branch = subprocess.check_output(["git", "branch", "--show-current"], text=True).strip()
-    if branch != "codex/realism":
-        parser.error("Start in the codex/realism checkout")
     token = os.environ.pop("CLOUDFLARE_API_TOKEN", None)
     if args.publish_new and not token:
         parser.error("Set CLOUDFLARE_API_TOKEN in the runner's secret environment before starting")

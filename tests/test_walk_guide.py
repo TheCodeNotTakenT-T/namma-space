@@ -7,7 +7,6 @@ import tempfile
 from unittest.mock import patch
 import unittest
 
-import cv2
 import numpy as np
 
 root = Path(__file__).resolve().parents[1]
@@ -86,9 +85,10 @@ class GuideTest(unittest.TestCase):
         world = np.random.default_rng(3).integers(60, 220, (180, 490), dtype=np.uint8)
         for step, expected in [(1, False), (3, True)]:
             a = take()[:41]
+            prev = None
             for i in range(len(a)):
                 cur = np.vstack([world[:90, i:i+320], world[90:, i*step:i*step+320]])
-                if i:
+                if prev is not None:
                     motion, corners, *rest = cc._motion_and_detail(prev, cur)
                     a[i, 2], a[i, 5], a[i, 7:] = motion, corners, rest
                 prev = cur
